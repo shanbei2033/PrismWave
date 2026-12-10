@@ -96,6 +96,36 @@ public sealed class PlaybackQueueSynchronizationTests
         Assert.Equal("列表循环", viewModel.ModeLabel);
     }
 
+    [Fact]
+    public void DuplicateSongRemovalUsesChosenOccurrenceNotFirstMatchingId()
+    {
+        var first = CreateTrack("a");
+        var second = first with { Title = "Second occurrence" };
+        var service = new MutablePlaybackService(first, second, CreateTrack("b"));
+        var vm = CreateViewModel(service);
+        vm.RemoveQueueItem(vm.QueueItems[1]);
+        Assert.Equal(1, service.LastRemovedIndex);
+        Assert.Equal(2, service.Queue.Count);
+        Assert.Same(first, service.Queue[0]);
+        Assert.Equal("b", service.Queue[1].Id);
+        Assert.Same(first, service.CurrentTrack);
+    }
+
+    [Fact]
+    public void DuplicateSongPlaybackUsesChosenOccurrenceAndOnlyHighlightsThatRow()
+    {
+        var first = CreateTrack("a");
+        var second = first with { Title = "Second occurrence" };
+        var service = new MutablePlaybackService(first, second, CreateTrack("b"));
+        var vm = CreateViewModel(service);
+        vm.PlayQueueItem(vm.QueueItems[1]);
+        Assert.Equal(1, service.LastPlayedIndex);
+        Assert.Same(second, service.CurrentTrack);
+        Assert.False(vm.QueueItems[0].IsCurrent);
+        Assert.True(vm.QueueItems[1].IsCurrent);
+        Assert.False(vm.QueueItems[2].IsCurrent);
+    }
+
     private static PlaybackViewModel CreateViewModel(MutablePlaybackService service) =>
         new(service, new EmptyLyricsService());
 
@@ -117,6 +147,8 @@ public sealed class PlaybackQueueSynchronizationTests
         public IReadOnlyList<TrackModel> Queue => _queue;
         public long QueueRevision { get; private set; } = 1;
         public int ReorderCallCount { get; private set; }
+        public int LastRemovedIndex { get; private set; } = -1;
+        public int LastPlayedIndex { get; private set; } = -1;
         public PlaybackMode Mode => PlaybackMode.Loop;
         public PlaybackStatus Status => PlaybackStatus.Playing;
         public double Volume => 0.8;
@@ -160,7 +192,20 @@ public sealed class PlaybackQueueSynchronizationTests
         public void SetVolume(double volume) { }
         public void Seek(double seconds) { }
         public void PlayFromQueue(TrackModel track) { }
+        public void PlayQueueItemAt(int index)
+        {
+            LastPlayedIndex = index;
+            CurrentTrack = _queue[index];
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
         public void RemoveFromQueue(TrackModel track) { }
+        public void RemoveQueueItemAt(int index)
+        {
+            LastRemovedIndex = index;
+            _queue.RemoveAt(index);
+            QueueRevision++;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
         public void ClearQueue() { }
     }
 

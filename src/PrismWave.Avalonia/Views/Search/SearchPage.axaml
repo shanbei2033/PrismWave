@@ -1,15 +1,15 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Search.SearchPage">
   <Grid Margin="24,18,24,18" RowDefinitions="Auto,Auto,*" RowSpacing="16">
-    <TextBlock Text="搜索" Classes="pageTitle" />
+    <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchTitle}" Classes="pageTitle" />
 
     <Grid Grid.Row="1">
       <TextBox
           x:Name="SearchBox"
-          Watermark="搜索在线和本地音乐"
+          Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchOnlineLocalPlaceholder}"
           Text="{Binding Query, Mode=TwoWay}"
           KeyDown="SearchBox_KeyDown" />
       <ProgressBar
@@ -25,7 +25,7 @@
     <Grid Grid.Row="2">
       <!-- 搜索历史 -->
       <Grid IsVisible="{Binding ShowHistory}" RowDefinitions="Auto,*">
-        <TextBlock Text="搜索历史" Classes="sectionTitle" Margin="2,4,0,10" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchHistoryTitle}" Classes="sectionTitle" Margin="2,4,0,10" />
         <ListBox
             x:Name="HistoryList"
             Grid.Row="1"
@@ -39,7 +39,7 @@
               <Grid Margin="12,10">
                 <Grid.ContextFlyout>
                   <fa:FAMenuFlyout>
-                    <fa:MenuFlyoutItem Text="删除此记录" Tag="{Binding}" Click="RemoveHistory_Click" />
+                    <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DeleteHistoryEntry}" Tag="{Binding}" Click="RemoveHistory_Click" />
                   </fa:FAMenuFlyout>
                 </Grid.ContextFlyout>
                 <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
@@ -56,10 +56,10 @@
           <TextBlock
               Text="&#xE721;"
               FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-              FontSize="30"
+              FontSize="25"
               Foreground="{StaticResource PrismTextSecondaryBrush}"
               HorizontalAlignment="Center" />
-          <TextBlock Text="暂无搜索历史" Classes="caption" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoSearchHistory}" Classes="caption" HorizontalAlignment="Center" />
         </StackPanel>
       </Grid>
 
@@ -80,24 +80,11 @@
                       IsVisible="{Binding IsHeader}" />
 
                   <Grid
-                      Tag="{Binding Result}"
+                      Background="Transparent" Tag="{Binding Result}"
                       Margin="8,6"
                       MinHeight="58"
                       ColumnSpacing="12"
-                      IsVisible="{Binding IsTrack}"
-                      Tapped="ResultRow_Tapped"
-                      DoubleTapped="ResultRow_DoubleTapped">
-                    <Grid.ContextFlyout>
-                      <fa:FAMenuFlyout>
-                        <fa:MenuFlyoutItem Text="立即播放" Tag="{Binding Result}" Click="PlayResult_Click" />
-                        <fa:MenuFlyoutItem Text="添加到播放队列" Tag="{Binding Result}" Click="AddToQueue_Click" />
-                        <fa:MenuFlyoutItem Text="下一首播放" Tag="{Binding Result}" Click="PlayNext_Click" />
-                        <fa:MenuFlyoutItem Text="收藏" Tag="{Binding Result}" Click="Favorite_Click" />
-                        <fa:MenuFlyoutItem Text="添加到库" Tag="{Binding Result}" Click="AddToLibrary_Click" />
-                        <fa:MenuFlyoutItem Text="查看专辑" Tag="{Binding Result}" Click="ViewAlbum_Click" />
-                        <fa:MenuFlyoutItem Text="查看艺术家" Tag="{Binding Result}" Click="ViewArtist_Click" />
-                      </fa:FAMenuFlyout>
-                    </Grid.ContextFlyout>
+                      IsVisible="{Binding IsTrack}">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="46" />
                       <ColumnDefinition Width="1.7*" />
@@ -138,7 +125,7 @@
                     <Border
                         Grid.Column="4"
                         Padding="8,3"
-                        CornerRadius="10"
+                        CornerRadius="8"
                         Background="{StaticResource PrismSurfaceStrongBrush}"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center">
@@ -150,7 +137,7 @@
                         Classes="caption"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center" />
-                    <Button
+                    <Button Classes="flat"
                         Grid.Column="6"
                         Width="32"
                         Height="32"
@@ -199,10 +186,10 @@
           <TextBlock
               Text="&#xE721;"
               FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-              FontSize="30"
+              FontSize="25"
               Foreground="{StaticResource PrismTextSecondaryBrush}"
               HorizontalAlignment="Center" />
-          <TextBlock Text="未找到相关歌曲、专辑或艺术家" Classes="caption" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoSearchResults}" Classes="caption" HorizontalAlignment="Center" />
         </StackPanel>
       </Grid>
     </Grid>

@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
@@ -11,11 +11,11 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <TextBlock Text="我最爱的" Classes="pageTitle" />
+    <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoritesTitle}" Classes="pageTitle" />
 
     <TextBox
         Grid.Row="1"
-        Watermark="搜索收藏歌曲"
+        Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoritesSearchPlaceholder}"
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Grid Grid.Row="2" Margin="12,4" ColumnSpacing="12">
@@ -27,10 +27,10 @@
         <ColumnDefinition Width="64" />
         <ColumnDefinition Width="38" />
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="1" Text="歌曲" Classes="caption" />
-      <TextBlock Grid.Column="2" Text="艺术家" Classes="caption" />
-      <TextBlock Grid.Column="3" Text="专辑" Classes="caption" />
-      <TextBlock Grid.Column="4" Text="时长" Classes="caption" HorizontalAlignment="Right" />
+      <TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="2" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ArtistsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="3" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="4" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DurationColumn}" Classes="caption" HorizontalAlignment="Right" />
     </Grid>
 
     <Grid Grid.Row="3">
@@ -41,15 +41,7 @@
           Background="Transparent">
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid Margin="12,6" ColumnSpacing="12" MinHeight="56" Tag="{Binding}" DoubleTapped="TrackRow_DoubleTapped">
-              <Grid.ContextFlyout>
-                <fa:FAMenuFlyout>
-                  <fa:MenuFlyoutItem Text="立即播放" Tag="{Binding}" Click="PlayTrack_Click" />
-                  <fa:MenuFlyoutItem Text="添加到播放队列" Tag="{Binding}" Click="AddTrackToQueue_Click" />
-                  <fa:MenuFlyoutItem Text="下一首播放" Tag="{Binding}" Click="PlayTrackNext_Click" />
-                  <fa:MenuFlyoutItem Text="取消收藏" Tag="{Binding}" Click="Favorite_Click" />
-                </fa:FAMenuFlyout>
-              </Grid.ContextFlyout>
+            <Grid Background="Transparent" Margin="12,6" ColumnSpacing="12" MinHeight="56" Tag="{Binding}">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="56" />
                 <ColumnDefinition Width="1.6*" />
@@ -65,7 +57,7 @@
               <TextBlock Grid.Column="2" Text="{Binding Artist}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <TextBlock Grid.Column="3" Text="{Binding Album}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <TextBlock Grid.Column="4" Text="{Binding Duration}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
-              <Button
+              <Button Classes="flat"
                   Grid.Column="5"
                   Width="38"
                   Height="38"
@@ -92,8 +84,8 @@
             FontSize="34"
             Foreground="{StaticResource PrismTextSecondaryBrush}"
             HorizontalAlignment="Center" />
-        <TextBlock Text="没有匹配的收藏歌曲" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
-        <TextBlock Text="收藏歌曲后会显示在这里" Classes="caption" HorizontalAlignment="Center" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoMatchingFavorites}" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoritesEmptyHint}" Classes="caption" HorizontalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>

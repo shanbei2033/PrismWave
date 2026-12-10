@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PrismWave.Avalonia.Views.Library.ArtistsPage">
   <Grid Margin="{StaticResource PrismPagePadding}" RowSpacing="14">
@@ -8,10 +8,10 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <TextBlock Text="艺术家" Classes="pageTitle" />
+    <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ArtistsColumn}" Classes="pageTitle" />
     <TextBox
         Grid.Row="1"
-        Watermark="搜索艺术家"
+        Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ArtistsSearchPlaceholder}"
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Grid Grid.Row="2">
@@ -32,7 +32,7 @@
               <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <TextBlock Text="{Binding TrackCount}" Classes="caption" />
-                <TextBlock Text="首歌曲" Classes="caption" />
+                <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" Classes="caption" />
               </StackPanel>
               <TextBlock
                   Grid.Column="2"
@@ -57,7 +57,7 @@
             FontSize="34"
             Foreground="{StaticResource PrismTextSecondaryBrush}"
             HorizontalAlignment="Center" />
-        <TextBlock Text="没有匹配的艺术家" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoMatchingArtists}" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
       </StackPanel>
     </Grid>
   </Grid>

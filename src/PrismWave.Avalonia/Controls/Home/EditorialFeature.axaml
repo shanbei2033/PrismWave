@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Controls.Home.EditorialFeature"
@@ -15,10 +15,10 @@
         Grid.Column="0"
         Height="220"
         Background="{StaticResource PrismSurfaceStrongBrush}"
-        CornerRadius="8">
+        CornerRadius="12">
       <Grid>
         <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="32" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-        <media:StableCoverImage SourcePath="{Binding #EditorialRoot.FeaturedCoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="512" />
+        <media:StableCoverImage SourcePath="{Binding #EditorialRoot.FeaturedCoverUrl}" Stretch="UniformToFill" CornerRadius="12" DecodeMaxEdge="512" />
       </Grid>
     </Border>
 
@@ -30,11 +30,7 @@
         HorizontalAlignment="Left"
         VerticalAlignment="Center"
         Spacing="7">
-      <TextBlock
-          Text="精选"
-          FontSize="12"
-          FontWeight="SemiBold"
-          Foreground="{StaticResource PrismAccentSoftBrush}" />
+
       <TextBlock
           Text="{Binding #EditorialRoot.FeatureTitle}"
           FontSize="28"
@@ -46,12 +42,7 @@
           FontSize="12"
           Foreground="{StaticResource PrismTextMutedBrush}"
           VerticalAlignment="Center" />
-      <Rectangle
-          Width="44"
-          Height="2"
-          Margin="0,2,0,1"
-          HorizontalAlignment="Left"
-          Fill="{StaticResource PrismAccentBrush}" />
+
       <TextBlock
           Text="{Binding #EditorialRoot.FeaturedTrackTitle}"
           FontSize="15"
@@ -64,7 +55,7 @@
           Foreground="{StaticResource PrismTextSecondaryBrush}"
           TextTrimming="CharacterEllipsis"
           TextWrapping="NoWrap" />
-      <Button
+      <Button Classes="primary"
           Height="40"
           Margin="0,5,0,0"
           Padding="16,0"
@@ -76,7 +67,7 @@
           CornerRadius="8">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
-          <TextBlock Text="立即播放" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayNow}" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
     </StackPanel>

@@ -36,7 +36,7 @@ public sealed class LyricsStage : Panel
     private static readonly Typeface LineTypeface =
         new("Segoe UI Variable Display,Segoe UI", FontStyle.Normal, FontWeight.Bold);
 
-    private static readonly IBrush BaseBrush = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xB0));
+    private static readonly IBrush BaseBrush = new SolidColorBrush(Color.FromRgb(0xB6, 0xB6, 0xC2));
     private static readonly IBrush HighlightBrush = Brushes.White;
 
     private readonly LyricsSceneController _scene = new();
@@ -48,6 +48,8 @@ public sealed class LyricsStage : Panel
     private bool _isDragging;
     private bool _dragExceededThreshold;
     private bool _frameScheduled;
+    private int _frameGeneration;
+    private (int Start, int End) _visibleRange;
     private Point _pointerPressedAt;
     private Point _lastPointerPosition;
 
@@ -63,7 +65,12 @@ public sealed class LyricsStage : Panel
         PointerReleased += OnPointerReleased;
         PointerCaptureLost += OnPointerCaptureLost;
         LayoutUpdated += (_, _) => RebuildLayoutCache();
-        DetachedFromVisualTree += (_, _) => _frameScheduled = false;
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _frameGeneration++;
+            _frameScheduled = false;
+        };
+        AttachedToVisualTree += (_, _) => EnsureRenderLoop();
     }
 
     public event EventHandler<LyricsLineInvokedEventArgs>? LyricInvoked;
@@ -160,13 +167,16 @@ public sealed class LyricsStage : Panel
         }
 
         var viewportHeight = Math.Max(1, Bounds.Height);
-        for (var index = 0; index < _presenters.Count; index++)
+        var range = _scene.GetVisibleRange(viewportHeight);
+        range.End = Math.Min(range.End, _presenters.Count);
+        for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
         {
-            if (index >= _scene.LineCount)
-            {
+            if (index < range.Start || index >= range.End)
                 _presenters[index].IsVisible = false;
-                continue;
-            }
+        }
+        _visibleRange = range;
+        for (var index = range.Start; index < range.End; index++)
+        {
 
             var presenter = _presenters[index];
             var bounds = _scene.GetLineBounds(index);
@@ -219,7 +229,7 @@ public sealed class LyricsStage : Panel
                 highlightText,
                 layoutWidth,
                 height));
-            _presenters[index].SetContent(baseText, highlightText, height);
+            _presenters[index].SetContent(baseText, highlightText, height, text);
         }
 
         _scene.SetLineMetrics(_layoutCache.Select(entry => entry.Height).ToArray(), LineGap);
@@ -240,7 +250,7 @@ public sealed class LyricsStage : Panel
 
         while (_presenters.Count < _lyrics.Count)
         {
-            var presenter = new LyricsLinePresenter();
+            var presenter = new LyricsLinePresenter { IsVisible = false };
             _presenters.Add(presenter);
             Children.Add(presenter);
         }
@@ -376,7 +386,12 @@ public sealed class LyricsStage : Panel
         }
 
         _frameScheduled = true;
-        topLevel.RequestAnimationFrame(OnAnimationFrame);
+        var generation = _frameGeneration;
+        topLevel.RequestAnimationFrame(time =>
+        {
+            if (generation == _frameGeneration)
+                OnAnimationFrame(time);
+        });
     }
 
     private void OnAnimationFrame(TimeSpan time)
@@ -401,6 +416,9 @@ public sealed class LyricsStage : Panel
     private void DisposeLayoutCache()
     {
         _layoutCache.Clear();
+        for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
+            _presenters[index].IsVisible = false;
+        _visibleRange = default;
     }
 
     private static double Distance(Point first, Point second)

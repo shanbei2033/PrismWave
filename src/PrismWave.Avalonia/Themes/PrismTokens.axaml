@@ -2,29 +2,29 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- Prism 调色板（与 WinUI 版 PrismTokens/MainWindow AppearancePalette Dark 分支对齐） -->
-    <SolidColorBrush x:Key="PrismBackgroundBrush" Color="#FF292A2D" />
-    <SolidColorBrush x:Key="PrismSurfaceBrush" Color="#FF303134" />
-    <SolidColorBrush x:Key="PrismSurfaceElevatedBrush" Color="#FF38393D" />
-    <SolidColorBrush x:Key="PrismSurfaceStrongBrush" Color="#FF45464A" />
-    <SolidColorBrush x:Key="PrismAccentBrush" Color="#FF687BC2" />
-    <SolidColorBrush x:Key="PrismAccentSoftBrush" Color="#FF8D9BD0" />
-    <SolidColorBrush x:Key="PrismAccentDeepBrush" Color="#FF405690" />
-    <SolidColorBrush x:Key="PrismTextPrimaryBrush" Color="#FFF6F6F7" />
-    <SolidColorBrush x:Key="PrismTextSecondaryBrush" Color="#FFB9BEC8" />
-    <SolidColorBrush x:Key="PrismTextMutedBrush" Color="#FF7F8794" />
-    <SolidColorBrush x:Key="PrismDangerBrush" Color="#FFFF6B7A" />
-    <SolidColorBrush x:Key="PrismWarningBrush" Color="#FFFFC86B" />
-    <SolidColorBrush x:Key="PrismCardBorderBrush" Color="#2BFFFFFF" />
-    <SolidColorBrush x:Key="PrismCardHoverBrush" Color="#18FFFFFF" />
-    <SolidColorBrush x:Key="PrismGlassBrush" Color="#C438393D" />
-    <SolidColorBrush x:Key="PrismGlassSoftBrush" Color="#8A414246" />
-    <SolidColorBrush x:Key="PrismSelectionBrush" Color="#24FFFFFF" />
-    <SolidColorBrush x:Key="PrismControlBrush" Color="#12FFFFFF" />
+    <!-- Dark-first modern macOS-inspired music workspace. -->
+    <SolidColorBrush x:Key="PrismBackgroundBrush" Color="#17171B" />
+    <SolidColorBrush x:Key="PrismSurfaceBrush" Color="#1D1D22" />
+    <SolidColorBrush x:Key="PrismSurfaceElevatedBrush" Color="#25252C" />
+    <SolidColorBrush x:Key="PrismSurfaceStrongBrush" Color="#32323C" />
+    <SolidColorBrush x:Key="PrismAccentBrush" Color="#F4617E" />
+    <SolidColorBrush x:Key="PrismAccentSoftBrush" Color="#FF879D" />
+    <SolidColorBrush x:Key="PrismAccentDeepBrush" Color="#B83254" />
+    <SolidColorBrush x:Key="PrismTextPrimaryBrush" Color="#F5F5F7" />
+    <SolidColorBrush x:Key="PrismTextSecondaryBrush" Color="#B6B6C2" />
+    <SolidColorBrush x:Key="PrismTextMutedBrush" Color="#A3A3B1" />
+    <SolidColorBrush x:Key="PrismDangerBrush" Color="#FF8C9B" />
+    <SolidColorBrush x:Key="PrismWarningBrush" Color="#E9BE70" />
+    <SolidColorBrush x:Key="PrismCardBorderBrush" Color="#393940" />
+    <SolidColorBrush x:Key="PrismCardHoverBrush" Color="#303038" />
+    <SolidColorBrush x:Key="PrismGlassBrush" Color="#212126" />
+    <SolidColorBrush x:Key="PrismGlassSoftBrush" Color="#19191E" />
+    <SolidColorBrush x:Key="PrismSelectionBrush" Color="#482936" />
+    <SolidColorBrush x:Key="PrismControlBrush" Color="#303038" />
 
     <!-- 布局令牌 -->
-    <Thickness x:Key="PrismPagePadding">24,18,24,18</Thickness>
-    <x:Double x:Key="PrismPlayerBarHeight">132</x:Double>
+    <Thickness x:Key="PrismPagePadding">32,24,32,24</Thickness>
+    <x:Double x:Key="PrismPlayerBarHeight">100</x:Double>
 
     <!-- 文本样式 -->
     <Style x:Key="PrismCaptionTextStyle" Selector="TextBlock.caption">

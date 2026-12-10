@@ -11,7 +11,9 @@ public sealed record LocalizedAppearanceStyleOption(
     string DisplayName,
     string Description);
 
-public sealed class SettingsText
+public sealed record LanguageOption(string Code, string DisplayName);
+
+public sealed partial class SettingsText
 {
     private readonly string _language;
 
@@ -22,6 +24,7 @@ public sealed class SettingsText
 
     public static SettingsText For(string language) => new(language);
 
+    public string NoTrackSelected => T("未选择歌曲", "未選擇歌曲", "No track selected");
     public string SettingsTitle => T("设置", "設定", "Settings");
     public string BasicTab => T("基本", "基本", "Basic");
     public string OnlineTab => T("在线", "線上", "Online");
@@ -32,6 +35,10 @@ public sealed class SettingsText
     public string Rescan => T("重新扫描", "重新掃描", "Rescan");
     public string LocalLibrary => T("本地曲库", "本機音樂庫", "Local library");
     public string LanguageAndTheme => T("语言与主题", "語言與主題", "Language and theme");
+    public string PageMotion => T("页面动效", "頁面動效", "Page animations");
+    public string MotionEnabled => T("流畅转场（默认）", "流暢轉場（預設）", "Smooth transitions (default)");
+    public string MotionFollowSystem => T("跟随系统", "跟隨系統", "Follow system");
+    public string MotionOff => T("关闭动画", "關閉動畫", "Off");
     public string Language => T("语言", "語言", "Language");
     public string AppearanceStyle => T("外观样式", "外觀樣式", "Appearance style");
     public string SolidAppearance => T("经典纯色", "經典純色", "Classic solid");
@@ -87,6 +94,77 @@ public sealed class SettingsText
     public string WasapiExclusiveName => T("WASAPI 独占", "WASAPI 獨佔", "WASAPI exclusive");
     public string WasapiExclusiveDescription => T("独占设备；失败后依次回退到共享和 MPV。", "獨佔裝置；失敗後依序回退到共用和 MPV。", "Use the device exclusively, then fall back to shared mode and MPV if needed.");
 
+    public string SidebarToggle => T("展开或收起侧栏", "展開或收合側邊欄", "Expand or collapse sidebar");
+    public string MusicHeader => T("音乐", "音樂", "Music");
+    public string ExploreSection => T("探索", "探索", "Explore");
+    public string HitsRadio => T("HITS 电台", "HITS 電台", "HITS Radio");
+    public string LibrarySection => T("资料库", "資料庫", "Library");
+    public string MyPlaylists => T("我的歌单", "我的歌單", "My playlists");
+    public string SearchTitle => T("搜索", "搜尋", "Search");
+    public string SearchOnlineLocalPlaceholder => T("搜索在线和本地音乐", "搜尋線上與本機音樂", "Search online and local music");
+    public string SearchHistoryTitle => T("搜索历史", "搜尋記錄", "Search history");
+    public string DeleteHistoryEntry => T("删除此记录", "刪除此筆記錄", "Delete this entry");
+    public string NoSearchHistory => T("暂无搜索历史", "目前沒有搜尋記錄", "No search history yet");
+    public string NoSearchResults => T("未找到相关歌曲、专辑或艺术家", "找不到相關歌曲、專輯或藝人", "No matching songs, albums, or artists found");
+    public string PlaybackQueue => T("播放队列", "播放佇列", "Playback queue");
+    public string PlaybackQueueEmpty => T("播放队列为空", "播放佇列是空的", "Your queue is empty");
+    public string OpenNowPlaying => T("打开正在播放", "開啟目前播放內容", "Open now playing");
+    public string PlaybackMode => T("切换播放模式", "切換播放模式", "Change playback mode");
+    public string PreviousTrack => T("上一首", "上一首", "Previous track");
+    public string PlayOrPause => T("播放或暂停", "播放或暫停", "Play or pause");
+    public string NextTrack => T("下一首", "下一首", "Next track");
+    public string FavoriteCurrentTrack => T("收藏当前歌曲", "收藏目前歌曲", "Favorite current track");
+    public string PlaybackProgress => T("播放进度", "播放進度", "Playback progress");
+    public string Volume => T("音量", "音量", "Volume");
+    public string SearchOnlineLyrics => T("搜索在线歌词", "搜尋線上歌詞", "Search online lyrics");
+    public string LyricsSearchPlaceholder => T("歌曲 / 歌手", "歌曲 / 歌手", "Song / artist");
+    public string ActionSearch => T("搜索", "搜尋", "Search");
+    public string AdjustLyricsOffset => T("调整歌词偏移", "調整歌詞偏移", "Adjust lyric offset");
+    public string LyricsOffset => T("歌词偏移", "歌詞偏移", "Lyric offset");
+    public string LyricsOffsetInputHint => T("请输入整数或一位小数，例如 +0.5 或 -1.0", "請輸入整數或一位小數，例如 +0.5 或 -1.0", "Enter an integer or one decimal place, such as +0.5 or -1.0");
+    public string LyricsOffsetPositiveHint => T("正值会让歌词延后显示", "正值會讓歌詞延後顯示", "Positive values delay the lyrics");
+    public string Apply => T("应用", "套用", "Apply");
+    public string LyricsTools => T("歌词工具", "歌詞工具", "Lyric tools");
+    public string Back => T("返回", "返回", "Back");
+    public string HomeTitle => T("首页", "首頁", "Home");
+    public string TodayTrending => T("今日趋势", "今日趨勢", "Today’s trends");
+    public string TrendingDescription => T("汇集今天最受关注的作品，按全球趋势持续更新。", "收錄今日最受關注的作品，並持續更新全球趨勢。", "A daily selection of the most popular tracks worldwide.");
+    public string PlayAll => T("播放全部", "播放全部", "Play all");
+    public string ViewChart => T("查看榜单", "查看排行榜", "View chart");
+    public string GlobalPopular => T("全球热门", "全球熱門", "Global hits");
+    public string PlayNow => T("立即播放", "立即播放", "Play now");
+    public string Channels => T("频道", "頻道", "Channels");
+    public string ExploreGenres => T("流派探索", "曲風探索", "Explore genres");
+    public string AlbumUnavailable => T("专辑不可用", "專輯無法使用", "Album unavailable");
+    public string LocalMusic => T("本地音乐", "本機音樂", "Local music");
+    public string SongCountUnit => T("首歌曲", "首歌曲", "songs");
+    public string FolderCountUnit => T("个文件夹", "個資料夾", "folders");
+    public string ManageFolders => T("管理文件夹", "管理資料夾", "Manage folders");
+    public string LibrarySearchPlaceholder => T("搜索歌曲、艺术家或专辑", "搜尋歌曲、藝人或專輯", "Search songs, artists, or albums");
+    public string LibraryScanFailed => T("曲库扫描失败", "音樂庫掃描失敗", "Library scan failed");
+    public string SongsColumn => T("歌曲", "歌曲", "Song");
+    public string ArtistsColumn => T("艺术家", "藝人", "Artist");
+    public string AlbumsColumn => T("专辑", "專輯", "Album");
+    public string DurationColumn => T("时长", "時長", "Duration");
+    public string NoMusicFound => T("没有找到音乐", "找不到音樂", "No music found");
+    public string AddMusicOrClearSearch => T("添加音乐文件夹，或清空当前搜索。", "新增音樂資料夾，或清除目前搜尋。", "Add a music folder or clear the current search.");
+    public string FavoritesTitle => T("我最爱的", "我的最愛", "Favorites");
+    public string FavoritesSearchPlaceholder => T("搜索收藏歌曲", "搜尋收藏歌曲", "Search favorite songs");
+    public string NoMatchingFavorites => T("没有匹配的收藏歌曲", "找不到符合條件的收藏歌曲", "No matching favorite songs");
+    public string FavoritesEmptyHint => T("收藏歌曲后会显示在这里", "收藏歌曲後會顯示在這裡", "Favorite songs will appear here");
+    public string ArtistsTitle => T("艺术家", "藝人", "Artists");
+    public string ArtistsSearchPlaceholder => T("搜索艺术家", "搜尋藝人", "Search artists");
+    public string NoMatchingArtists => T("没有匹配的艺术家", "找不到符合條件的藝人", "No matching artists");
+    public string AlbumsTitle => T("专辑", "專輯", "Albums");
+    public string AlbumsSearchPlaceholder => T("搜索专辑 / 艺术家 / 歌名", "搜尋專輯 / 藝人 / 歌曲名稱", "Search albums / artists / songs");
+    public string AddToQueue => T("添加到播放队列", "加入播放佇列", "Add to queue");
+    public string FavoriteAlbumTracks => T("收藏专辑歌曲", "收藏專輯歌曲", "Favorite album tracks");
+    public string ViewArtist => T("查看艺术家", "查看藝人", "View artist");
+    public string TrackCountSeparator => T("首 ·", "首 ·", " tracks ·");
+    public string NoMatchingAlbums => T("没有匹配的专辑", "找不到符合條件的專輯", "No matching albums");
+    public string AddMusicOrAdjustSearch => T("添加音乐或调整搜索关键词", "新增音樂或調整搜尋關鍵字", "Add music or adjust your search");
+    public string ReturnToAlbum => T("返回专辑", "返回專輯", "Back to album");
+    public string CoverSearchPlaceholder => T("Track, artist or album", "歌曲、藝人或專輯", "Track, artist, or album");
     private string T(string simplified, string traditional, string english) => _language switch
     {
         "zh-TW" => traditional,

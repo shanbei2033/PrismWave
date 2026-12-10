@@ -7,6 +7,8 @@ namespace PrismWave.Avalonia.Views.Placeholders;
 /// </summary>
 public partial class RoutePlaceholderPage : UserControl
 {
+    public RoutePlaceholderPage() : this("PrismWave") { }
+
     public RoutePlaceholderPage(string routeTitle)
     {
         InitializeComponent();

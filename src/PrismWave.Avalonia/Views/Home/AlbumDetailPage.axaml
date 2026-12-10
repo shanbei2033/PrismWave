@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Home.AlbumDetailPage">
@@ -14,14 +14,14 @@
         <TextBlock Text="{Binding SelectedAlbum.Title}" Classes="pageTitle" />
         <TextBlock Text="{Binding SelectedAlbum.Artist}" Classes="caption" />
       </StackPanel>
-      <Button
+      <Button Classes="primary"
           Grid.Column="3"
           Command="{Binding PlaySelectedAlbumCommand}"
           Background="{StaticResource PrismAccentBrush}"
           VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock Text="Play all" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" />
         </StackPanel>
       </Button>
     </Grid>
@@ -36,11 +36,10 @@
             x:Name="TracksList"
             ItemsSource="{Binding SelectedAlbumTracks}"
             SelectionMode="Single"
-            Background="Transparent"
-            SelectionChanged="TracksList_SelectionChanged">
+            Background="Transparent">
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <Grid Margin="8" ColumnSpacing="12" ColumnDefinitions="52,*,90,70">
+              <Grid Background="Transparent" Margin="8" ColumnSpacing="12" ColumnDefinitions="52,*,90,70">
                 <Border Width="52" Height="52" CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}">
                   <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
                 </Border>
@@ -64,10 +63,10 @@
           Padding="12,6"
           Margin="0,8,0,0">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBlock Text="&#xE783;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Foreground="#FF1F1F1F" />
+          <TextBlock Text="&#xE783;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
           <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Text="Album unavailable" FontWeight="SemiBold" Foreground="#FF1F1F1F" />
-            <TextBlock Text="{Binding AlbumError}" Foreground="#CC1F1F1F" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumUnavailable}" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+            <TextBlock Text="{Binding AlbumError}" Foreground="{StaticResource PrismTextSecondaryBrush}" />
           </StackPanel>
         </StackPanel>
       </Border>

@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
+             x:Class="PrismWave.Avalonia.Controls.UpdateNotification">
+  <media:AnimatedReveal x:Name="NotificationReveal" IsExpanded="{Binding IsUpdateNotificationVisible}"
+                        ClosedOffsetX="28" ClosedOffsetY="0">
+    <Border Background="{StaticResource PrismSurfaceBrush}" BorderBrush="{StaticResource PrismCardBorderBrush}"
+            BorderThickness="1" CornerRadius="14" Padding="18" MaxWidth="398">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <TextBlock Text="{Binding Text.UpdateReady}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button x:Name="DismissUpdateButton" Grid.Column="1" Command="{Binding DismissUpdateCommand}"
+                  ToolTip.Tip="{Binding Text.DismissUpdate}" AutomationProperties.Name="{Binding Text.DismissUpdate}"
+                  Padding="7" MinHeight="28" Background="Transparent">
+            <PathIcon Data="M1,2 L2,1 L7,6 L12,1 L13,2 L8,7 L13,12 L12,13 L7,8 L2,13 L1,12 L6,7 Z" Width="12" Height="12" />
+          </Button>
+        </Grid>
+        <TextBlock x:Name="UpdateNotificationMessage" Text="{Binding UpdateNotificationMessage}" TextWrapping="Wrap"
+                   Foreground="{StaticResource PrismTextSecondaryBrush}" />
+        <TextBlock Text="{Binding Text.UpdateReminderDismissDescription}" TextWrapping="Wrap" FontSize="12"
+                   Foreground="{StaticResource PrismTextSecondaryBrush}" />
+        <Button Content="{Binding Text.DownloadUpdate}" Command="{Binding DownloadUpdateCommand}" HorizontalAlignment="Left" />
+      </StackPanel>
+    </Border>
+  </media:AnimatedReveal>
+</UserControl>

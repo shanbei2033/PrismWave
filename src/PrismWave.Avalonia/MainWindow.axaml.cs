@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -8,6 +10,9 @@ namespace PrismWave.Avalonia;
 
 public partial class MainWindow : Window
 {
+    private readonly CancellationTokenSource _windowLifetime = new();
+    public MainWindow() : this([]) { }
+
     public MainWindow(string[] args)
     {
         InitializeComponent();
@@ -15,7 +20,65 @@ public partial class MainWindow : Window
         Width = launchSize.Width;
         Height = launchSize.Height;
         StartupLog.Write($"[Avalonia] window launch size: {launchSize.Width}x{launchSize.Height}");
-        Opened += (_, _) => ClampToWorkArea();
+        Opened += MainWindow_Opened;
+        Closed += (_, _) =>
+        {
+            _windowLifetime.Cancel();
+            _windowLifetime.Dispose();
+            App.Services.Settings.PropertyChanged -= Settings_PropertyChanged;
+        };
+    }
+
+    private async void MainWindow_Opened(object? sender, EventArgs e)
+    {
+        ClampToWorkArea();
+        UpdateWindowChrome();
+        App.Services.Settings.PropertyChanged += Settings_PropertyChanged;
+        try
+        {
+            // Let the first interactive frame settle; the network request never blocks startup.
+            await Task.Delay(900, _windowLifetime.Token);
+            await App.Services.About.CheckAtStartupAsync(_windowLifetime.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) { StartupLog.Write("Startup update check failed", exception); }
+    }
+
+    private void Settings_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is "Language" or "Text") UpdateWindowChrome();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty) UpdateWindowChrome();
+    }
+
+    private void UpdateWindowChrome()
+    {
+        // Maximized windows must meet the screen edge; restored windows retain their rounded silhouette.
+        if (WindowSurface is not null)
+            WindowSurface.CornerRadius = new CornerRadius(WindowState == WindowState.Normal ? 12 : 0);
+
+        if (MinimizeButton is not null && CloseButton is not null)
+        {
+            var text = App.Services.Settings.Text;
+            ToolTip.SetTip(MinimizeButton, text.WindowMinimize);
+            AutomationProperties.SetName(MinimizeButton, text.WindowMinimize);
+            ToolTip.SetTip(CloseButton, text.WindowClose);
+            AutomationProperties.SetName(CloseButton, text.WindowClose);
+        }
+
+        if (MaximizeRestoreButton is not null && MaximizeRestoreGlyph is not null)
+        {
+            var maximized = WindowState == WindowState.Maximized;
+            var text = App.Services.Settings.Text;
+            var label = maximized ? text.WindowRestore : text.WindowMaximize;
+            MaximizeRestoreGlyph.Text = maximized ? "\uE923" : "\uE922";
+            ToolTip.SetTip(MaximizeRestoreButton, label);
+            AutomationProperties.SetName(MaximizeRestoreButton, label);
+        }
     }
 
     /// <summary>高 DPI 小屏（如 1368x912 逻辑）下钳制窗口不超出工作区并重新居中。</summary>
@@ -55,16 +118,37 @@ public partial class MainWindow : Window
 
     private void TitleBarDragRegion_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximize();
+        }
+        else if (e.ClickCount == 1)
         {
             BeginMoveDrag(e);
         }
+
+        e.Handled = true;
     }
 
-    private void TitleBarDragRegion_DoubleTapped(object? sender, TappedEventArgs e)
+    private void MinimizeButton_Click(object? sender, RoutedEventArgs e) =>
+        WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreButton_Click(object? sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void CloseButton_Click(object? sender, RoutedEventArgs e) => Close();
+
+    private void ToggleMaximize()
     {
-        WindowState = WindowState == WindowState.Maximized
-            ? WindowState.Normal
-            : WindowState.Maximized;
+        if (CanResize)
+        {
+            WindowState = WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
     }
 }

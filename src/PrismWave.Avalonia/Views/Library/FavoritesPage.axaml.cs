@@ -1,3 +1,4 @@
+using PrismWave.Avalonia.Infrastructure;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -13,6 +14,7 @@ public partial class FavoritesPage : UserControl
     public FavoritesPage()
     {
         InitializeComponent();
+        TrackListInteraction.Attach(FavoriteTracksList, item => { if (item is TrackModel track) Vm.PlayTrackCommand.Execute(track); });
         DataContext = App.Services.Favorites;
     }
 

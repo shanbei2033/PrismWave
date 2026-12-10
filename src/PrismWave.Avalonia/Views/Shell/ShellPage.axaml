@@ -1,104 +1,60 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:uic="using:FluentAvalonia.UI.Controls"
-             xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
-             x:Class="PrismWave.Avalonia.Views.Shell.ShellPage"
-             x:Name="ShellRoot">
-  <Grid Background="{StaticResource PrismBackgroundBrush}">
-    <Grid.RowDefinitions>
-      <RowDefinition Height="*" />
-      <RowDefinition Height="Auto" />
-    </Grid.RowDefinitions>
-
-    <uic:NavigationView
-        x:Name="Nav"
-        Grid.Row="0"
-        Margin="0,42,0,0"
-        PaneDisplayMode="Left"
-        OpenPaneLength="220"
-        CompactPaneLength="48"
-        IsPaneOpen="True"
-        IsPaneToggleButtonVisible="True"
-        IsSettingsVisible="True"
-        ItemInvoked="Nav_ItemInvoked">
-      <uic:NavigationView.MenuItems>
-        <uic:NavigationViewItem Content="{Binding HomeLabel}" Tag="Home" IsVisible="{Binding IsOnlineNavigationVisible}">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE80F;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="{Binding SearchLabel}" Tag="Search" IsVisible="{Binding IsOnlineNavigationVisible}">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE721;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="{Binding LibraryLabel}" Tag="Library">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE8D6;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="{Binding AlbumsLabel}" Tag="Albums">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE90B;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="{Binding ArtistsLabel}" Tag="Artists">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE77B;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="{Binding FavoritesLabel}" Tag="Favorites">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xEB51;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-        <uic:NavigationViewItem Content="HITS" Tag="Hits" IsVisible="{Binding IsOnlineNavigationVisible}">
-          <uic:NavigationViewItem.IconSource>
-            <uic:FontIconSource FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Glyph="&#xE8D8;" />
-          </uic:NavigationViewItem.IconSource>
-        </uic:NavigationViewItem>
-      </uic:NavigationView.MenuItems>
-
-      <Panel>
-        <ContentControl x:Name="ContentHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-      </Panel>
-    </uic:NavigationView>
-
-    <!-- 底部播放栏 -->
-    <playback:BottomPlayerBar
-        x:Name="ShellBottomPlayerBar"
-        Grid.Row="1"
-        Margin="8,16,8,8"
-        DataContext="{Binding Playback}"
-        FullPlayCommand="{Binding #ShellRoot.DataContext.OpenFullPlayCommand}"
-        QueueCommand="{Binding #ShellRoot.DataContext.ToggleQueuePaneCommand}" />
-
-    <!-- 播放队列覆盖层 -->
-    <Grid
-        x:Name="QueueOverlay"
-        Grid.Row="0"
-        Margin="0,42,0,0"
-        IsVisible="{Binding IsQueuePaneOpen}"
-        IsHitTestVisible="{Binding IsQueuePaneOpen}">
-      <Border
-          x:Name="QueueBackdrop"
-          Background="#52000000"
-          PointerPressed="QueueBackdrop_PointerPressed" />
-      <playback:QueuePane
-          x:Name="PlaybackQueuePane"
-          Width="344"
-          HorizontalAlignment="Right"
-          DataContext="{Binding Playback}" />
-    </Grid>
-
-    <!-- 全屏播放覆盖层（FullPlay 沉浸路由） -->
-    <Grid
-        x:Name="FullPlayOverlay"
-        Grid.Row="0"
-        Grid.RowSpan="2"
-        IsVisible="False"
-        IsHitTestVisible="False">
-      <ContentControl x:Name="FullPlayHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-    </Grid>
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" xmlns:playback="using:PrismWave.Avalonia.Controls.Playback" x:Class="PrismWave.Avalonia.Views.Shell.ShellPage" x:Name="ShellRoot">
+  <Grid Background="{StaticResource PrismSurfaceBrush}" RowDefinitions="*,Auto">
+    <SplitView x:Name="Nav" Grid.Row="0" DisplayMode="CompactInline" OpenPaneLength="216" CompactPaneLength="64" IsPaneOpen="True" PaneBackground="{StaticResource PrismGlassSoftBrush}">
+      <SplitView.Pane>
+        <Border BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="0,0,1,0">
+          <Grid RowDefinitions="Auto,*,Auto" Margin="0,46,0,0">
+            <Button x:Name="SidebarToggle" Classes="nav flat" Margin="12,10,12,18" Click="ToggleSidebar_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SidebarToggle}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SidebarToggle}">
+              <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE700;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.MusicHeader}" FontSize="18" FontWeight="SemiBold" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+            </Button>
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ExploreSection}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource PrismTextSecondaryBrush}" Margin="24,0,0,7" IsVisible="{Binding #Nav.IsPaneOpen}" />
+                <Button x:Name="HomeNav" Classes="nav flat" Tag="Home" Click="Nav_Click" ToolTip.Tip="{Binding HomeLabel}" AutomationProperties.Name="{Binding HomeLabel}" IsVisible="{Binding IsOnlineNavigationVisible}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE80F;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding HomeLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="SearchNav" Classes="nav flat" Tag="Search" Click="Nav_Click" ToolTip.Tip="{Binding SearchLabel}" AutomationProperties.Name="{Binding SearchLabel}" IsVisible="{Binding IsOnlineNavigationVisible}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding SearchLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="HitsNav" Classes="nav flat" Tag="Hits" Click="Nav_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" IsVisible="{Binding IsOnlineNavigationVisible}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock x:Name="HitsNavGlyph" Text="H" FontFamily="Segoe UI,Arial,sans-serif" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LibrarySection}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource PrismTextSecondaryBrush}" Margin="24,26,0,7" IsVisible="{Binding #Nav.IsPaneOpen}" />
+                <Button x:Name="LibraryNav" Classes="nav flat" Tag="Library" Click="Nav_Click" ToolTip.Tip="{Binding LibraryLabel}" AutomationProperties.Name="{Binding LibraryLabel}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding LibraryLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="AlbumsNav" Classes="nav flat" Tag="Albums" Click="Nav_Click" ToolTip.Tip="{Binding AlbumsLabel}" AutomationProperties.Name="{Binding AlbumsLabel}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE90B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding AlbumsLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="ArtistsNav" Classes="nav flat" Tag="Artists" Click="Nav_Click" ToolTip.Tip="{Binding ArtistsLabel}" AutomationProperties.Name="{Binding ArtistsLabel}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding ArtistsLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="FavoritesNav" Classes="nav flat" Tag="Favorites" Click="Nav_Click" ToolTip.Tip="{Binding FavoritesLabel}" AutomationProperties.Name="{Binding FavoritesLabel}">
+                <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xEB51;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding FavoritesLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+              </Button>
+                <Button x:Name="PlaylistsNav" Classes="nav flat" Tag="Playlists" Click="Nav_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.MyPlaylists}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.MyPlaylists}">
+                  <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE142;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.MyPlaylists}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
+                </Button>
+              </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="2" Margin="0,12,0,16">
+              <Border Height="1" Margin="24,0,24,12" Background="{StaticResource PrismCardBorderBrush}" />
+              <Button x:Name="SettingsNav" Classes="nav flat" Tag="Settings" Click="Nav_Click" ToolTip.Tip="{Binding SettingsLabel}" AutomationProperties.Name="{Binding SettingsLabel}"><Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="{Binding SettingsLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid></Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </SplitView.Pane>
+      <Border Background="{StaticResource PrismSurfaceBrush}" Padding="0,46,0,0"><media:PageTransitionHost x:Name="ContentHost" /></Border>
+    </SplitView>
+    <playback:BottomPlayerBar x:Name="ShellBottomPlayerBar" Grid.Row="1" DataContext="{Binding Playback}" FullPlayCommand="{Binding #ShellRoot.DataContext.OpenFullPlayCommand}" QueueCommand="{Binding #ShellRoot.DataContext.ToggleQueuePaneCommand}" />
+    <media:AnimatedReveal x:Name="QueueOverlay" Grid.Row="0" Margin="0,46,0,0" IsExpanded="{Binding IsQueuePaneOpen}" ClosedOffsetX="0" ClosedOffsetY="0">
+      <Grid>
+        <Border x:Name="QueueBackdrop" Background="#18000000" PointerPressed="QueueBackdrop_PointerPressed" />
+        <media:AnimatedReveal x:Name="QueuePaneReveal" HorizontalAlignment="Stretch" IsExpanded="{Binding IsQueuePaneOpen}" ClosedOffsetX="32" ClosedOffsetY="0">
+          <playback:QueuePane x:Name="PlaybackQueuePane" Width="{Binding #QueueOverlay.Bounds.Width}" MaxWidth="380" HorizontalAlignment="Right" DataContext="{Binding Playback}" />
+        </media:AnimatedReveal>
+      </Grid>
+    </media:AnimatedReveal>
+    <Grid x:Name="FullPlayOverlay" Grid.Row="0" Grid.RowSpan="2" Margin="0" IsVisible="False" IsHitTestVisible="False"><media:PageTransitionHost x:Name="FullPlayHost" AnimateInitialContent="True" /></Grid>
   </Grid>
 </UserControl>

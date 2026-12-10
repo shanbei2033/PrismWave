@@ -1,175 +1,20 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
-             x:Class="PrismWave.Avalonia.Controls.Home.TrendingBanner"
-             x:Name="BannerRoot">
-  <Border
-      x:Name="HeroSurface"
-      MinHeight="220"
-      Background="{StaticResource PrismSurfaceStrongBrush}"
-      BorderThickness="0"
-      CornerRadius="12">
-    <Grid>
-      <media:StableCoverImage
-          Height="220"
-          VerticalAlignment="Top"
-          SourcePath="{Binding #BannerRoot.BackdropUrl}"
-          DecodeMaxEdge="1280"
-          Stretch="UniformToFill"
-          Opacity="0.28"
-          CornerRadius="12" />
-      <Border Background="#C4303135" CornerRadius="12" />
-
-      <Grid Margin="28,20,24,20" ColumnSpacing="36" x:Name="HeroLayout">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="320" />
-        </Grid.ColumnDefinitions>
-
-        <StackPanel
-            MaxWidth="600"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Center"
-            Spacing="7">
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock
-                Text="TRENDING"
-                FontSize="12"
-                FontWeight="SemiBold"
-                Foreground="#FFB9BEC8" />
-            <TextBlock
-                Text="TOP 100"
-                FontSize="12"
-                FontWeight="SemiBold"
-                Foreground="{StaticResource PrismAccentSoftBrush}" />
-          </StackPanel>
-          <TextBlock
-              x:Name="BannerTitle"
-              Text="{Binding #BannerRoot.Title}"
-              FontSize="44"
-              FontWeight="Bold"
-              Foreground="#FFF6F6F7"
-              TextTrimming="CharacterEllipsis"
-              TextWrapping="NoWrap" />
-          <TextBlock
-              MaxWidth="560"
-              Text="汇集今天最受关注的作品，按全球趋势持续更新。"
-              FontSize="15"
-              Foreground="#FFB9BEC8"
-              TextWrapping="Wrap" />
-          <TextBlock
-              MaxWidth="560"
-              Text="{Binding #BannerRoot.Subtitle}"
-              FontSize="12"
-              Foreground="#FF8E96A3"
-              TextTrimming="CharacterEllipsis"
-              TextWrapping="NoWrap" />
-          <StackPanel Margin="0,8,0,0" Orientation="Horizontal" Spacing="8">
-            <Button
-                Height="38"
-                Padding="16,0"
-                Command="{Binding #BannerRoot.PlayCommand}"
-                Background="{StaticResource PrismAccentBrush}"
-                Foreground="White"
-                BorderThickness="0"
-                CornerRadius="8">
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
-                <TextBlock Text="播放全部" VerticalAlignment="Center" />
-              </StackPanel>
-            </Button>
-            <Button
-                Width="38"
-                Height="38"
-                Padding="0"
-                Click="OpenButton_Click"
-                Foreground="White">
-              <TextBlock Text="&#xE8A7;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Button>
-          </StackPanel>
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" x:Class="PrismWave.Avalonia.Controls.Home.TrendingBanner" x:Name="BannerRoot">
+  <media:RoundedSurface x:Name="HeroSurface" MinHeight="246" Background="#352532" CornerRadius="16">
+    <Grid x:Name="HeroLayout" Margin="30,26" ColumnSpacing="24" ColumnDefinitions="*,340">
+      <StackPanel VerticalAlignment="Center" Spacing="12">
+        <TextBlock x:Name="BannerTitle" Text="{Binding #BannerRoot.Title}" FontSize="34" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.TrendingDescription}" FontSize="14" MaxWidth="390" HorizontalAlignment="Left" Foreground="#E2CAD5" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+          <Button Classes="primary" Height="36" Padding="16,0" Command="{Binding #BannerRoot.PlayCommand}"><StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" /><TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" VerticalAlignment="Center" /></StackPanel></Button>
+          <Button Height="36" Padding="14,0" Background="#654654" Foreground="White" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ViewChart}" Click="OpenButton_Click" />
         </StackPanel>
-
-        <Grid
-            x:Name="CoverCollage"
-            Grid.Column="1"
-            Width="320"
-            Height="184"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Center"
-            IsHitTestVisible="False">
-          <Border
-              Width="112"
-              Height="112"
-              Margin="4,14,0,0"
-              HorizontalAlignment="Left"
-              VerticalAlignment="Top"
-              Background="{StaticResource PrismSurfaceStrongBrush}"
-              CornerRadius="10"
-              Opacity="0.72"
-              RenderTransformOrigin="50%,50%">
-            <Border.RenderTransform>
-              <RotateTransform Angle="-5" />
-            </Border.RenderTransform>
-            <Grid>
-              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="28" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverOneUrl}" Stretch="UniformToFill" CornerRadius="10" DecodeMaxEdge="512" />
-            </Grid>
-          </Border>
-          <Border
-              Width="118"
-              Height="118"
-              Margin="0,2,70,0"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Top"
-              Background="{StaticResource PrismSurfaceStrongBrush}"
-              CornerRadius="10"
-              Opacity="0.82"
-              RenderTransformOrigin="50%,50%">
-            <Border.RenderTransform>
-              <RotateTransform Angle="4" />
-            </Border.RenderTransform>
-            <Grid>
-              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="28" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverTwoUrl}" Stretch="UniformToFill" CornerRadius="10" DecodeMaxEdge="512" />
-            </Grid>
-          </Border>
-          <Border
-              Width="128"
-              Height="128"
-              Margin="0,0,6,8"
-              HorizontalAlignment="Right"
-              VerticalAlignment="Bottom"
-              Background="{StaticResource PrismSurfaceStrongBrush}"
-              CornerRadius="10"
-              Opacity="0.9"
-              RenderTransformOrigin="50%,50%">
-            <Border.RenderTransform>
-              <RotateTransform Angle="5" />
-            </Border.RenderTransform>
-            <Grid>
-              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="30" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverThreeUrl}" Stretch="UniformToFill" CornerRadius="10" DecodeMaxEdge="512" />
-            </Grid>
-          </Border>
-          <Border
-              Width="148"
-              Height="148"
-              Margin="72,0,0,4"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Bottom"
-              Background="{StaticResource PrismSurfaceStrongBrush}"
-              CornerRadius="10"
-              RenderTransformOrigin="50%,50%">
-            <Border.RenderTransform>
-              <RotateTransform Angle="-2" />
-            </Border.RenderTransform>
-            <Grid>
-              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="34" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverFourUrl}" Stretch="UniformToFill" CornerRadius="10" DecodeMaxEdge="512" />
-            </Grid>
-          </Border>
-        </Grid>
+        <TextBlock Text="{Binding #BannerRoot.Subtitle}" FontSize="11" Foreground="#D8BFCC" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+      </StackPanel>
+      <Grid x:Name="CoverCollage" Grid.Column="1" Width="340" Height="194" VerticalAlignment="Center" IsHitTestVisible="False">
+        <Border Width="144" Height="144" CornerRadius="10" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#65505E" BoxShadow="0 6 16 0 #40000000" RenderTransformOrigin="50%,50%"><Border.RenderTransform><RotateTransform Angle="-9" /></Border.RenderTransform><media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverOneUrl}" CornerRadius="10" Stretch="UniformToFill" DecodeMaxEdge="256" /></Border>
+        <Border Width="144" Height="144" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Center" Background="#65505E" BoxShadow="0 6 16 0 #40000000" RenderTransformOrigin="50%,50%"><Border.RenderTransform><RotateTransform Angle="9" /></Border.RenderTransform><media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverThreeUrl}" CornerRadius="10" Stretch="UniformToFill" DecodeMaxEdge="256" /></Border>
+        <Border Width="190" Height="190" CornerRadius="12" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#77606E" BoxShadow="0 8 24 0 #50000000"><media:StableCoverImage SourcePath="{Binding #BannerRoot.CoverTwoUrl}" CornerRadius="12" Stretch="UniformToFill" DecodeMaxEdge="384" /></Border>
       </Grid>
     </Grid>
-  </Border>
+  </media:RoundedSurface>
 </UserControl>

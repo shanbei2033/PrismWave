@@ -1,10 +1,8 @@
 using System;
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 
 namespace PrismWave.Avalonia.Controls.Lyrics;
 
@@ -41,6 +39,8 @@ public sealed class LyricsLinePresenter : Control
     private double _blurMix;
     private double _karaokeProgress;
     private double _activation;
+    private string _text = string.Empty;
+    private LyricsKaraokeReveal? _karaokeReveal;
 
     /// <summary>行盒高度（含行距余量），由布局缓存提供。</summary>
     public double LineHeight { get; private set; }
@@ -54,8 +54,10 @@ public sealed class LyricsLinePresenter : Control
         RenderTransform = _transform;
     }
 
-    public void SetContent(FormattedText baseText, FormattedText highlightText, double lineHeight)
+    public void SetContent(FormattedText baseText, FormattedText highlightText, double lineHeight, string text)
     {
+        _text = text;
+        _karaokeReveal = null;
         _baseText = baseText;
         _highlightText = highlightText;
         LineHeight = lineHeight;
@@ -75,19 +77,24 @@ public sealed class LyricsLinePresenter : Control
         // Avalonia Matrix 为行向量约定（p' = p*M1*M2，M1 先作用），关于锚点 (0, LineHeight/2) 缩放：
         // T(0,-a) × S × T(0,+a)，再并上位移。顺序写反会把内容拉向原点。
         var anchorY = LineHeight / 2;
-        _transform.Matrix = Matrix.CreateTranslation(0, -anchorY)
+        var matrix = Matrix.CreateTranslation(0, -anchorY)
             * Matrix.CreateScale(scale, scale)
             * Matrix.CreateTranslation(0, anchorY + top);
-        Opacity = opacity;
+        if (_transform.Matrix != matrix) _transform.Matrix = matrix;
+        if (Opacity != opacity) Opacity = opacity;
+        var previousBlur = _blurMix;
+        var contentChanged = false;
         _blurMix = Math.Clamp(blurAmount / MaxBlurAmount, 0, 1);
         if (_blurMix > 0.02 && _blurredBitmap is null && _baseText is not null)
         {
             BuildBlurredBitmap();
+            contentChanged = true;
         }
 
+        contentChanged |= previousBlur != _blurMix || _karaokeProgress != karaokeProgress || _activation != activation;
         _karaokeProgress = karaokeProgress;
         _activation = activation;
-        InvalidateVisual();
+        if (contentChanged) InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -135,23 +142,35 @@ public sealed class LyricsLinePresenter : Control
 
     private void DrawSharp(DrawingContext context, double opacity)
     {
+        if (_baseText is null) return;
         using var opacityPush = context.PushOpacity(opacity);
         context.DrawText(_baseText, new Point(0, 0));
-        if (_karaokeProgress > 0 && _activation > 0.001)
+        if (_highlightText is not null && _karaokeProgress > 0 && _activation > 0.001)
         {
-            var progress = Math.Clamp(_karaokeProgress, 0, 1);
-            var revealWidth = Math.Max(0, _baseText.Width * progress);
-            // 高亮白字随 activation 单独衰减：转场期 outgoing 行 progress 定格时
-            // 白字快速淡出（灰底保留），避免与新活动行同时全白（两行同亮）。
-            using var highlightPush = context.PushOpacity(opacity * Math.Clamp(_activation, 0, 1));
-            using var clipPush = context.PushClip(new Rect(0, 0, revealWidth, LineHeight + 2));
-            context.DrawText(_highlightText!, new Point(0, 0));
+            using var highlightPush = context.PushOpacity(Math.Clamp(_activation, 0, 1));
+            if (_karaokeProgress >= 1)
+            {
+                context.DrawText(_highlightText, default);
+                return;
+            }
+            _karaokeReveal ??= new LyricsKaraokeReveal(_text, _baseText);
+            var reveal = _karaokeReveal.Resolve(_karaokeProgress);
+            if (reveal.Completed is { } completed)
+            {
+                using var prefixClip = context.PushGeometryClip(completed);
+                context.DrawText(_highlightText, default);
+            }
+            if (reveal.Partial.Width > 0)
+            {
+                using var partialClip = context.PushClip(reveal.Partial);
+                context.DrawText(_highlightText, default);
+            }
         }
     }
 
     /// <summary>
     /// 对齐 WinUI 版的模糊结构：文本离屏渲染 → 拷出 premultiplied BGRA →
-    /// 真高斯核分离卷积（水平+垂直，σ=1.9 DIP）→ 写回 WriteableBitmap。
+    /// Skia 原生双轴高斯模糊（σ=1.9 DIP）→ 写回 WriteableBitmap。
     /// 稳态渲染时模糊底图上再叠 18% 清晰文本（CrispOverlayOpacity），保留字形轮廓感。
     /// </summary>
     private void BuildBlurredBitmap()
@@ -171,107 +190,7 @@ public sealed class LyricsLinePresenter : Control
             context.DrawText(_baseText, new Point(BlurPadding, BlurPadding));
         }
 
-        var pixels = new byte[width * height * 4];
-        var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
-        {
-            source.CopyPixels(new PixelRect(0, 0, width, height), handle.AddrOfPinnedObject(), pixels.Length, width * 4);
-        }
-        finally
-        {
-            handle.Free();
-        }
-
-        // 1) premultiplied 空间各通道展开为 float 平面（线性运算，各通道独立合法）
-        var pixelCount = width * height;
-        var planes = new float[4][];
-        var scratch = new float[pixelCount];
-        for (var channel = 0; channel < 4; channel++)
-        {
-            var plane = new float[pixelCount];
-            for (var i = 0; i < pixelCount; i++)
-            {
-                plane[i] = pixels[(i * 4) + channel];
-            }
-
-            // 2) 真高斯模糊（分离两遍，σ 单位与位图像素 1:1）
-            GaussianBlur(plane, scratch, width, height, BlurSigma);
-            planes[channel] = plane;
-        }
-
-        // 3) 写回原尺寸 WriteableBitmap
-        var bitmap = new WriteableBitmap(
-            new PixelSize(width, height),
-            new Vector(96, 96),
-            PixelFormat.Bgra8888,
-            AlphaFormat.Premul);
-        using (var frame = bitmap.Lock())
-        {
-            var rowBytes = frame.RowBytes;
-            var rowBuffer = new byte[width * 4];
-            for (var y = 0; y < height; y++)
-            {
-                var row = y * width;
-                for (var x = 0; x < width; x++)
-                {
-                    var offset = x * 4;
-                    for (var channel = 0; channel < 4; channel++)
-                    {
-                        rowBuffer[offset + channel] = (byte)Math.Clamp(planes[channel][row + x] + 0.5f, 0, 255);
-                    }
-                }
-
-                Marshal.Copy(rowBuffer, 0, frame.Address + (y * rowBytes), Math.Min(rowBytes, width * 4));
-            }
-        }
-
-        _blurredBitmap = bitmap;
-    }
-
-    /// <summary>真高斯模糊（可分离）：预计算一维高斯权重核（半径 3σ 截断），
-    /// 水平、垂直各卷积一遍，O(r)/像素；边界 clamp。</summary>
-    private static void GaussianBlur(float[] plane, float[] scratch, int width, int height, double sigma)
-    {
-        var radius = Math.Max(1, (int)Math.Ceiling(sigma * 3));
-        var window = (radius * 2) + 1;
-        var kernel = new float[window];
-        var sum = 0.0;
-        for (var k = -radius; k <= radius; k++)
-        {
-            var w = Math.Exp(-(k * k) / (2 * sigma * sigma));
-            kernel[k + radius] = (float)w;
-            sum += w;
-        }
-
-        for (var k = 0; k < window; k++)
-        {
-            kernel[k] /= (float)sum;
-        }
-
-        ConvolvePass(plane, scratch, width, height, kernel, radius, horizontal: true);
-        ConvolvePass(scratch, plane, width, height, kernel, radius, horizontal: false);
-    }
-
-    private static void ConvolvePass(float[] source, float[] target, int width, int height, float[] kernel, int radius, bool horizontal)
-    {
-        var main = horizontal ? width : height;
-        var cross = horizontal ? height : width;
-        var window = (radius * 2) + 1;
-        for (var line = 0; line < cross; line++)
-        {
-            var baseIndex = line * main;
-            for (var i = 0; i < main; i++)
-            {
-                float acc = 0;
-                for (var k = 0; k < window; k++)
-                {
-                    var sample = Math.Clamp(i + k - radius, 0, main - 1);
-                    acc += kernel[k] * source[baseIndex + sample];
-                }
-
-                target[baseIndex + i] = acc;
-            }
-        }
+        _blurredBitmap = LyricsBitmapBlur.Create(source, BlurSigma);
     }
 
     private void ReleaseBlurredBitmap()

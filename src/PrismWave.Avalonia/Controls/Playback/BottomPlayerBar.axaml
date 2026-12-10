@@ -1,279 +1,44 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
-             x:Class="PrismWave.Avalonia.Controls.Playback.BottomPlayerBar"
-             x:Name="PlayerRoot"
-             SizeChanged="BottomPlayerBar_SizeChanged">
-
-  <Border
-      Height="{StaticResource PrismPlayerBarHeight}"
-      Padding="20,11"
-      Background="{StaticResource PrismGlassBrush}"
-      BorderBrush="{StaticResource PrismCardBorderBrush}"
-      BorderThickness="1"
-      CornerRadius="18">
-    <Grid x:Name="PlayerLayout" ColumnSpacing="18">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-
-      <!-- 左：封面 + 标题/副标题/状态，点击进入 FullPlay -->
-      <Button
-          x:Name="TrackRegion"
-          MinWidth="0"
-          Padding="0"
-          Background="Transparent"
-          BorderThickness="0"
-          HorizontalContentAlignment="Stretch"
-          VerticalContentAlignment="Stretch"
-          Command="{Binding $parent[UserControl].FullPlayCommand}">
-        <Grid x:Name="TrackLayout" ColumnSpacing="12">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="58" />
-            <ColumnDefinition Width="*" />
-          </Grid.ColumnDefinitions>
-          <Border
-              x:Name="CoverButton"
-              Width="58"
-              Height="58"
-              Background="{StaticResource PrismAccentDeepBrush}"
-              CornerRadius="9">
-            <Panel>
-              <TextBlock
-                  Text="&#xE8D6;"
-                  FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                  FontSize="22"
-                  Foreground="{StaticResource PrismTextSecondaryBrush}"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="256" />
-            </Panel>
-          </Border>
-
-          <StackPanel
-              x:Name="TrackTextStack"
-              Grid.Column="1"
-              MinWidth="0"
-              VerticalAlignment="Center"
-              Spacing="3">
-            <TextBlock
-                Text="{Binding CurrentTitle}"
-                FontSize="15"
-                FontWeight="SemiBold"
-                Foreground="{StaticResource PrismTextPrimaryBrush}"
-                TextTrimming="CharacterEllipsis"
-                TextWrapping="NoWrap" />
-            <TextBlock
-                x:Name="SubtitleText"
-                Text="{Binding CurrentSubtitle}"
-                FontSize="13"
-                Foreground="{StaticResource PrismTextSecondaryBrush}"
-                TextTrimming="CharacterEllipsis"
-                TextWrapping="NoWrap" />
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
+             x:Class="PrismWave.Avalonia.Controls.Playback.BottomPlayerBar" x:Name="PlayerRoot" SizeChanged="BottomPlayerBar_SizeChanged">
+  <Border MinHeight="100" Padding="22,10" Background="{StaticResource PrismGlassBrush}" BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="0,1,0,0">
+    <Grid x:Name="PlayerLayout" ColumnDefinitions="*,440,*" ColumnSpacing="26">
+      <Button x:Name="TrackRegion" Classes="flat" Padding="0" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" Command="{Binding #PlayerRoot.FullPlayCommand}">
+        <Grid x:Name="TrackLayout" ColumnDefinitions="54,*" ColumnSpacing="12">
+          <media:RoundedSurface x:Name="CoverButton" Width="54" Height="54" CornerRadius="9" Background="{StaticResource PrismSurfaceStrongBrush}">
+            <Grid><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="23" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /><media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="160" /></Grid>
+          </media:RoundedSurface>
+          <StackPanel Grid.Column="1" x:Name="TrackTextStack" VerticalAlignment="Center" Spacing="3">
+            <TextBlock Text="{Binding CurrentTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="SubtitleText" Text="{Binding CurrentSubtitle}" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
             <Panel x:Name="ErrorText">
-              <TextBlock
-                  Text="{Binding StatusLabel}"
-                  FontSize="12"
-                  Foreground="{StaticResource PrismTextSecondaryBrush}"
-                  TextTrimming="CharacterEllipsis"
-                  TextWrapping="NoWrap"
-                  IsVisible="{Binding IsLoading}" />
-              <TextBlock
-                  Text="{Binding Error}"
-                  FontSize="12"
-                  Foreground="{StaticResource PrismDangerBrush}"
-                  TextTrimming="CharacterEllipsis"
-                  TextWrapping="NoWrap"
-                  IsVisible="{Binding HasError}" />
+              <TextBlock Text="{Binding StatusLabel}" FontSize="11" Foreground="{StaticResource PrismTextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !HasError}" />
+              <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{StaticResource PrismDangerBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasError}" />
             </Panel>
           </StackPanel>
         </Grid>
       </Button>
-
-      <!-- 中：传输控制 + 进度条 -->
-      <Grid
-          x:Name="CenterRegion"
-          Grid.Column="1"
-          MinWidth="0"
-          VerticalAlignment="Center">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto" />
-          <RowDefinition Height="10" />
-          <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <StackPanel
-            x:Name="TransportControls"
-            Orientation="Horizontal"
-            HorizontalAlignment="Center"
-            Spacing="8">
-          <Button
-              x:Name="FavoriteButton"
-              Width="36"
-              Height="36"
-              Padding="0"
-              Background="Transparent"
-              BorderThickness="0"
-              CornerRadius="18"
-              Command="{Binding ToggleCurrentFavoriteCommand}"
-              IsEnabled="{Binding CanFavoriteCurrentTrack}">
-            <TextBlock
-                Text="{Binding CurrentFavoriteGlyph}"
-                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                FontSize="16"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center" />
+      <Grid x:Name="CenterRegion" Grid.Column="1" RowDefinitions="44,28" VerticalAlignment="Center">
+        <StackPanel x:Name="TransportControls" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Button x:Name="ModeButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackMode}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackMode}" Command="{Binding CycleModeCommand}"><TextBlock Text="{Binding ModeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" /></Button>
+          <Button x:Name="PreviousButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" Command="{Binding PreviousCommand}"><TextBlock Text="&#xE892;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
+          <Button x:Name="PlayPauseButton" Classes="transportPlay" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}" Command="{Binding TogglePlayPauseCommand}">
+            <playback:PlaybackButtonIcon x:Name="PlayPauseIcon" Width="22" Height="22" Foreground="#202027" IsLoading="{Binding IsLoading}" IsPlaying="{Binding IsPlaying}" />
           </Button>
-          <Button
-              x:Name="ModeButton"
-              Width="36"
-              Height="36"
-              Padding="0"
-              Background="Transparent"
-              BorderThickness="0"
-              CornerRadius="18"
-              Command="{Binding CycleModeCommand}">
-            <TextBlock
-                Text="{Binding ModeGlyph}"
-                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                FontSize="15"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center" />
-          </Button>
-          <Button
-              x:Name="PreviousButton"
-              Width="40"
-              Height="40"
-              Padding="0"
-              Background="Transparent"
-              BorderThickness="0"
-              CornerRadius="18"
-              Command="{Binding PreviousCommand}">
-            <TextBlock
-                Text="&#xE892;"
-                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                FontSize="16"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center" />
-          </Button>
-          <Button
-              x:Name="PlayPauseButton"
-              Width="52"
-              Height="52"
-              Padding="0"
-              Command="{Binding TogglePlayPauseCommand}"
-              Background="{StaticResource PrismAccentBrush}"
-              BorderThickness="0"
-              CornerRadius="26">
-            <Panel>
-              <TextBlock
-                  Text="{Binding ToggleGlyph}"
-                  FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                  FontSize="20"
-                  Foreground="White"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center"
-                  IsVisible="{Binding !IsLoading}" />
-              <ProgressBar
-                  Width="22"
-                  Height="22"
-                  IsIndeterminate="True"
-                  IsVisible="{Binding IsLoading}" />
-            </Panel>
-          </Button>
-          <Button
-              x:Name="NextButton"
-              Width="40"
-              Height="40"
-              Padding="0"
-              Background="Transparent"
-              BorderThickness="0"
-              CornerRadius="18"
-              Command="{Binding NextCommand}">
-            <TextBlock
-                Text="&#xE893;"
-                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                FontSize="16"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center" />
-          </Button>
-          <Button
-              x:Name="QueueButton"
-              Width="36"
-              Height="36"
-              Padding="0"
-              Background="Transparent"
-              BorderThickness="0"
-              CornerRadius="18"
-              Command="{Binding $parent[UserControl].QueueCommand}">
-            <TextBlock
-                Text="&#xE8FD;"
-                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                FontSize="16"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center" />
-          </Button>
+          <Button x:Name="NextButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" Command="{Binding NextCommand}"><TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
+          <Button x:Name="FavoriteButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" Command="{Binding ToggleCurrentFavoriteCommand}"><TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" /></Button>
         </StackPanel>
-
-        <Grid Grid.Row="2" ColumnSpacing="10">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock
-              MinWidth="42"
-              Text="{Binding PositionLabel}"
-              FontSize="12"
-              Foreground="{StaticResource PrismTextSecondaryBrush}"
-              HorizontalAlignment="Right"
-              VerticalAlignment="Center"
-              TextAlignment="Right" />
-          <Slider
-              x:Name="SeekSlider"
-              Grid.Column="1"
-              MinWidth="56"
-              Minimum="0"
-              Maximum="{Binding DurationSeconds}"
-              Value="{Binding PositionSeconds, Mode=OneWay}"
-              PointerCaptureLost="SeekSlider_PointerCaptureLost"
-              KeyUp="SeekSlider_KeyUp" />
-          <TextBlock
-              Grid.Column="2"
-              MinWidth="42"
-              Text="{Binding DurationLabel}"
-              FontSize="12"
-              Foreground="{StaticResource PrismTextSecondaryBrush}"
-              VerticalAlignment="Center" />
+        <Grid Grid.Row="1" ColumnDefinitions="38,*,38" ColumnSpacing="10">
+          <TextBlock Text="{Binding PositionLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center" />
+          <Slider x:Name="SeekSlider" Classes="filledProgress" Grid.Column="1" MinWidth="56" Minimum="0" Maximum="{Binding SeekMaximum}" IsEnabled="{Binding CanSeek}" Value="{Binding PositionSeconds, Mode=OneWay}" PointerCaptureLost="SeekSlider_PointerCaptureLost" KeyUp="SeekSlider_KeyUp" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" />
+          <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
         </Grid>
       </Grid>
-
-      <!-- 右：音量 -->
-      <StackPanel
-          x:Name="VolumeRegion"
-          Grid.Column="2"
-          Orientation="Horizontal"
-          Spacing="8"
-          HorizontalAlignment="Right"
-          VerticalAlignment="Center">
-        <TextBlock
-            Text="&#xE995;"
-            FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-            FontSize="16"
-            Foreground="{StaticResource PrismTextSecondaryBrush}"
-            VerticalAlignment="Center" />
-        <Slider
-            x:Name="VolumeSlider"
-            Width="130"
-            Minimum="0"
-            Maximum="1"
-            SmallChange="0.01"
-            Value="{Binding Volume, Mode=OneWay}"
-            ValueChanged="VolumeSlider_ValueChanged" />
+      <StackPanel x:Name="VolumeRegion" Grid.Column="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <TextBlock Text="&#xE995;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
+        <Slider x:Name="VolumeSlider" Classes="filledProgress volume" Width="108" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding Volume, Mode=OneWay}" ValueChanged="VolumeSlider_ValueChanged" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" />
+        <Border Width="1" Height="20" Background="{StaticResource PrismCardBorderBrush}" Margin="6,0" />
+        <Button x:Name="QueueButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" Command="{Binding #PlayerRoot.QueueCommand}"><TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" /></Button>
       </StackPanel>
-
     </Grid>
   </Border>
 </UserControl>

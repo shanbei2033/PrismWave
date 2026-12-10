@@ -1,4 +1,4 @@
-﻿using Xunit;
+using Xunit;
 
 namespace PrismWave_WinUI.Tests;
 
@@ -23,8 +23,24 @@ public sealed class PlaybackQueueServiceStructureTests
         var method = ExtractMethod(ReadPlaybackService(), "RemoveFromQueue");
 
         Assert.DoesNotContain("RemoveAll", method, StringComparison.Ordinal);
-        Assert.Contains("RemoveAt", method, StringComparison.Ordinal);
-        Assert.Contains("AdvanceQueueRevision();", method, StringComparison.Ordinal);
+        Assert.Contains("RemoveQueueItemAt(index)", method, StringComparison.Ordinal);
+        var byIndex = ExtractMethod(ReadPlaybackService(), "RemoveQueueItemAt");
+        Assert.Contains("_queue.RemoveAt(index)", byIndex, StringComparison.Ordinal);
+        Assert.Contains("AdvanceQueueRevision();", byIndex, StringComparison.Ordinal);
+        Assert.Contains("currentIndex == index", byIndex, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PlayQueueItemAt_UsesChosenPositionInsteadOfMatchingSongId()
+    {
+        var source = ReadPlaybackService();
+        var byTrack = ExtractMethod(source, "PlayFromQueue");
+        Assert.Contains("ReferenceEquals(item, track)", byTrack, StringComparison.Ordinal);
+        Assert.Contains("PlayQueueItemAt(index)", byTrack, StringComparison.Ordinal);
+        var byIndex = ExtractMethod(source, "PlayQueueItemAt");
+        Assert.Contains("var queuedTrack = _queue[index]", byIndex, StringComparison.Ordinal);
+        Assert.Contains("CurrentTrack = queuedTrack", byIndex, StringComparison.Ordinal);
+        Assert.Contains("LoadCurrentTrack(autoplay: true)", byIndex, StringComparison.Ordinal);
     }
 
     [Fact]

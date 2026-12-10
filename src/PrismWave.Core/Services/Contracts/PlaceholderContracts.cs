@@ -36,10 +36,6 @@ public interface IDialogService
 {
 }
 
-public interface IUpdateService
-{
-}
-
 public interface IThemeService
 {
     string ThemeName { get; }

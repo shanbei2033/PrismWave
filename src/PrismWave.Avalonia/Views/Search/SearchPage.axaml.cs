@@ -12,6 +12,7 @@ public sealed partial class SearchPage : UserControl
     public SearchPage()
     {
         InitializeComponent();
+        PrismWave.Avalonia.Infrastructure.TrackListInteraction.Attach(ResultsList, item => { if (item is SearchResultModel result) App.Services.Search.PlaySearchResultCommand.Execute(result); });
         DataContext = App.Services.Search;
     }
 
@@ -79,12 +80,11 @@ public sealed partial class SearchPage : UserControl
             return;
         }
 
-        // 菜单挂在行 Grid 的 ContextFlyout 上（与右键共用同一实例），锚定按钮弹出。
         for (var parent = button.Parent as Control; parent is not null; parent = parent.Parent as Control)
         {
-            if (parent.ContextFlyout is FluentAvalonia.UI.Controls.FAMenuFlyout flyout)
+            if (parent.Tag is SearchResultModel result)
             {
-                flyout.ShowAt(button);
+                PrismWave.Avalonia.Infrastructure.TrackContextMenu.Show(button, result);
                 return;
             }
         }

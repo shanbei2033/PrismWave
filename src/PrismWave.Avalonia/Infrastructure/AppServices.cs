@@ -22,6 +22,8 @@ public sealed class AppServices
     {
     }
 
+    public UserPlaylistStore Playlists { get; } = new();
+
     public required ISettingsService SettingsService { get; init; }
     public required ILibraryService LibraryService { get; init; }
     public required IPlaybackService PlaybackService { get; init; }
@@ -47,6 +49,7 @@ public sealed class AppServices
     public required ArtistsViewModel Artists { get; init; }
     public required FavoritesViewModel Favorites { get; init; }
     public required SettingsViewModel Settings { get; init; }
+    public required AboutSettingsViewModel About { get; init; }
     public required HitsStatusViewModel Hits { get; init; }
 
     public static AppServices Create(Func<Window?> topLevelProvider)
@@ -77,7 +80,9 @@ public sealed class AppServices
             playbackService,
             lyricsService,
             coverService,
-            libraryService);
+            libraryService,
+            settingsService,
+            uiDispatcher);
         var shell = new ShellViewModel(settingsService, libraryService, playback);
         var home = new HomeViewModel(onlineHomeService, playbackService, coverService);
         var search = new SearchViewModel(
@@ -93,6 +98,7 @@ public sealed class AppServices
         var favorites = new FavoritesViewModel(libraryService, playbackService);
         var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache);
         var hits = new HitsStatusViewModel(hitsService, hitsPlaybackSession);
+        var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher);
 
         return new AppServices
         {
@@ -120,6 +126,7 @@ public sealed class AppServices
             Artists = artists,
             Favorites = favorites,
             Settings = settings,
+            About = about,
             Hits = hits
         };
     }

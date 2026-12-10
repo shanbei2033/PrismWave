@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using Avalonia;
-using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -19,12 +17,10 @@ namespace PrismWave.Avalonia.Views.Shell;
 
 public partial class ShellPage : UserControl
 {
-    private static readonly double MotionNormalMs =
-        Application.Current!.Resources.TryGetValue("MotionNormal", out var motion)
-            ? (double)motion!
-            : 240d;
-
     private bool _isShellLoaded;
+    private int _immersiveRevision;
+    private Control? _queueFocusReturnTarget;
+    private int _queueFocusRevision;
     private readonly Dictionary<string, Control> _pageCache = new(StringComparer.Ordinal);
     private ShellViewModel Shell => App.Services.Shell;
 
@@ -56,15 +52,14 @@ public partial class ShellPage : UserControl
         Shell.PropertyChanged += Shell_PropertyChanged;
         PlaybackQueuePane.CloseRequested += QueuePane_CloseRequested;
 
+        if (Shell.IsQueuePaneOpen)
+        {
+            SetQueuePaneFocus(true);
+        }
+
         if (TopLevel.GetTopLevel(this) is { } topLevel)
         {
             topLevel.KeyDown += TopLevel_KeyDown;
-        }
-
-        if (Nav.SettingsItem is NavigationViewItem settingsItem)
-        {
-            settingsItem.Tag = "Settings";
-            settingsItem.Content = Shell.SettingsLabel;
         }
 
         SyncSelection(Shell.SelectedRoute);
@@ -90,6 +85,8 @@ public partial class ShellPage : UserControl
         Shell.NavigationRequested -= Shell_NavigationRequested;
         Shell.PropertyChanged -= Shell_PropertyChanged;
         PlaybackQueuePane.CloseRequested -= QueuePane_CloseRequested;
+        ++_queueFocusRevision;
+        _queueFocusReturnTarget = null;
 
         if (TopLevel.GetTopLevel(this) is { } topLevel)
         {
@@ -123,15 +120,12 @@ public partial class ShellPage : UserControl
         Shell.CloseQueuePaneCommand.Execute(null);
     }
 
-    private void Nav_ItemInvoked(object? sender, NavigationViewItemInvokedEventArgs e)
+    private void ToggleSidebar_Click(object? sender, RoutedEventArgs e) => Nav.IsPaneOpen = !Nav.IsPaneOpen;
+
+    private void Nav_Click(object? sender, RoutedEventArgs e)
     {
-        if (e.InvokedItemContainer is NavigationViewItem item
-            && item.Tag is string route
-            && !string.Equals(route, Shell.SelectedRoute, StringComparison.Ordinal))
-        {
-            StartupLog.Write($"[Avalonia] navigate invoked: {route}");
+        if (sender is Button { Tag: string route } && route != Shell.SelectedRoute)
             Shell.Navigate(route);
-        }
     }
 
     private void Shell_NavigationRequested(object? sender, ShellNavigationRequest request)
@@ -149,61 +143,70 @@ public partial class ShellPage : UserControl
 
     private void ShowImmersive(string route)
     {
-        // 对齐 WinUI：FullPlay/HITS 均为沉浸式全屏路由，覆盖侧栏与底部播放栏。
+        ++_immersiveRevision;
+        FullPlayOverlay.IsVisible = true;
+        FullPlayOverlay.IsHitTestVisible = true;
         FullPlayHost.Content = route == "Hits"
             ? new Views.Hits.HitsStatusPage()
             : new Views.Player.FullPlayPage();
-        FullPlayOverlay.IsVisible = true;
-        FullPlayOverlay.IsHitTestVisible = true;
-        if (FullPlayHost.Content is Control content)
-        {
-            PlayEnterTransition(content);
-        }
     }
 
-    private void HideFullPlay()
+    private async void HideFullPlay()
     {
-        if (!FullPlayOverlay.IsVisible)
+        if (!FullPlayOverlay.IsVisible) return;
+        var revision = ++_immersiveRevision;
+        FullPlayOverlay.IsHitTestVisible = false;
+        FullPlayHost.Content = null;
+        await FullPlayHost.TransitionTask;
+        if (revision == _immersiveRevision && FullPlayHost.Content is null)
+            FullPlayOverlay.IsVisible = false;
+    }
+
+    private void SetQueuePaneFocus(bool isOpen)
+    {
+        var revision = ++_queueFocusRevision;
+        if (isOpen)
+        {
+            _queueFocusReturnTarget = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (revision != _queueFocusRevision || !_isShellLoaded || !Shell.IsQueuePaneOpen)
+                {
+                    return;
+                }
+
+                PlaybackQueuePane.FindControl<Button>("QueueCloseButton")?.Focus();
+            }, DispatcherPriority.Input);
+            return;
+        }
+
+        PlaybackQueuePane.CancelPendingInteraction();
+        var target = _queueFocusReturnTarget;
+        _queueFocusReturnTarget = null;
+        if (target is { IsEffectivelyVisible: true, IsEnabled: true, Focusable: true }
+            && target.Focus())
         {
             return;
         }
 
-        FullPlayOverlay.IsVisible = false;
-        FullPlayOverlay.IsHitTestVisible = false;
-        FullPlayHost.Content = null;
+        ShellBottomPlayerBar.FindControl<Button>("QueueButton")?.Focus();
     }
-
     private void Shell_PropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(ShellViewModel.SelectedRoute))
         {
             SyncSelection(Shell.SelectedRoute);
         }
+        else if (args.PropertyName == nameof(ShellViewModel.IsQueuePaneOpen))
+        {
+            SetQueuePaneFocus(Shell.IsQueuePaneOpen);
+        }
     }
 
     private void SyncSelection(string route)
     {
-        foreach (var item in EnumerateSelectableItems())
-        {
-            if (item.Tag is string tag && string.Equals(tag, route, StringComparison.Ordinal))
-            {
-                Nav.SelectedItem = item;
-                return;
-            }
-        }
-    }
-
-    private IEnumerable<NavigationViewItemBase> EnumerateSelectableItems()
-    {
-        foreach (var item in Nav.MenuItems.OfType<NavigationViewItemBase>())
-        {
-            yield return item;
-        }
-
-        if (Nav.SettingsItem is NavigationViewItemBase settings)
-        {
-            yield return settings;
-        }
+        foreach (var item in new[] { HomeNav, SearchNav, LibraryNav, AlbumsNav, ArtistsNav, FavoritesNav, PlaylistsNav, HitsNav, SettingsNav })
+            item.Classes.Set("selected", string.Equals(item.Tag as string, route, StringComparison.Ordinal));
     }
 
     private void ShowRoute(string route)
@@ -224,43 +227,7 @@ public partial class ShellPage : UserControl
         }
 
         ContentHost.Content = page;
-        PlayEnterTransition(page);
+
     }
 
-    private static void PlayEnterTransition(Control content)
-    {
-        var easing = new SplineEasing(0.1, 0.9, 0.2, 1.0);
-        var duration = TimeSpan.FromMilliseconds(MotionNormalMs);
-
-        var translate = new TranslateTransform(72, 0)
-        {
-            Transitions = new Transitions
-            {
-                new DoubleTransition
-                {
-                    Property = TranslateTransform.XProperty,
-                    Duration = duration,
-                    Easing = easing
-                }
-            }
-        };
-        content.RenderTransform = translate;
-        content.Opacity = 0;
-        content.Transitions = new Transitions
-        {
-            new DoubleTransition
-            {
-                Property = Visual.OpacityProperty,
-                Duration = duration,
-                Easing = easing
-            }
-        };
-
-        // 下一帧再触发目标值，确保 transition 生效
-        Dispatcher.UIThread.Post(() =>
-        {
-            translate.X = 0;
-            content.Opacity = 1;
-        }, DispatcherPriority.Render);
-    }
 }

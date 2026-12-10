@@ -1,0 +1,58 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="Segoe UI,Microsoft YaHei UI,sans-serif" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+  </Style>
+  <Style Selector="TextBlock.pageTitle">
+    <Setter Property="FontSize" Value="25" /><Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+  </Style>
+  <Style Selector="TextBlock.sectionTitle">
+    <Setter Property="FontSize" Value="18" /><Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="TextBlock.caption">
+    <Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{StaticResource PrismTextSecondaryBrush}" />
+  </Style>
+  <Style Selector="Button">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Background" Value="{StaticResource PrismControlBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+    <Setter Property="BorderBrush" Value="#767872" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+          <Border x:Name="ButtonLight" BorderBrush="#BFFFFFFF" BorderThickness="1,1,0,0" CornerRadius="{TemplateBinding CornerRadius}">
+            <Border x:Name="ButtonShade" BorderBrush="#30000000" BorderThickness="0,0,1,1" CornerRadius="{TemplateBinding CornerRadius}">
+              <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
+            </Border>
+          </Border>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button:pointerover /template/ Border#ButtonSurface"><Setter Property="Background" Value="#F8F8F3" /></Style>
+  <Style Selector="Button:pressed /template/ Border#ButtonSurface"><Setter Property="Background" Value="#C7C9C5" /></Style>
+  <Style Selector="Button:pressed /template/ Border#ButtonLight"><Setter Property="BorderBrush" Value="#60000000" /></Style>
+  <Style Selector="Button:focus-visible /template/ Border#ButtonSurface"><Setter Property="BorderBrush" Value="{StaticResource PrismAccentBrush}" /><Setter Property="BoxShadow" Value="0 0 0 2 #667AAB" /></Style>
+  <Style Selector="Button:disabled"><Setter Property="Opacity" Value="0.42" /></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="{StaticResource PrismAccentBrush}" /><Setter Property="Foreground" Value="White" /><Setter Property="BorderBrush" Value="{StaticResource PrismAccentDeepBrush}" /></Style>
+  <Style Selector="Button.primary:pointerover /template/ Border#ButtonSurface"><Setter Property="Background" Value="#365397" /></Style>
+  <Style Selector="Button.primary:pressed /template/ Border#ButtonSurface"><Setter Property="Background" Value="#1D2F66" /></Style>
+  <Style Selector="Button.flat /template/ Border#ButtonLight"><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="Button.flat /template/ Border#ButtonShade"><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="Button.nav"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="Height" Value="40" /><Setter Property="Margin" Value="8,2" /><Setter Property="Padding" Value="10,0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="Button.nav.selected"><Setter Property="Background" Value="{StaticResource PrismAccentBrush}" /><Setter Property="Foreground" Value="White" /></Style>
+  <Style Selector="Button.nav.selected:pointerover /template/ Border#ButtonSurface"><Setter Property="Background" Value="#365397" /></Style>
+  <Style Selector="TextBox"><Setter Property="MinHeight" Value="36" /><Setter Property="CornerRadius" Value="2" /><Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#8B8D85" /><Setter Property="BorderThickness" Value="1" /><Setter Property="SelectionBrush" Value="{StaticResource PrismSelectionBrush}" /></Style>
+  <Style Selector="ComboBox"><Setter Property="MinHeight" Value="34" /><Setter Property="CornerRadius" Value="3" /></Style>
+  <Style Selector="ListBox"><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="ListBoxItem"><Setter Property="CornerRadius" Value="2" /><Setter Property="Padding" Value="4,1" /><Setter Property="Margin" Value="0,1" /></Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="{StaticResource PrismSelectionBrush}" /><Setter Property="BorderBrush" Value="{StaticResource PrismAccentSoftBrush}" /><Setter Property="BorderThickness" Value="1" /></Style>
+  <Style Selector="Slider"><Setter Property="Foreground" Value="{StaticResource PrismAccentBrush}" /></Style>
+  <Style Selector="ToolTip"><Setter Property="Background" Value="#FFFFE8" /><Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" /><Setter Property="CornerRadius" Value="2" /></Style>
+  <Style Selector="Border.panelBorder"><Setter Property="Background" Value="{StaticResource PrismSurfaceElevatedBrush}" /><Setter Property="BorderBrush" Value="{StaticResource PrismCardBorderBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="3" /><Setter Property="Padding" Value="18" /></Style>
+</Styles>

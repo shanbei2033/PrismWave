@@ -1,3 +1,4 @@
+using PrismWave.Avalonia.Infrastructure;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -24,6 +25,13 @@ public sealed partial class TrendingSongList : UserControl
     public TrendingSongList()
     {
         InitializeComponent();
+        void Play(object item)
+        {
+            if (item is RankedTrackItem { Track: { } track } && PlayCommand?.CanExecute(track) != false)
+                PlayCommand?.Execute(track);
+        }
+        TrackListInteraction.Attach(LeftList, Play);
+        TrackListInteraction.Attach(RightList, Play);
         LayoutUpdated += OnSelfLayoutUpdated;
     }
 
@@ -139,7 +147,7 @@ public sealed partial class TrendingSongList : UserControl
     {
         if (sender is Button button)
         {
-            (button.ContextFlyout as FluentAvalonia.UI.Controls.FAMenuFlyout)?.ShowAt(button);
+            if (button.DataContext is RankedTrackItem item) TrackContextMenu.Show(button, item);
         }
     }
 

@@ -246,12 +246,15 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        var queuedTrack = _queue.FirstOrDefault(item => item.Id == track.Id);
-        if (queuedTrack is null)
-        {
-            return;
-        }
+        var index = _queue.FindIndex(item => ReferenceEquals(item, track));
+        if (index < 0) index = _queue.FindIndex(item => item.Id == track.Id);
+        PlayQueueItemAt(index);
+    }
 
+    public void PlayQueueItemAt(int index)
+    {
+        if (IsHitsSessionActive || index < 0 || index >= _queue.Count) return;
+        var queuedTrack = _queue[index];
         CurrentTrack = queuedTrack;
         _remoteRecoveryPolicy.BeginTrack(queuedTrack.Id);
         StartupLog.Write($"queue.select: index={_queue.IndexOf(queuedTrack)}, title=\"{queuedTrack.Title}\"");
@@ -335,24 +338,24 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     public void RemoveFromQueue(TrackModel track)
     {
-        if (IsHitsSessionActive)
-        {
-            return;
-        }
+        var index = _queue.FindIndex(item => ReferenceEquals(item, track));
+        if (index < 0) index = _queue.FindIndex(item => item.Id == track.Id);
+        RemoveQueueItemAt(index);
+    }
 
-        StartupLog.Write($"queue.remove: title=\"{track.Title}\", current={CurrentTrack?.Id == track.Id}");
-        var removeIndex = _queue.FindIndex(item => item.Id == track.Id);
-        if (removeIndex < 0)
-        {
-            return;
-        }
-
-        _queue.RemoveAt(removeIndex);
+    public void RemoveQueueItemAt(int index)
+    {
+        if (IsHitsSessionActive || index < 0 || index >= _queue.Count) return;
+        var currentIndex = _queue.FindIndex(item => ReferenceEquals(item, CurrentTrack));
+        if (currentIndex < 0) currentIndex = _queue.FindIndex(item => item.Id == CurrentTrack?.Id);
+        var track = _queue[index];
+        StartupLog.Write($"queue.remove: title=\"{track.Title}\", index={index}, current={currentIndex == index}");
+        _queue.RemoveAt(index);
         AdvanceQueueRevision();
-        if (CurrentTrack?.Id == track.Id)
+        if (currentIndex == index)
         {
             CancelPendingLoad();
-            CurrentTrack = _queue.FirstOrDefault();
+            CurrentTrack = _queue.Count == 0 ? null : _queue[Math.Min(index, _queue.Count - 1)];
             if (CurrentTrack is null)
             {
                 _mpvHost.Engine.Stop();
@@ -368,7 +371,6 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 LoadCurrentTrack(autoplay: IsPlaying);
             }
         }
-
         Notify();
     }
 
@@ -410,7 +412,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        var index = _queue.FindIndex(track => track.Id == CurrentTrack.Id);
+        var index = _queue.FindIndex(track => ReferenceEquals(track, CurrentTrack));
+        if (index < 0) index = _queue.FindIndex(track => track.Id == CurrentTrack.Id);
         if (index < 0)
         {
             index = 0;

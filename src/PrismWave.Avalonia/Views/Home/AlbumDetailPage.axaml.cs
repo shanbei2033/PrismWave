@@ -1,3 +1,4 @@
+using PrismWave.Avalonia.Infrastructure;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PrismWave_WinUI.Models;
@@ -6,10 +7,13 @@ namespace PrismWave.Avalonia.Views.Home;
 
 public sealed partial class AlbumDetailPage : UserControl
 {
-    public AlbumDetailPage()
+    public AlbumDetailPage() : this(App.Services.Home) { }
+
+    internal AlbumDetailPage(PrismWave_WinUI.ViewModels.Home.HomeViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = App.Services.Home;
+        TrackListInteraction.Attach(TracksList, item => { if (item is HomeTrackModel track) ((PrismWave_WinUI.ViewModels.Home.HomeViewModel)DataContext!).PlaySelectedAlbumTrackCommand.Execute(track); });
+        DataContext = viewModel;
     }
 
     private void Back_Click(object? sender, RoutedEventArgs e)

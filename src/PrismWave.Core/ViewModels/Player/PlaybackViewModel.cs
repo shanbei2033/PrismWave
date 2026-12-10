@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.ViewModels.Settings;
 
 namespace PrismWave_WinUI.ViewModels.Player;
 
@@ -19,6 +20,9 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private readonly ILyricsService _lyricsService;
     private readonly ICoverService? _coverService;
     private readonly ILibraryService? _libraryService;
+    private readonly ISettingsService? _settingsService;
+    private readonly IUiDispatcher? _dispatcher;
+    private string _displayLanguage = "zh-CN";
     private TrackModel? _currentTrack;
     private string? _lyricsTrackId;
     private int _lyricsRevision;
@@ -50,12 +54,21 @@ public sealed partial class PlaybackViewModel : ObservableObject
         IPlaybackService playbackService,
         ILyricsService lyricsService,
         ICoverService? coverService = null,
-        ILibraryService? libraryService = null)
+        ILibraryService? libraryService = null,
+        ISettingsService? settingsService = null,
+        IUiDispatcher? dispatcher = null)
     {
         _playbackService = playbackService;
         _lyricsService = lyricsService;
         _coverService = coverService;
         _libraryService = libraryService;
+        _settingsService = settingsService;
+        _dispatcher = dispatcher;
+        _displayLanguage = settingsService?.Current.Language ?? "zh-CN";
+        if (_settingsService is not null)
+        {
+            _settingsService.SettingsChanged += SettingsService_SettingsChanged;
+        }
         _playbackService.StateChanged += (_, _) => Refresh();
         if (_coverService is not null)
         {
@@ -68,6 +81,30 @@ public sealed partial class PlaybackViewModel : ObservableObject
         }
 
         Refresh();
+    }
+
+    private void SettingsService_SettingsChanged(object? sender, EventArgs e)
+    {
+        void RefreshTitle()
+        {
+            var language = _settingsService?.Current.Language ?? "zh-CN";
+            if (string.Equals(_displayLanguage, language, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _displayLanguage = language;
+            OnPropertyChanged(nameof(CurrentTitle));
+        }
+
+        if (_dispatcher is { HasThreadAccess: false })
+        {
+            _dispatcher.Enqueue(RefreshTitle);
+        }
+        else
+        {
+            RefreshTitle();
+        }
     }
 
     public TrackModel? CurrentTrack
@@ -151,6 +188,8 @@ public sealed partial class PlaybackViewModel : ObservableObject
             if (SetProperty(ref _durationSeconds, value))
             {
                 OnPropertyChanged(nameof(DurationLabel));
+                OnPropertyChanged(nameof(SeekMaximum));
+                OnPropertyChanged(nameof(CanSeek));
             }
         }
     }
@@ -245,7 +284,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
     public ObservableCollection<PlaybackQueueItemViewModel> QueueItems { get; } = new();
     public ObservableCollection<LyricLineDisplayModel> Lyrics { get; } = new();
 
-    public string CurrentTitle => CurrentTrack?.Title ?? "未选择歌曲";
+    public string CurrentTitle => CurrentTrack?.Title ?? SettingsText.For(_displayLanguage).NoTrackSelected;
     public string CurrentArtist => CurrentTrack?.Artist ?? "--";
     public string CurrentAlbum => CurrentTrack?.Album ?? string.Empty;
     public string CurrentSubtitle => CurrentTrack is null ? "--" : $"{CurrentTrack.Artist} - {CurrentTrack.Album}";
@@ -264,6 +303,8 @@ public sealed partial class PlaybackViewModel : ObservableObject
         : "暂未找到歌词";
     public bool HasError => !string.IsNullOrWhiteSpace(Error);
     public string ToggleGlyph => IsPlaying ? "\uE769" : "\uE768";
+    public double SeekMaximum => double.IsFinite(DurationSeconds) && DurationSeconds > 0 ? DurationSeconds : 1d;
+    public bool CanSeek => HasTrack && double.IsFinite(DurationSeconds) && DurationSeconds > 0;
     public string PositionLabel => FormatTime(PositionSeconds);
     public string DurationLabel => DurationSeconds > 0 ? FormatTime(DurationSeconds) : CurrentTrack?.Duration ?? "--:--";
     public string StatusLabel => Status switch
@@ -328,6 +369,18 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private void PlayQueueTrack(TrackModel track)
     {
         _playbackService.PlayFromQueue(track);
+    }
+
+    public void RemoveQueueItem(PlaybackQueueItemViewModel item)
+    {
+        var index = QueueItems.IndexOf(item);
+        if (index >= 0) _playbackService.RemoveQueueItemAt(index);
+    }
+
+    public void PlayQueueItem(PlaybackQueueItemViewModel item)
+    {
+        var index = QueueItems.IndexOf(item);
+        if (index >= 0) _playbackService.PlayQueueItemAt(index);
     }
 
     [RelayCommand]
@@ -655,6 +708,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
         OnPropertyChanged(nameof(CurrentAlbum));
         OnPropertyChanged(nameof(CurrentSubtitle));
         OnPropertyChanged(nameof(HasTrack));
+        OnPropertyChanged(nameof(CanSeek));
         OnPropertyChanged(nameof(ToggleGlyph));
         OnPropertyChanged(nameof(DurationLabel));
     }
@@ -828,7 +882,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
                 item.Track,
                 index + 1,
                 item.CoverPath,
-                IsCurrentTrack(item.Track));
+                index == _playbackService.CurrentQueueIndex);
         }
     }
 

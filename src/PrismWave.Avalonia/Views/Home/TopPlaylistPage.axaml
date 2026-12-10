@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Home.TopPlaylistPage">
@@ -14,14 +14,14 @@
           <TextBlock Text="{Binding GeneratedAt}" Classes="caption" />
         </StackPanel>
       </StackPanel>
-      <Button
+      <Button Classes="primary"
           Grid.Column="2"
           Command="{Binding PlaySelectedPlaylistCommand}"
           Background="{StaticResource PrismAccentBrush}"
           VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock Text="Play all" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" />
         </StackPanel>
       </Button>
     </Grid>
@@ -30,11 +30,10 @@
           x:Name="TracksList"
           ItemsSource="{Binding SelectedPlaylist.Tracks}"
           SelectionMode="Single"
-          Background="Transparent"
-          SelectionChanged="TracksList_SelectionChanged">
+          Background="Transparent">
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid Margin="8" ColumnSpacing="12" ColumnDefinitions="52,*,180,90,70">
+            <Grid Background="Transparent" Margin="8" ColumnSpacing="12" ColumnDefinitions="52,*,180,90,70">
               <Border Width="52" Height="52" CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}">
                 <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
               </Border>

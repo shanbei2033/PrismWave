@@ -1,0 +1,104 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" xmlns:primitives="using:Avalonia.Controls.Primitives">
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="Segoe UI,Microsoft YaHei UI,sans-serif" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+  </Style>
+  <Style Selector="TextBlock.pageTitle"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" /></Style>
+  <Style Selector="TextBlock.sectionTitle"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.caption"><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{StaticResource PrismTextSecondaryBrush}" /></Style>
+  <Style Selector="Button">
+    <Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="14,7" />
+    <Setter Property="CornerRadius" Value="8" /><Setter Property="Background" Value="{StaticResource PrismControlBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template"><ControlTemplate>
+      <media:RoundedSurface x:Name="ButtonSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+        <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
+      </media:RoundedSurface>
+    </ControlTemplate></Setter>
+  </Style>
+  <Style Selector="Button:pointerover /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#3A3A45" /></Style>
+  <Style Selector="Button:pressed /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#464651" /></Style>
+  <Style Selector="Button:focus-visible /template/ media|RoundedSurface#ButtonSurface"><Setter Property="BorderBrush" Value="#8AB9FF" /><Setter Property="BorderThickness" Value="2" /></Style>
+  <Style Selector="Button:disabled"><Setter Property="Opacity" Value="0.4" /></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="#BD3555" /><Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Button.primary:pointerover /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#CC4263" /></Style>
+  <Style Selector="Button.primary:pressed /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#A72C49" /></Style>
+  <Style Selector="Button.flat"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="Button.icon"><Setter Property="Width" Value="34" /><Setter Property="Height" Value="34" /><Setter Property="Padding" Value="0" /><Setter Property="Background" Value="Transparent" /><Setter Property="CornerRadius" Value="8" /></Style>
+  <Style Selector="Button.nav"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="Height" Value="38" /><Setter Property="Margin" Value="12,2" /><Setter Property="Padding" Value="10,0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" /><Setter Property="CornerRadius" Value="8" /></Style>
+  <Style Selector="Button.nav.selected"><Setter Property="Background" Value="{StaticResource PrismSelectionBrush}" /><Setter Property="Foreground" Value="{StaticResource PrismAccentBrush}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Button.nav.selected:pointerover /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#5B3042" /></Style>
+  <!-- A dedicated presenter keeps the platform Button hover theme off the playback glyph. -->
+  <Style Selector="Button.transportPlay">
+    <Setter Property="Width" Value="40" /><Setter Property="Height" Value="40" />
+    <Setter Property="CornerRadius" Value="20" /><Setter Property="Background" Value="#F1F1F5" />
+    <Setter Property="Foreground" Value="#202027" /><Setter Property="Padding" Value="0" />
+    <Setter Property="Template"><ControlTemplate>
+      <media:RoundedSurface x:Name="TransportPlaySurface" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+        <ContentPresenter x:Name="TransportPlayContent" Content="{TemplateBinding Content}"
+                          ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+      </media:RoundedSurface>
+    </ControlTemplate></Setter>
+  </Style>
+  <Style Selector="Button.transportPlay:pointerover /template/ media|RoundedSurface#TransportPlaySurface"><Setter Property="Background" Value="#FFFFFF" /></Style>
+  <Style Selector="Button.transportPlay:pressed /template/ media|RoundedSurface#TransportPlaySurface"><Setter Property="Background" Value="#D8D8E1" /></Style>
+  <Style Selector="Button.transportPlay:focus-visible /template/ media|RoundedSurface#TransportPlaySurface"><Setter Property="BorderBrush" Value="#8AB9FF" /><Setter Property="BorderThickness" Value="2" /></Style>
+  <Style Selector="TextBox"><Setter Property="MinHeight" Value="36" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Background" Value="#2A2A32" /><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="BorderThickness" Value="1" /><Setter Property="SelectionBrush" Value="{StaticResource PrismSelectionBrush}" /></Style>
+  <Style Selector="ComboBox"><Setter Property="MinHeight" Value="34" /><Setter Property="CornerRadius" Value="8" /></Style>
+  <Style Selector="ListBox"><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="ListBoxItem"><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="4,1" /><Setter Property="Margin" Value="0,1" /></Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="{StaticResource PrismSelectionBrush}" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="8" /></Style>
+  <Style Selector="Slider"><Setter Property="Foreground" Value="{StaticResource PrismAccentBrush}" /></Style>
+  <Style Selector="ToolTip"><Setter Property="Background" Value="#34343E" /><Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" /><Setter Property="CornerRadius" Value="7" /><Setter Property="Padding" Value="10,6" /></Style>
+  <Style Selector="Border.panelBorder"><Setter Property="Background" Value="{StaticResource PrismSurfaceElevatedBrush}" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="20" /></Style>
+
+  <!-- The fill is the playhead; the native Slider still owns input and range semantics. -->
+  <Style Selector="Slider.filledProgress">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+    <Setter Property="Background" Value="{StaticResource PrismCardBorderBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent" MinHeight="28">
+          <Border x:Name="ProgressFocus" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" IsHitTestVisible="False" />
+          <Border x:Name="ProgressRail" Height="6" CornerRadius="3" VerticalAlignment="Center"
+                  Background="{TemplateBinding Background}" />
+          <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}" Orientation="Horizontal"
+                 IsDirectionReversed="{TemplateBinding IsDirectionReversed}" Focusable="False">
+            <Track.DecreaseButton>
+              <RepeatButton x:Name="PART_DecreaseButton" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" Background="{TemplateBinding Foreground}">
+                <RepeatButton.Template>
+                  <ControlTemplate>
+                    <Grid Background="Transparent">
+                      <Border x:Name="ProgressFill" Height="6" CornerRadius="3" VerticalAlignment="Center"
+                              Background="{TemplateBinding Background}" />
+                    </Grid>
+                  </ControlTemplate>
+                </RepeatButton.Template>
+              </RepeatButton>
+            </Track.DecreaseButton>
+            <Track.Thumb>
+              <Thumb x:Name="PART_Thumb" Width="0" MinWidth="0" Focusable="False">
+                <Thumb.Template><ControlTemplate><Border Background="Transparent" /></ControlTemplate></Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+            <Track.IncreaseButton>
+              <RepeatButton x:Name="PART_IncreaseButton" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False">
+                <RepeatButton.Template><ControlTemplate><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template>
+              </RepeatButton>
+            </Track.IncreaseButton>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Slider.filledProgress.volume"><Setter Property="Foreground" Value="White" /></Style>
+  <Style Selector="Slider.filledProgress:focus-visible /template/ Border#ProgressFocus"><Setter Property="BorderBrush" Value="#8AB9FF" /></Style>
+  <Style Selector="Slider.filledProgress:disabled"><Setter Property="Opacity" Value="0.5" /></Style>
+</Styles>

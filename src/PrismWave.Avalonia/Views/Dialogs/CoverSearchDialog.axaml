@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
@@ -7,11 +7,11 @@
   <Grid Width="500" RowDefinitions="Auto,Auto,*" RowSpacing="12">
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <TextBox x:Name="QueryBox" Text="{Binding Query, Mode=TwoWay}"
-               Watermark="Track, artist or album" KeyDown="QueryBox_KeyDown" />
+               Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.CoverSearchPlaceholder}" KeyDown="QueryBox_KeyDown" />
       <Button Grid.Column="1" Command="{Binding SearchCommand}">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
-          <TextBlock Text="Search" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ActionSearch}" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
     </Grid>
@@ -31,7 +31,7 @@
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button Width="158" Margin="4" Padding="6" Background="Transparent" BorderThickness="0"
+            <Button Classes="flat" Width="158" Margin="4" Padding="6" Background="Transparent" BorderThickness="0"
                     HorizontalContentAlignment="Stretch" HorizontalAlignment="Left"
                     Command="{Binding $parent[ItemsControl].DataContext.SelectResultCommand}"
                     CommandParameter="{Binding}">

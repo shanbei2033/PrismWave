@@ -1,11 +1,11 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PrismWave.Avalonia.Controls.Home.GenreExplorer"
              x:Name="ExplorerRoot">
   <StackPanel Spacing="20">
     <StackPanel Spacing="8">
       <TextBlock
-          Text="频道"
+          Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Channels}"
           Classes="sectionTitle"
           FontSize="18" />
       <ItemsControl x:Name="ChannelRepeater" ItemsSource="{Binding #ExplorerRoot.ChannelItems}">
@@ -55,7 +55,7 @@
 
     <StackPanel Spacing="8">
       <TextBlock
-          Text="流派探索"
+          Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ExploreGenres}"
           Classes="sectionTitle"
           FontSize="21" />
       <ItemsControl x:Name="GenreRepeater" ItemsSource="{Binding #ExplorerRoot.GenreItems}">

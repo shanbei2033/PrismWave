@@ -72,7 +72,9 @@ public sealed class AppServices
             playbackService,
             lyricsService,
             coverService,
-            libraryService);
+            libraryService,
+            settingsService,
+            uiDispatcher);
         var shell = new ShellViewModel(settingsService, libraryService, playback);
         var home = new HomeViewModel(onlineHomeService, playbackService, coverService);
         var search = new SearchViewModel(

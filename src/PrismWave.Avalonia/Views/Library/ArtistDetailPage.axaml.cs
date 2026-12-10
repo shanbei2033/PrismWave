@@ -13,6 +13,7 @@ public partial class ArtistDetailPage : UserControl
     public ArtistDetailPage()
     {
         InitializeComponent();
+        TrackListInteraction.Attach(ArtistTracksList, item => { if (item is IndexedTrack indexed) Vm.PlayTrackCommand.Execute(indexed.Track); });
         DataContext = App.Services.Artists;
         AttachedToVisualTree += (_, _) => AttachTrackIndex();
         DetachedFromVisualTree += (_, _) => DetachTrackIndex();

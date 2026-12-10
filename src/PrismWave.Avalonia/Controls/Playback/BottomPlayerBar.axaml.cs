@@ -14,13 +14,13 @@ namespace PrismWave.Avalonia.Controls.Playback;
 public partial class BottomPlayerBar : UserControl
 {
     private PlaybackViewModel? _subscribedViewModel;
-    private bool _suppressVolumeChanged;
 
     public BottomPlayerBar()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         DetachedFromVisualTree += OnDetached;
+        AttachedToVisualTree += (_, _) => OnDataContextChanged(this, EventArgs.Empty);
     }
 
     public static readonly StyledProperty<ICommand?> FullPlayCommandProperty =
@@ -69,13 +69,21 @@ public partial class BottomPlayerBar : UserControl
     {
         if (e.PropertyName == nameof(PlaybackViewModel.CurrentTrack))
         {
-            Dispatcher.UIThread.Post(() => SeekSlider.Value = 0);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(sender, _subscribedViewModel) && _subscribedViewModel?.PositionSeconds == 0)
+                    SeekSlider.Value = 0;
+            });
         }
         else if (e.PropertyName == nameof(PlaybackViewModel.PositionSeconds)
                  && _subscribedViewModel is not null
                  && _subscribedViewModel.PositionSeconds == 0)
         {
-            Dispatcher.UIThread.Post(() => SeekSlider.Value = 0);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(sender, _subscribedViewModel) && _subscribedViewModel?.PositionSeconds == 0)
+                    SeekSlider.Value = 0;
+            });
         }
     }
 
@@ -120,10 +128,10 @@ public partial class BottomPlayerBar : UserControl
     private void ApplyMedium()
     {
         PlayerLayout.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        PlayerLayout.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+        PlayerLayout.ColumnDefinitions[1].Width = new GridLength(340);
         PlayerLayout.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
         PlayerLayout.ColumnSpacing = 14;
-        TrackLayout.ColumnDefinitions[0].Width = new GridLength(58);
+        TrackLayout.ColumnDefinitions[0].Width = new GridLength(54);
         CoverButton.IsVisible = true;
         FavoriteButton.IsVisible = false;
         SubtitleText.IsVisible = true;
@@ -131,17 +139,17 @@ public partial class BottomPlayerBar : UserControl
         ModeButton.IsVisible = true;
         QueueButton.IsVisible = true;
         VolumeSlider.IsVisible = true;
-        VolumeSlider.Width = 100;
+        VolumeSlider.Width = 80;
         VolumeRegion.Spacing = 8;
     }
 
     private void ApplyWide()
     {
         PlayerLayout.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        PlayerLayout.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+        PlayerLayout.ColumnDefinitions[1].Width = new GridLength(440);
         PlayerLayout.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
         PlayerLayout.ColumnSpacing = 18;
-        TrackLayout.ColumnDefinitions[0].Width = new GridLength(58);
+        TrackLayout.ColumnDefinitions[0].Width = new GridLength(54);
         CoverButton.IsVisible = true;
         FavoriteButton.IsVisible = true;
         SubtitleText.IsVisible = true;
@@ -149,17 +157,12 @@ public partial class BottomPlayerBar : UserControl
         ModeButton.IsVisible = true;
         QueueButton.IsVisible = true;
         VolumeSlider.IsVisible = true;
-        VolumeSlider.Width = 130;
+        VolumeSlider.Width = 108;
         VolumeRegion.Spacing = 8;
     }
 
     private void VolumeSlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_suppressVolumeChanged)
-        {
-            return;
-        }
-
         if (DataContext is PlaybackViewModel viewModel)
         {
             viewModel.SetVolume(e.NewValue);

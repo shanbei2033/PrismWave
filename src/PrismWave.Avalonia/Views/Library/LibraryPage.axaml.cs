@@ -1,3 +1,4 @@
+using PrismWave.Avalonia.Infrastructure;
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -13,6 +14,7 @@ public partial class LibraryPage : UserControl
     public LibraryPage()
     {
         InitializeComponent();
+        TrackListInteraction.Attach(TracksList, item => { if (item is TrackModel track) Vm.PlayTrack(track); });
         DataContext = App.Services.Library;
     }
 

@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v1.0.3-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.0.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -17,7 +17,7 @@ and a shared UI-agnostic core (`PrismWave.Core`) reused across UI frameworks.
 ## Branches
 
 - [`main`](https://github.com/shanbei2033/PrismWave/tree/main) — **default development branch**, the Avalonia edition (rewritten from WinUI 3, sharing the same service layer)
-- [`WinUI`](https://github.com/shanbei2033/PrismWave/tree/WinUI) — the legacy native WinUI 3 implementation, kept as a behavioral reference and for the v1.0.3 release below
+- [`WinUI`](https://github.com/shanbei2033/PrismWave/tree/WinUI) — the legacy native WinUI 3 implementation, kept as a behavioral reference for the 1.x releases
 
 ## Features
 
@@ -57,7 +57,7 @@ PrismWave/
   src/PrismWave.Core/       Shared UI-agnostic services & view models
   src/PrismWave.Avalonia/   Avalonia UI application (main)
   src/PrismWave.WinUI/      Legacy WinUI 3 app (reference)
-  tests/                    Regression tests (458, targeting Core)
+  tests/                    Core and Avalonia UI regression tests
   native/                   Native libraries (libmpv, BASS/DSD)
   tools/                    Build tools
 ```
@@ -75,21 +75,25 @@ dotnet run --project src/PrismWave.Avalonia/PrismWave.Avalonia.csproj
 git checkout main
 dotnet build src/PrismWave.Avalonia/PrismWave.Avalonia.csproj
 dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
+dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## Latest release: v1.0.3 (WinUI edition)
+## Latest release: v2.0.0 (Avalonia edition)
 
-The latest packaged release is built from the WinUI edition:
+Version 2.0.0 brings the Avalonia interface, revised playback controls and queue, restored track context menus,
+localized settings, and the new About and update pages.
 
-- Fixes single-repeat mode not replaying a song after it ends
-- Fixes the progress bar slider thumb not resetting on track change
-- Right-click context menus replace "more options" buttons across library pages
-- Fixes the favorite button being grayed out when playing online songs
-- Adds "Add to Library" for online songs from search results and the Home trending list
-- Adds gdstudio fallback for migu, kugou, and taihe audio source resolution
+Download the Windows x64 installer from the [v2.0.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0).
+It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
+See the [release notes](docs/releases/v2.0.0.md) for the full list of changes.
 
-Downloads are available from the [v1.0.3 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v1.0.3).
-An Avalonia-based release will follow once the rewrite is fully validated.
+To build the installer locally, install .NET 10 SDK and Inno Setup 6, then run:
+
+```powershell
+.\tools\build_installer.ps1
+```
+
+The installer and SHA-256 checksum are written to `artifacts/release-v2.0.0/`.
 
 ## Audio notes
 

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Library;
+using PrismWave_WinUI.Infrastructure.Audio;
 
 namespace PrismWave_WinUI.ViewModels.Settings;
 
@@ -33,7 +34,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         IDeveloperLogService developerLogService,
         IOnlineAccountService onlineAccountService,
         IMusicFolderPicker folderPicker,
-        IOnlineAudioCache onlineAudioCache)
+        IOnlineAudioCache onlineAudioCache,
+        IAudioOutputDeviceEnumerator? audioOutputDeviceEnumerator = null)
     {
         _settingsService = settingsService;
         _developerLogService = developerLogService;
@@ -57,6 +59,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _ = themeService;
         _audioOutputMode = settings.AudioOutputMode;
         _audioOutputDevice = settings.AudioOutputDevice;
+        _audioOutputDeviceEnumerator = audioOutputDeviceEnumerator ?? new MpvAudioOutputDeviceEnumerator();
+        InitializeAudioOutputDevices();
         _fadeEnabled = settings.FadeEnabled;
         _fadeDurationMs = settings.FadeDurationMs;
 
@@ -64,6 +68,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public IReadOnlyList<string> LanguageOptions { get; } = new[] { "zh-CN", "zh-TW", "en-US" };
+    public IReadOnlyList<LanguageOption> LanguageDisplayOptions { get; } =
+    [
+        new("zh-CN", "简体中文"),
+        new("zh-TW", "繁体中文"),
+        new("en-US", "English")
+    ];
     public IReadOnlyList<AudioOutputModeOptionModel> AudioOutputModeOptions =>
     [
         new(AudioOutputPolicy.CompatibilityId, Text.MpvName, Text.MpvDescription),
@@ -94,7 +104,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _language, value))
             {
                 OnPropertyChanged(nameof(Text));
+                RefreshAudioOutputDeviceLabels();
                 OnPropertyChanged(nameof(AudioOutputModeOptions));
+                OnPropertyChanged(nameof(ActiveAudioOutputMode));
+                OnPropertyChanged(nameof(AudioOutputFallbackReason));
                 OnPropertyChanged(nameof(OnlineQualityOptions));
                 OnPropertyChanged(nameof(AppearanceStyleOptions));
                 OnPropertyChanged(nameof(AppearanceStyleDescription));
@@ -212,18 +225,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public string AudioOutputDevice
-    {
-        get => _audioOutputDevice;
-        set
-        {
-            if (SetProperty(ref _audioOutputDevice, value))
-            {
-                Save();
-            }
-        }
-    }
-
     public bool FadeEnabled
     {
         get => _fadeEnabled;
@@ -256,9 +257,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         ?? AudioOutputPolicy.Options[1].Description;
     public string ActiveAudioOutputMode =>
         string.IsNullOrWhiteSpace(_playbackService.ActiveAudioOutputModeLabel)
-            ? AudioOutputPolicy.GetRouteDisplayName(
-                AudioOutputPolicy.BuildFallbackChain(AudioOutputMode)[0])
-            : _playbackService.ActiveAudioOutputModeLabel;
+            ? LocalizeAudioOutputRoute(AudioOutputPolicy.GetRouteDisplayName(
+                AudioOutputPolicy.BuildFallbackChain(AudioOutputMode)[0]))
+            : LocalizeAudioOutputRoute(_playbackService.ActiveAudioOutputModeLabel);
     public string? AudioOutputFallbackReason => _playbackService.AudioOutputFallbackReason;
     public string DeveloperLogPath => _developerLogService.FilePath;
     public string DeveloperLogText

@@ -1,0 +1,98 @@
+using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using PrismWave_WinUI.Models;
+using PrismWave_WinUI.Services.Contracts;
+
+namespace PrismWave_WinUI.Services.Implementations;
+
+/// <summary>Uses the same official GitHub Releases source as the legacy desktop app.</summary>
+public sealed class UpdateService : IUpdateService
+{
+    public const string LatestReleaseApi = "https://api.github.com/repos/shanbei2033/PrismWave/releases/latest";
+    private const string ReleaseRoot = "https://github.com/shanbei2033/PrismWave/releases";
+    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _client;
+    public string CurrentVersion { get; }
+
+    public UpdateService() : this(SharedClient, ApplicationVersion.Current) { }
+    public UpdateService(HttpClient client, string currentVersion)
+    {
+        _client = client;
+        CurrentVersion = NormalizeVersion(currentVersion);
+    }
+
+    public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApi);
+            request.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return Failed($"HTTP {(int)response.StatusCode}");
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String)
+                return Failed("Invalid release data");
+            var version = NormalizeVersion(tag.GetString() ?? "");
+            if (!Version.TryParse(version, out _)) return Failed("Invalid release version");
+            // Only stable releases belong in the desktop update channel.
+            if ((root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) ||
+                (root.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True))
+                return Failed("No stable release available");
+            var releaseUrl = $"{ReleaseRoot}/tag/{Uri.EscapeDataString(tag.GetString()!)}";
+            string? downloadUrl = null;
+            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                var rid = (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux") + "-" +
+                    RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+                string? portableUrl = null;
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    if (asset.ValueKind != JsonValueKind.Object || !asset.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                        !asset.TryGetProperty("browser_download_url", out var url) || url.ValueKind != JsonValueKind.String) continue;
+                    var filename = name.GetString();
+                    if (string.IsNullOrWhiteSpace(filename)) continue;
+                    if (!Uri.TryCreate(url.GetString(), UriKind.Absolute, out var assetUri) ||
+                        assetUri.Scheme != Uri.UriSchemeHttps ||
+                        !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) continue;
+                    // Keep the established installer name so existing Windows releases
+                    // and this release agree on the asset used for upgrades.
+                    if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
+                        filename.Equals($"PrismWave-Setup-{version}.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        downloadUrl = assetUri.AbsoluteUri;
+                        break;
+                    }
+                    if (filename.Contains(rid, StringComparison.OrdinalIgnoreCase) &&
+                        (filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || filename.EndsWith(".dmg", StringComparison.OrdinalIgnoreCase) ||
+                         filename.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase) || filename.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)))
+                        portableUrl ??= assetUri.AbsoluteUri;
+                }
+                downloadUrl ??= portableUrl;
+            }
+            return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
+                CurrentVersion, version, downloadUrl, releaseUrl);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Failed("Request timed out"); }
+        catch (HttpRequestException exception) { return Failed(exception.Message); }
+        catch (JsonException) { return Failed("Invalid release data"); }
+        catch (IOException exception) { return Failed(exception.Message); }
+    }
+
+    private UpdateCheckResult Failed(string error) => new(UpdateCheckStatus.Failed, CurrentVersion, Error: error);
+    public static string NormalizeVersion(string value) => value.Trim().TrimStart('v', 'V').Split('+')[0];
+    public static bool IsNewerVersion(string candidate, string current)
+    {
+        if (!Version.TryParse(NormalizeVersion(candidate), out var newer) || !Version.TryParse(NormalizeVersion(current), out var installed)) return false;
+        var a = new Version(newer.Major, newer.Minor, Math.Max(0, newer.Build), Math.Max(0, newer.Revision));
+        var b = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build), Math.Max(0, installed.Revision));
+        return a > b;
+    }
+}

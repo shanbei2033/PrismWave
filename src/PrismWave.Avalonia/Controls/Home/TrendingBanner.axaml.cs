@@ -36,8 +36,8 @@ public sealed partial class TrendingBanner : UserControl
         _lastResponsiveWidth = width;
         var wide = width >= 720;
         CoverCollage.IsVisible = wide;
-        HeroLayout.ColumnDefinitions[1].Width = new GridLength(wide ? 320 : 0);
-        BannerTitle.FontSize = wide ? 44 : 36;
+        HeroLayout.ColumnDefinitions[1].Width = new GridLength(wide ? 340 : 0);
+        BannerTitle.FontSize = wide ? 34 : 30;
     }
 
     public static readonly StyledProperty<string> TitleProperty = StyledProperty<string>.Register<

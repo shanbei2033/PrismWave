@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
@@ -14,13 +14,13 @@
 
     <Grid ColumnSpacing="16">
       <StackPanel Spacing="3">
-        <TextBlock Text="Local Music" Classes="pageTitle" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LocalMusic}" Classes="pageTitle" />
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Text="{Binding TrackCount}" Classes="caption" />
-          <TextBlock Text="tracks" Classes="caption" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" Classes="caption" />
           <TextBlock Text="·" Classes="caption" />
           <TextBlock Text="{Binding FolderCount}" Classes="caption" />
-          <TextBlock Text="folders" Classes="caption" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FolderCountUnit}" Classes="caption" />
         </StackPanel>
       </StackPanel>
       <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
@@ -28,25 +28,25 @@
         <Button Click="OpenFolderManager_Click">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-            <TextBlock Text="Folders" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ManageFolders}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
         <Button Command="{Binding LibraryFolders.AddFolderCommand}">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-            <TextBlock Text="Add folder" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddFolder}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
         <Button Command="{Binding LibraryFolders.RescanCommand}">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <TextBlock Text="&#xE895;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-            <TextBlock Text="Rescan" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Rescan}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
         <Button Command="{Binding PlayAllCommand}">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-            <TextBlock Text="Play all" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
       </StackPanel>
@@ -54,7 +54,7 @@
 
     <TextBox
         Grid.Row="1"
-        Watermark="Search tracks, artists, or albums"
+        Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LibrarySearchPlaceholder}"
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Border
@@ -62,13 +62,13 @@
         Background="#33FF6B7A"
         BorderBrush="#66FF6B7A"
         BorderThickness="1"
-        CornerRadius="6"
+        CornerRadius="8"
         Padding="12,8"
         IsVisible="{Binding LibraryFolders.HasError}">
       <StackPanel Orientation="Horizontal" Spacing="8">
         <TextBlock Text="&#xE783;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Foreground="{StaticResource PrismDangerBrush}" VerticalAlignment="Center" />
         <StackPanel>
-          <TextBlock Text="Library scan failed" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LibraryScanFailed}" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" />
           <TextBlock Text="{Binding LibraryFolders.Error}" Classes="caption" TextWrapping="Wrap" />
         </StackPanel>
       </StackPanel>
@@ -83,10 +83,10 @@
         <ColumnDefinition Width="64" />
         <ColumnDefinition Width="44" />
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="1" Text="Title" Classes="caption" />
-      <TextBlock Grid.Column="2" Text="Artist" Classes="caption" />
-      <TextBlock Grid.Column="3" Text="Album" Classes="caption" />
-      <TextBlock Grid.Column="4" Text="Time" Classes="caption" HorizontalAlignment="Right" />
+      <TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="2" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ArtistsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="3" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="4" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DurationColumn}" Classes="caption" HorizontalAlignment="Right" />
     </Grid>
 
     <Grid Grid.Row="4">
@@ -94,17 +94,10 @@
           x:Name="TracksList"
           ItemsSource="{Binding VisibleTracks}"
           SelectionMode="Single"
-          SelectionChanged="Tracks_SelectionChanged"
           Background="Transparent">
         <ListBox.ItemTemplate>
           <DataTemplate>
             <Grid Margin="8,6" ColumnSpacing="12" MinHeight="52">
-              <Grid.ContextFlyout>
-                <fa:FAMenuFlyout>
-                  <fa:MenuFlyoutItem Text="打开文件位置" Tag="{Binding}" Click="OpenLocation_Click" />
-                  <fa:MenuFlyoutItem Text="从曲库移除..." Tag="{Binding}" Click="RemoveTrack_Click" />
-                </fa:FAMenuFlyout>
-              </Grid.ContextFlyout>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="44" />
                 <ColumnDefinition Width="2*" />
@@ -113,14 +106,14 @@
                 <ColumnDefinition Width="64" />
                 <ColumnDefinition Width="44" />
               </Grid.ColumnDefinitions>
-              <Border Width="44" Height="44" CornerRadius="6" Background="{StaticResource PrismSurfaceStrongBrush}">
-                <media:StableCoverImage SourcePath="{Binding CoverPath}" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="256" />
+              <Border Width="44" Height="44" CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}">
+                <media:StableCoverImage SourcePath="{Binding CoverPath}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
               </Border>
               <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
               <TextBlock Grid.Column="2" Text="{Binding Artist}" TextTrimming="CharacterEllipsis" Classes="caption" VerticalAlignment="Center" />
               <TextBlock Grid.Column="3" Text="{Binding Album}" TextTrimming="CharacterEllipsis" Classes="caption" VerticalAlignment="Center" />
               <TextBlock Grid.Column="4" Text="{Binding Duration}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
-              <Button
+              <Button Classes="flat"
                   Grid.Column="5"
                   Width="40"
                   Height="40"
@@ -147,9 +140,9 @@
             FontSize="34"
             Foreground="{StaticResource PrismTextSecondaryBrush}"
             HorizontalAlignment="Center" />
-        <TextBlock Text="No music found" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
-        <TextBlock Text="Add a music folder or clear the current search." Classes="caption" HorizontalAlignment="Center" />
-        <Button Command="{Binding LibraryFolders.AddFolderCommand}" Content="Add folder" HorizontalAlignment="Center" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoMusicFound}" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddMusicOrClearSearch}" Classes="caption" HorizontalAlignment="Center" />
+        <Button Command="{Binding LibraryFolders.AddFolderCommand}" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddFolder}" HorizontalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>

@@ -41,3 +41,11 @@ prismwave-hits/
 
 # Local app logs
 PrismWave/
+
+# Release and automated UI verification outputs
+/artifacts/release-v*/
+/artifacts/*-review/
+/artifacts/queue-drag-crash/
+/artifacts/test-results/
+/artifacts/ui-queue-polish/
+/artifacts/ui-round2-polish/

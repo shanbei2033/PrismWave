@@ -15,11 +15,6 @@ namespace PrismWave.Avalonia.Controls.Media;
 /// </summary>
 public sealed class StableCoverImage : Panel
 {
-    private static readonly System.Net.Http.HttpClient SharedHttpClient = new()
-    {
-        Timeout = TimeSpan.FromSeconds(12)
-    };
-
     public static readonly StyledProperty<string?> SourcePathProperty = AvaloniaProperty.Register<
         StableCoverImage, string?>(nameof(SourcePath));
 
@@ -35,6 +30,7 @@ public sealed class StableCoverImage : Panel
     private readonly Image _currentImage;
     private Image? _pendingImage;
     private string? _requestedSource;
+    private int _requestedMaxEdge;
     private int _loadRevision;
     private Size _lastArrangedSize;
 
@@ -42,6 +38,18 @@ public sealed class StableCoverImage : Panel
     {
         _currentImage = CreateImage();
         Children.Add(_currentImage);
+        AttachedToVisualTree += (_, _) =>
+        {
+            MotionPreferences.Changed += MotionPreferences_Changed;
+            LoadSource(SourcePath);
+        };
+        DetachedFromVisualTree += (_, _) =>
+        {
+            MotionPreferences.Changed -= MotionPreferences_Changed;
+            ++_loadRevision;
+            _requestedSource = null;
+            PromotePendingImage();
+        };
     }
 
     public string? SourcePath
@@ -77,6 +85,10 @@ public sealed class StableCoverImage : Panel
         {
             LoadSource(change.GetNewValue<string?>());
         }
+        else if (change.Property == DecodeMaxEdgeProperty)
+        {
+            LoadSource(SourcePath);
+        }
         else if (change.Property == StretchProperty)
         {
             var stretch = change.GetNewValue<Stretch>();
@@ -92,14 +104,22 @@ public sealed class StableCoverImage : Panel
         }
     }
 
+    private void MotionPreferences_Changed(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => MotionPreferences_Changed(sender, e)); return; }
+        if (!MotionPreferences.AnimationsEnabled) PromotePendingImage();
+    }
+
     private void LoadSource(string? source)
     {
-        if (string.Equals(_requestedSource, source, StringComparison.OrdinalIgnoreCase))
+        var maxEdge = DecodeMaxEdge;
+        if (_requestedMaxEdge == maxEdge && string.Equals(_requestedSource, source, StringComparison.Ordinal))
         {
             return;
         }
 
         _requestedSource = source;
+        _requestedMaxEdge = maxEdge;
         var revision = ++_loadRevision;
         PromotePendingImage();
 
@@ -110,7 +130,6 @@ public sealed class StableCoverImage : Panel
         }
 
         // StyledProperty 只能在 UI 线程读取，先捕获解码上限再进后台。
-        var maxEdge = DecodeMaxEdge;
         if (CoverBitmapCache.TryGet(source, maxEdge, out var cached) && cached is not null)
         {
             // 缓存命中：免下载/解码/淡入，直接切源。
@@ -124,43 +143,15 @@ public sealed class StableCoverImage : Panel
 
     private async Task LoadBitmapAsync(string source, int revision, int maxEdge)
     {
-        Bitmap? bitmap;
-        try
-        {
-            if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.IsFile)
-            {
-                using var stream = await SharedHttpClient.GetStreamAsync(uri).ConfigureAwait(false);
-
-                // 网络流不可 seek，Skia 解码需先完整缓冲到内存。
-                using var buffered = new MemoryStream();
-                await stream.CopyToAsync(buffered).ConfigureAwait(false);
-                buffered.Position = 0;
-                bitmap = DecodeBitmap(buffered, maxEdge);
-            }
-            else if (File.Exists(source))
-            {
-                await using var fileStream = File.OpenRead(source);
-                bitmap = DecodeBitmap(fileStream, maxEdge);
-            }
-            else
-            {
-                return;
-            }
-        }
-        catch (Exception exception)
-        {
-            // 封面加载失败不作为播放错误呈现，但记录诊断日志。
-            PrismWave_WinUI.Infrastructure.StartupLog.Write(
-                $"cover.load.failed: source={source}: {exception.GetType().Name}: {exception.Message}");
-            return;
-        }
-
+        var bitmap = await CoverBitmapCache.GetOrLoadAsync(source, maxEdge,
+            () => ReadBitmapAsync(source, maxEdge)).ConfigureAwait(false);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            // 位图所有权移交缓存（缓存仅 UI 线程访问）；先入库再检查 revision，重复封面仍可供其他控件复用。
-            CoverBitmapCache.Put(source, maxEdge, bitmap);
             if (revision != _loadRevision)
+                return;
+            if (bitmap is null)
             {
+                _requestedSource = null;
                 return;
             }
 
@@ -172,14 +163,14 @@ public sealed class StableCoverImage : Panel
             Children.Add(pending);
 
             // 淡入 180ms 后叠在新图上方（下一帧再置 1，保证过渡生效）
-            pending.Transitions = new Transitions
+            pending.Transitions = MotionPreferences.AnimationsEnabled ? new Transitions
             {
                 new DoubleTransition
                 {
                     Property = Visual.OpacityProperty,
                     Duration = TimeSpan.FromMilliseconds(180)
                 }
-            };
+            } : null;
             Dispatcher.UIThread.Post(
                 () =>
                 {
@@ -194,29 +185,57 @@ public sealed class StableCoverImage : Panel
         });
     }
 
-    private static Bitmap DecodeBitmap(Stream stream, int maxEdge)
+    private static async Task<Bitmap?> ReadBitmapAsync(string source, int maxEdge)
     {
-        var original = new Bitmap(stream);
+        if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.IsFile)
+        {
+            return await ReadRemoteBitmapAsync(RemoteCoverStore.Shared, uri, maxEdge).ConfigureAwait(false);
+        }
+        var filePath = uri?.IsFile == true ? uri.LocalPath : source;
+        if (!File.Exists(filePath))
+            return null;
+        using var file = File.OpenRead(filePath);
+        return DecodeBitmap(file, maxEdge);
+    }
+
+    internal static async Task<Bitmap> ReadRemoteBitmapAsync(RemoteCoverStore store, Uri uri, int maxEdge)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var bytes = await store.GetAsync(uri).ConfigureAwait(false);
+            try
+            {
+                using var buffered = new MemoryStream(bytes, writable: false);
+                return DecodeBitmap(buffered, maxEdge);
+            }
+            catch (Exception error) when (error is InvalidDataException or ArgumentException)
+            {
+                store.Invalidate(uri);
+                if (attempt > 0) throw;
+            }
+        }
+    }
+
+    internal static Bitmap DecodeBitmap(Stream stream, int maxEdge)
+    {
         if (maxEdge <= 0)
+            return new Bitmap(stream);
+        var position = stream.Position;
+        int width, height;
+        using (var managed = new SkiaSharp.SKManagedStream(stream, false))
+        using (var codec = SkiaSharp.SKCodec.Create(managed))
         {
-            return original;
+            if (codec is null)
+                throw new InvalidDataException("Unsupported cover image.");
+            width = codec.Info.Width;
+            height = codec.Info.Height;
         }
-
-        var width = original.PixelSize.Width;
-        var height = original.PixelSize.Height;
-        var longestEdge = Math.Max(width, height);
-        if (longestEdge <= maxEdge)
-        {
-            return original;
-        }
-
-        var scale = maxEdge / (double)longestEdge;
-        var target = new PixelSize(
-            Math.Max(1, (int)Math.Round(width * scale)),
-            Math.Max(1, (int)Math.Round(height * scale)));
-        var scaled = original.CreateScaledBitmap(target, BitmapInterpolationMode.HighQuality);
-        original.Dispose();
-        return scaled;
+        stream.Position = position;
+        if (Math.Max(width, height) <= maxEdge)
+            return new Bitmap(stream);
+        return width >= height
+            ? Bitmap.DecodeToWidth(stream, maxEdge, BitmapInterpolationMode.HighQuality)
+            : Bitmap.DecodeToHeight(stream, maxEdge, BitmapInterpolationMode.HighQuality);
     }
 
     private Image CreateImage()
@@ -307,6 +326,7 @@ public sealed class StableCoverImage : Panel
             context.ArcTo(new Point(0, height - radius), new Size(radius, radius), 0, false, SweepDirection.Clockwise);
             context.LineTo(new Point(0, radius));
             context.ArcTo(new Point(radius, 0), new Size(radius, radius), 0, false, SweepDirection.Clockwise);
+            context.EndFigure(true);
         }
 
         return geometry;

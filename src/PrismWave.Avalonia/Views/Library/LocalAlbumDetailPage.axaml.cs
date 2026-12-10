@@ -10,10 +10,13 @@ namespace PrismWave.Avalonia.Views.Library;
 
 public partial class LocalAlbumDetailPage : UserControl
 {
-    public LocalAlbumDetailPage()
+    public LocalAlbumDetailPage() : this(App.Services.Albums) { }
+
+    internal LocalAlbumDetailPage(AlbumsViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = App.Services.Albums;
+        TrackListInteraction.Attach(AlbumTracksList, item => { if (item is IndexedTrack indexed) Vm.PlayTrackCommand.Execute(indexed.Track); });
+        DataContext = viewModel;
         AttachedToVisualTree += (_, _) => AttachTrackIndex();
         DetachedFromVisualTree += (_, _) => DetachTrackIndex();
         RebuildIndexedTracks();

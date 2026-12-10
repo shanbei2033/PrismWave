@@ -219,7 +219,9 @@ public sealed partial class HomeViewModel : ObservableObject
         var queue = SelectedAlbumTracks
             .Select((item, index) => ToTrack(item, $"album-{SelectedAlbum?.Id}-{index}"))
             .ToList();
-        _playbackService.Play(ToTrack(track, $"album-picked-{SelectedAlbum?.Id}-{track.Title}"), queue);
+        var index = SelectedAlbumTracks.IndexOf(track);
+        if (index >= 0 && index < queue.Count)
+            _playbackService.Play(queue[index], queue);
     }
 
     [RelayCommand]

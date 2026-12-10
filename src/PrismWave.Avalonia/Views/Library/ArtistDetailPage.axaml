@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              x:Class="PrismWave.Avalonia.Views.Library.ArtistDetailPage">
@@ -23,19 +23,19 @@
         <TextBlock Text="{Binding SelectedArtist.Name}" Classes="pageTitle" TextTrimming="CharacterEllipsis" />
         <TextBlock Text="{Binding SelectedArtistMetadata}" Classes="caption" />
       </StackPanel>
-      <Button
+      <Button Classes="primary"
           Grid.Column="2"
           Command="{Binding PlaySelectedCommand}"
           Background="{StaticResource PrismAccentBrush}"
           VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock Text="播放全部" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" />
         </StackPanel>
       </Button>
     </Grid>
 
-    <TextBlock Grid.Row="1" Text="歌曲" Classes="sectionTitle" Margin="4,8,0,0" />
+    <TextBlock Grid.Row="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongsColumn}" Classes="sectionTitle" Margin="4,8,0,0" />
 
     <Grid Grid.Row="2" Margin="14,4" ColumnSpacing="12">
       <Grid.ColumnDefinitions>
@@ -45,9 +45,9 @@
         <ColumnDefinition Width="64" />
         <ColumnDefinition Width="38" />
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="1" Text="歌曲" Classes="caption" />
-      <TextBlock Grid.Column="2" Text="专辑" Classes="caption" />
-      <TextBlock Grid.Column="3" Text="时长" Classes="caption" HorizontalAlignment="Right" />
+      <TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="2" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumsColumn}" Classes="caption" />
+      <TextBlock Grid.Column="3" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DurationColumn}" Classes="caption" HorizontalAlignment="Right" />
     </Grid>
 
     <ListBox
@@ -62,17 +62,7 @@
               Margin="14,7"
               ColumnSpacing="12"
               MinHeight="44"
-              Tag="{Binding Track}"
-              DoubleTapped="TrackRow_DoubleTapped">
-            <Grid.ContextFlyout>
-              <fa:FAMenuFlyout>
-                <fa:MenuFlyoutItem Text="立即播放" Tag="{Binding Track}" Click="PlayTrack_Click" />
-                <fa:MenuFlyoutItem Text="添加到播放队列" Tag="{Binding Track}" Click="AddTrackToQueue_Click" />
-                <fa:MenuFlyoutItem Text="下一首播放" Tag="{Binding Track}" Click="PlayTrackNext_Click" />
-                <fa:MenuFlyoutItem Text="收藏" Tag="{Binding Track}" Click="FavoriteTrack_Click" />
-                <fa:MenuFlyoutItem Text="查看专辑" Tag="{Binding Track}" Click="ViewTrackAlbum_Click" />
-              </fa:FAMenuFlyout>
-            </Grid.ContextFlyout>
+              Tag="{Binding Track}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="42" />
               <ColumnDefinition Width="1.7*" />
@@ -84,7 +74,7 @@
             <TextBlock Grid.Column="1" Text="{Binding Track.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
             <TextBlock Grid.Column="2" Text="{Binding Track.Album}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <TextBlock Grid.Column="3" Text="{Binding Track.Duration}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
-            <Button
+            <Button Classes="flat"
                 Grid.Column="4"
                 Width="38"
                 Height="38"

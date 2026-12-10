@@ -41,6 +41,7 @@ public sealed class LyricsSceneController
 
     private IReadOnlyList<LyricLineModel> _lines = Array.Empty<LyricLineModel>();
     private LyricsLineBounds[] _lineBounds = Array.Empty<LyricsLineBounds>();
+    private KaraokeTiming?[] _karaokeTimings = Array.Empty<KaraokeTiming?>();
     private LyricsLineVisualState[] _transitionStarts = Array.Empty<LyricsLineVisualState>();
     private int _documentRevision;
     private bool _hasPosition;
@@ -74,6 +75,7 @@ public sealed class LyricsSceneController
     {
         _lines = lines ?? Array.Empty<LyricLineModel>();
         _documentRevision = revision;
+        _karaokeTimings = _lines.Select(line => line.HasTimedSegments ? new KaraokeTiming(line.TimedSegments) : null).ToArray();
         _lineBounds = BuildBounds(Enumerable.Repeat(68d, _lines.Count).ToArray(), 28);
         _transitionStarts = new LyricsLineVisualState[_lines.Count];
         _hasPosition = false;
@@ -100,7 +102,7 @@ public sealed class LyricsSceneController
         }
 
         _lineBounds = BuildBounds(heights, gap);
-        if (_activeIndex >= 0)
+        if (_activeIndex >= 0 && !_isManualBrowsing)
         {
             _scrollOffset = GetLineCenter(_activeIndex);
             _scrollStart = _scrollOffset;
@@ -193,16 +195,52 @@ public sealed class LyricsSceneController
         }
 
         var sceneY = _scrollOffset + viewportY - (Math.Max(0, viewportHeight) / 2);
-        for (var index = 0; index < _lineBounds.Length; index++)
+        var index = FindFirstBottomAtOrAfter(sceneY);
+        return index < _lineBounds.Length && sceneY >= _lineBounds[index].Top ? index : -1;
+    }
+
+    /// <summary>
+    /// Returns [Start, End) in scene order. Unscaled bounds conservatively include every
+    /// visible line (line scale never exceeds one); presenters apply the exact scale test.
+    /// </summary>
+    public (int Start, int End) GetVisibleRange(double viewportHeight, double overscan = 32)
+    {
+        if (_lineBounds.Length == 0 || !double.IsFinite(viewportHeight) || !double.IsFinite(overscan))
         {
-            var bounds = _lineBounds[index];
-            if (sceneY >= bounds.Top && sceneY <= bounds.Bottom)
-            {
-                return index;
-            }
+            return (0, 0);
         }
 
-        return -1;
+        var halfHeight = Math.Max(0, viewportHeight) / 2 + Math.Max(0, overscan);
+        var start = FindFirstBottomAtOrAfter(_scrollOffset - halfHeight);
+        var bottom = _scrollOffset + halfHeight;
+        var low = start;
+        var high = _lineBounds.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (_lineBounds[middle].Top <= bottom)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return (start, low);
+    }
+
+    private int FindFirstBottomAtOrAfter(double sceneY)
+    {
+        var low = 0;
+        var high = _lineBounds.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (_lineBounds[middle].Bottom < sceneY)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return low;
     }
 
     public LyricsLineBounds GetLineBounds(int index) => _lineBounds[index];
@@ -273,8 +311,11 @@ public sealed class LyricsSceneController
             _activeIndex = nextIndex;
             _previousActiveIndex = -1;
             _scrollTarget = nextIndex < 0 ? 0 : GetLineCenter(nextIndex);
-            _scrollOffset = _scrollTarget;
-            _scrollStart = _scrollTarget;
+            if (!_isManualBrowsing)
+            {
+                _scrollOffset = _scrollTarget;
+                _scrollStart = _scrollTarget;
+            }
             _transitionProgress = 1;
             _isTransitioning = false;
             return;
@@ -311,7 +352,7 @@ public sealed class LyricsSceneController
         _transitionStartedAt = clockSeconds;
         _transitionProgress = 0;
         _isTransitioning = _transitionDuration > 0;
-        _scrollWasRebased = !isNatural && previousIndex >= 0 && nextIndex >= 0
+        _scrollWasRebased = !_isManualBrowsing && !isNatural && previousIndex >= 0 && nextIndex >= 0
             && Math.Abs(nextIndex - previousIndex) > 3;
         if (_scrollWasRebased)
         {
@@ -342,7 +383,10 @@ public sealed class LyricsSceneController
             return;
         }
 
-        _scrollOffset = _scrollTarget;
+        if (!_isManualBrowsing)
+        {
+            _scrollOffset = _scrollTarget;
+        }
         _isTransitioning = false;
         _previousActiveIndex = -1;
         _outgoingProgress = 0;
@@ -407,37 +451,9 @@ public sealed class LyricsSceneController
         }
 
         var line = _lines[lineIndex];
-        if (line.TimedSegments.Count > 0)
+        if (_karaokeTimings[lineIndex] is { } timing)
         {
-            var totalCharacters = line.TimedSegments.Sum(segment => CountPaintableCharacters(segment.Text));
-            if (totalCharacters <= 0)
-            {
-                return 0;
-            }
-
-            var completed = 0d;
-            foreach (var segment in line.TimedSegments)
-            {
-                var length = CountPaintableCharacters(segment.Text);
-                if (positionSeconds >= segment.EndSeconds)
-                {
-                    completed += length;
-                    continue;
-                }
-
-                if (positionSeconds > segment.StartSeconds)
-                {
-                    completed += length * Math.Clamp(
-                        (positionSeconds - segment.StartSeconds) /
-                        Math.Max(0.001, segment.EndSeconds - segment.StartSeconds),
-                        0,
-                        1);
-                }
-
-                break;
-            }
-
-            return Math.Clamp(completed / totalCharacters, 0, 1);
+            return timing.GetProgress(positionSeconds);
         }
 
         var start = line.TimeSeconds;
@@ -483,8 +499,71 @@ public sealed class LyricsSceneController
     private static double Lerp(double from, double to, double progress) =>
         from + ((to - from) * Math.Clamp(progress, 0, 1));
 
-    private static int CountPaintableCharacters(string text) =>
-        string.IsNullOrEmpty(text) ? 0 : text.Count(character => !char.IsWhiteSpace(character));
+    // Cache timing and character counts once per document. The common ordered case is
+    // O(log segments) and allocates nothing per frame. Unordered provider timings retain
+    // the original "first unfinished segment" behavior through a linear fallback.
+    private sealed class KaraokeTiming
+    {
+        private readonly double[] _starts;
+        private readonly double[] _ends;
+        private readonly int[] _prefixCounts;
+        private readonly bool _ordered = true;
+
+        public KaraokeTiming(IReadOnlyList<LyricSegmentModel> segments)
+        {
+            if (segments.Count == 0)
+            {
+                _starts = _ends = Array.Empty<double>();
+                _prefixCounts = [0];
+                return;
+            }
+
+            _starts = new double[segments.Count];
+            _ends = new double[segments.Count];
+            _prefixCounts = new int[segments.Count + 1];
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var segment = segments[i];
+                _starts[i] = segment.StartSeconds;
+                _ends[i] = segment.EndSeconds;
+                _ordered &= double.IsFinite(segment.EndSeconds) && (i == 0 || _ends[i - 1] <= segment.EndSeconds);
+                var count = 0;
+                foreach (var character in segment.Text ?? string.Empty)
+                    if (!char.IsWhiteSpace(character)) count++;
+                _prefixCounts[i + 1] = _prefixCounts[i] + count;
+            }
+        }
+
+        public double GetProgress(double position)
+        {
+            var total = _prefixCounts[^1];
+            if (total == 0) return 0;
+
+            var index = 0;
+            if (_ordered)
+            {
+                var high = _ends.Length;
+                while (index < high)
+                {
+                    var middle = index + (high - index) / 2;
+                    if (position >= _ends[middle]) index = middle + 1;
+                    else high = middle;
+                }
+            }
+            else
+            {
+                while (index < _ends.Length && position >= _ends[index]) index++;
+            }
+
+            var completed = (double)_prefixCounts[index];
+            if (index < _ends.Length && position > _starts[index])
+            {
+                completed += (_prefixCounts[index + 1] - _prefixCounts[index]) * Math.Clamp(
+                    (position - _starts[index]) / Math.Max(0.001, _ends[index] - _starts[index]), 0, 1);
+            }
+            return Math.Clamp(completed / total, 0, 1);
+        }
+    }
 
     private static double NormalizePosition(double value) =>
         double.IsFinite(value) ? Math.Max(0, value) : 0;

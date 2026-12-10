@@ -5,7 +5,7 @@ namespace PrismWave.Avalonia.Controls.Media;
 /// <summary>
 /// 进程级解码封面位图 LRU 缓存。
 /// key = source|maxEdge，按位图字节数预算淘汰（w*h*4 估算）。
-/// 仅在 UI 线程访问（StableCoverImage 的加载完成回调均在 UI 线程），无需加锁。
+/// 同一请求共享下载/解码任务；锁保护缓存，耗时加载始终在线程池执行。
 /// 缓存持有位图所有权：淘汰项交由 GC 终结器释放原生内存，StableCoverImage 不再自行 Dispose。
 /// </summary>
 public static class CoverBitmapCache
@@ -22,9 +22,13 @@ public static class CoverBitmapCache
     private static readonly Dictionary<string, LinkedListNode<Entry>> Map = new(StringComparer.Ordinal);
     private static readonly LinkedList<Entry> Lru = new();
     private static long _bytes;
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, Task<Bitmap?>> InFlight = new(StringComparer.Ordinal);
 
     public static bool TryGet(string source, int maxEdge, out Bitmap? bitmap)
     {
+        lock (Gate)
+        {
         var key = BuildKey(source, maxEdge);
         if (!Map.TryGetValue(key, out var node))
         {
@@ -36,10 +40,13 @@ public static class CoverBitmapCache
         Lru.AddFirst(node);
         bitmap = node.Value.Bitmap;
         return true;
+        }
     }
 
     public static void Put(string source, int maxEdge, Bitmap bitmap)
     {
+        lock (Gate)
+        {
         var key = BuildKey(source, maxEdge);
         if (Map.TryGetValue(key, out var existing))
         {
@@ -54,6 +61,45 @@ public static class CoverBitmapCache
         Map[key] = node;
         _bytes += bytes;
         EvictOverBudget();
+        }
+    }
+
+    internal static Task<Bitmap?> GetOrLoadAsync(string source, int maxEdge, Func<Task<Bitmap?>> loader)
+    {
+        var key = BuildKey(source, maxEdge);
+        TaskCompletionSource<Bitmap?> completion;
+        lock (Gate)
+        {
+            if (TryGet(source, maxEdge, out var cached))
+                return Task.FromResult(cached);
+            if (InFlight.TryGetValue(key, out var pending))
+                return pending;
+            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            InFlight.Add(key, completion.Task);
+        }
+
+        // Task.Run includes local files: no synchronous decode on the UI thread.
+        _ = Task.Run(async () =>
+        {
+            Bitmap? bitmap = null;
+            try
+            {
+                bitmap = await loader().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                PrismWave_WinUI.Infrastructure.StartupLog.Write($"cover.load.failed: source={source}", error);
+            }
+            lock (Gate)
+            {
+                if (bitmap is not null)
+                    Put(source, maxEdge, bitmap);
+                InFlight.Remove(key);
+            }
+            // Failed loads are not cached, so a later request can retry.
+            completion.TrySetResult(bitmap);
+        });
+        return completion.Task;
     }
 
     private static void EvictOverBudget()

@@ -1,0 +1,65 @@
+{
+  "Framework": ".NET 10.0.9",
+  "OS": "Microsoft Windows 10.0.28000",
+  "Architecture": "X64",
+  "ProcessorCount": 20,
+  "Timestamp": "2026-12-09T18:39:28.2361006+08:00",
+  "Configuration": "Release; tiered compilation disabled; 100ms warmup + 7 samples of >=50ms; median; no rendering/network",
+  "IndexedRange": true,
+  "Results": [
+    {
+      "Name": "visible-frame/200",
+      "Nanoseconds": 379.456805488101,
+      "AllocatedBytes": 0,
+      "Checksum": 7599.619259259258
+    },
+    {
+      "Name": "hit-test/200",
+      "Nanoseconds": 14.15735312771818,
+      "AllocatedBytes": 0,
+      "Checksum": 150
+    },
+    {
+      "Name": "visible-frame/2000",
+      "Nanoseconds": 386.3329522985665,
+      "AllocatedBytes": 0,
+      "Checksum": 7483.619259259259
+    },
+    {
+      "Name": "hit-test/2000",
+      "Nanoseconds": 19.314677124279957,
+      "AllocatedBytes": 0,
+      "Checksum": 1500
+    },
+    {
+      "Name": "visible-frame/20000",
+      "Nanoseconds": 394.6914457070707,
+      "AllocatedBytes": 0,
+      "Checksum": 7976.619259259258
+    },
+    {
+      "Name": "hit-test/20000",
+      "Nanoseconds": 26.661572620550796,
+      "AllocatedBytes": 0,
+      "Checksum": 15000
+    },
+    {
+      "Name": "karaoke-progress/16",
+      "Nanoseconds": 31.93238831439549,
+      "AllocatedBytes": 0,
+      "Checksum": 0.7847222222222222
+    },
+    {
+      "Name": "karaoke-progress/128",
+      "Nanoseconds": 34.79143937032419,
+      "AllocatedBytes": 0,
+      "Checksum": 0.7543402777777777
+    },
+    {
+      "Name": "karaoke-progress/4096",
+      "Nanoseconds": 40.164330788607856,
+      "AllocatedBytes": 0,
+      "Checksum": 0.7501356336805556
+    }
+  ]
+}

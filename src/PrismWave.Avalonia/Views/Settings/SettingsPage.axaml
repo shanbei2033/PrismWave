@@ -1,11 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:settings="using:PrismWave.Avalonia.Views.Settings"
              x:Class="PrismWave.Avalonia.Views.Settings.SettingsPage"
              x:Name="SettingsRoot">
   <Grid Margin="{StaticResource PrismPagePadding}" RowDefinitions="Auto,*" RowSpacing="12">
     <TextBlock Text="{Binding Text.SettingsTitle}" Classes="pageTitle" />
-    <TabControl Grid.Row="1">
+    <TabControl x:Name="SettingsTabs" Grid.Row="1">
       <!-- 基本 -->
       <TabItem Header="{Binding Text.BasicTab}">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -53,21 +54,20 @@
             </Border>
             <Border Classes="panelBorder">
               <StackPanel Spacing="8">
-                <TextBlock Text="{Binding Text.LanguageAndTheme}" Classes="sectionTitle" />
-                <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding Language, Mode=TwoWay}" Width="240" />
-                <ComboBox
-                    ItemsSource="{Binding AppearanceStyleOptions}"
-                    SelectedValueBinding="{Binding Value}"
-                    SelectedValue="{Binding AppearanceStyle, Mode=TwoWay}"
-                    Width="280"
-                    HorizontalAlignment="Left">
+                <TextBlock Text="{Binding Text.Language}" Classes="sectionTitle" />
+                <ComboBox x:Name="LanguageSelector" ItemsSource="{Binding LanguageDisplayOptions}"
+                          SelectedValueBinding="{Binding Code}" SelectedValue="{Binding Language, Mode=TwoWay}"
+                          Width="240" HorizontalAlignment="Left" AutomationProperties.Name="{Binding Text.Language}">
                   <ComboBox.ItemTemplate>
                     <DataTemplate>
                       <TextBlock Text="{Binding DisplayName}" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <TextBlock Text="{Binding AppearanceStyleDescription}" Classes="caption" TextWrapping="Wrap" />
+                <ToggleSwitch x:Name="PageMotionToggle" Margin="0,8,0,0"
+                              Content="{Binding Text.PageMotion}" IsCheckedChanged="PageMotion_IsCheckedChanged"
+                              OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}"
+                              AutomationProperties.Name="{Binding Text.PageMotion}" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -202,21 +202,26 @@
                   <TextBlock Text="{Binding Text.ActiveOutput}" Classes="caption" />
                   <TextBlock Text="{Binding ActiveAudioOutputMode}" FontWeight="SemiBold" />
                   <TextBlock Text="{Binding AudioOutputFallbackReason}" TextWrapping="Wrap"
-                             Foreground="#FFFFB4B4" FontSize="12" />
+                             Foreground="{StaticResource PrismDangerBrush}" FontSize="12" />
                 </StackPanel>
                 <StackPanel Spacing="4">
-                  <TextBlock Text="{Binding Text.OutputDeviceId}" />
-                  <TextBox Text="{Binding AudioOutputDevice, Mode=TwoWay}" />
+                  <TextBlock Text="{Binding Text.OutputDevice}" />
+                  <ComboBox x:Name="AudioDeviceSelector" ItemsSource="{Binding AudioOutputDevices}"
+                            SelectedItem="{Binding SelectedAudioOutputDevice, Mode=TwoWay}"
+                            MinWidth="320" MaxWidth="600" HorizontalAlignment="Left"
+                            DropDownOpened="AudioDevice_DropDownOpened"
+                            AutomationProperties.Name="{Binding Text.OutputDevice}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
                 </StackPanel>
                 <ToggleSwitch
                     Content="{Binding Text.FadeInOut}"
                     IsChecked="{Binding FadeEnabled, Mode=TwoWay}"
                     OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
-                <StackPanel Spacing="4">
-                  <TextBlock Text="{Binding Text.FadeDuration}" />
-                  <Slider Minimum="0" Maximum="2000" Value="{Binding FadeDurationMs, Mode=TwoWay}" />
-                </StackPanel>
-                <TextBlock Text="{Binding FadeDuration}" Classes="caption" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -259,6 +264,9 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
+      </TabItem>
+      <TabItem x:Name="AboutTab" Header="{Binding Text.AboutTab}">
+        <settings:AboutSettingsPanel x:Name="AboutPanel" />
       </TabItem>
     </TabControl>
   </Grid>

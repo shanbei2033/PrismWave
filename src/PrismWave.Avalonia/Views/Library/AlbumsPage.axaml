@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
@@ -10,15 +10,15 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <TextBlock Text="专辑" Classes="pageTitle" />
+    <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumsColumn}" Classes="pageTitle" />
     <TextBox
         Grid.Row="1"
-        Watermark="搜索专辑 / 艺术家 / 歌名"
+        Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AlbumsSearchPlaceholder}"
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Grid Grid.Row="2">
       <ScrollViewer>
-        <fa:ItemsRepeater ItemsSource="{Binding FilteredAlbums}">
+        <fa:ItemsRepeater x:Name="AlbumsRepeater" ItemsSource="{Binding FilteredAlbums}">
           <fa:ItemsRepeater.Layout>
             <fa:UniformGridLayout
                 MinItemWidth="168"
@@ -28,41 +28,57 @@
           </fa:ItemsRepeater.Layout>
           <fa:ItemsRepeater.ItemTemplate>
             <DataTemplate>
-              <Grid
+              <Button
+                  Classes="flat albumCard"
                   Width="168"
                   Height="216"
-                  RowSpacing="7"
+                  Padding="0"
+                  Background="Transparent"
+                  BorderThickness="0"
+                  CornerRadius="8"
+                  HorizontalContentAlignment="Stretch"
+                  VerticalContentAlignment="Stretch"
+                  ClipToBounds="True"
+                  Cursor="Hand"
                   Tag="{Binding}"
-                  Tapped="Album_Tapped">
-                <Grid.ContextFlyout>
+                  ToolTip.Tip="{Binding Title}"
+                  AutomationProperties.Name="{Binding Title}"
+                  Click="Album_Click">
+                <Button.ContextFlyout>
                   <fa:FAMenuFlyout>
-                    <fa:MenuFlyoutItem Text="播放全部" Tag="{Binding}" Click="PlayAlbum_Click" />
-                    <fa:MenuFlyoutItem Text="添加到播放队列" Tag="{Binding}" Click="AddAlbumToQueue_Click" />
-                    <fa:MenuFlyoutItem Text="收藏专辑歌曲" Tag="{Binding}" Click="FavoriteAlbum_Click" />
-                    <fa:MenuFlyoutItem Text="查看艺术家" Tag="{Binding}" Click="ViewAlbumArtist_Click" />
+                    <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" Tag="{Binding}" Click="PlayAlbum_Click" />
+                    <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddToQueue}" Tag="{Binding}" Click="AddAlbumToQueue_Click" />
+                    <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteAlbumTracks}" Tag="{Binding}" Click="FavoriteAlbum_Click" />
+                    <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ViewArtist}" Tag="{Binding}" Click="ViewAlbumArtist_Click" />
                   </fa:FAMenuFlyout>
-                </Grid.ContextFlyout>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="Auto" />
-                  <RowDefinition Height="Auto" />
-                  <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Border CornerRadius="9" Background="{StaticResource PrismSurfaceStrongBrush}" Height="158" ClipToBounds="True">
-                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="320" />
-                </Border>
-                <TextBlock
-                    Grid.Row="1"
-                    Text="{Binding Title}"
-                    FontWeight="SemiBold"
-                    TextTrimming="CharacterEllipsis"
-                    MaxLines="1"
-                    Foreground="{StaticResource PrismTextPrimaryBrush}" />
-                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="5">
-                  <TextBlock Text="{Binding TrackCount}" Classes="caption" />
-                  <TextBlock Text="首 ·" Classes="caption" />
-                  <TextBlock Text="{Binding Artist}" TextTrimming="CharacterEllipsis" Classes="caption" />
-                </StackPanel>
-              </Grid>
+                </Button.ContextFlyout>
+                <Grid RowDefinitions="158,Auto,*" RowSpacing="7" ClipToBounds="True">
+                  <Border CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}" ClipToBounds="True">
+                    <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="320" />
+                  </Border>
+                  <TextBlock
+                      Grid.Row="1"
+                      Classes="albumTitle"
+                      Text="{Binding Title}"
+                      FontWeight="SemiBold"
+                      TextTrimming="CharacterEllipsis"
+                      TextWrapping="NoWrap"
+                      MaxLines="1"
+                      Foreground="{StaticResource PrismTextPrimaryBrush}" />
+                  <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="5" VerticalAlignment="Top">
+                    <TextBlock Text="{Binding TrackCount}" Classes="caption" />
+                    <TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.TrackCountSeparator}" Classes="caption" />
+                    <TextBlock
+                        Grid.Column="2"
+                        Classes="caption albumArtist"
+                        Text="{Binding Artist}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap"
+                        MaxLines="1"
+                        ToolTip.Tip="{Binding Artist}" />
+                  </Grid>
+                </Grid>
+              </Button>
             </DataTemplate>
           </fa:ItemsRepeater.ItemTemplate>
         </fa:ItemsRepeater>
@@ -79,8 +95,8 @@
             FontSize="34"
             Foreground="{StaticResource PrismTextSecondaryBrush}"
             HorizontalAlignment="Center" />
-        <TextBlock Text="没有匹配的专辑" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
-        <TextBlock Text="添加音乐或调整搜索关键词" Classes="caption" HorizontalAlignment="Center" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoMatchingAlbums}" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
+        <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddMusicOrAdjustSearch}" Classes="caption" HorizontalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>

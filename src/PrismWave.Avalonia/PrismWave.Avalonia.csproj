@@ -2,8 +2,12 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\PrismWave.WinUI\Assets\AppIcon.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>PrismWave.Avalonia</RootNamespace>
@@ -19,6 +23,8 @@
     <PackageReference Include="FluentAvaloniaUI" Version="2.5.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
+    <!-- Security fixes backported for the existing D-Bus protocol API. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,6 +32,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\native\libmpv-winui\libmpv-2.dll" Link="Native\libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\native\libmpv-winui\libmpv-2.dll" Link="Native\libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

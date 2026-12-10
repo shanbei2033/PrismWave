@@ -3,9 +3,7 @@
              xmlns:fa="using:FluentAvalonia.Styling"
              x:Class="PrismWave.Avalonia.App"
              RequestedThemeVariant="Dark">
-  <Application.Styles>
-    <fa:FluentAvaloniaTheme />
-  </Application.Styles>
+
   <Application.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
@@ -13,4 +11,8 @@
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>
   </Application.Resources>
+  <Application.Styles>
+    <fa:FluentAvaloniaTheme PreferSystemTheme="False" CustomAccentColor="#F4617E" />
+    <StyleInclude Source="avares://PrismWave.Avalonia/Themes/MacControls.axaml" />
+  </Application.Styles>
 </Application>

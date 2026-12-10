@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v1.0.3-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.0.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -16,7 +16,7 @@ PrismWave 是一款基于 **Avalonia 11 + Skia 和 .NET 10** 的跨平台音乐�
 ## 分支说明
 
 - [`main`](https://github.com/shanbei2033/PrismWave/tree/main) — **默认开发分支**，Avalonia 版本（由 WinUI 3 重写而来，复用同一服务层）
-- [`WinUI`](https://github.com/shanbei2033/PrismWave/tree/WinUI) — 旧版原生 WinUI 3 实现，保留作行为对照，并用于下方 v1.0.3 发布
+- [`WinUI`](https://github.com/shanbei2033/PrismWave/tree/WinUI) — 旧版原生 WinUI 3 实现，保留作行为对照，对应 1.x 系列发布
 
 ## 功能
 
@@ -51,7 +51,7 @@ PrismWave/
   src/PrismWave.Core/       UI 无关的共享服务与 ViewModel
   src/PrismWave.Avalonia/   Avalonia UI 应用（主线）
   src/PrismWave.WinUI/      旧版 WinUI 3 应用（对照）
-  tests/                    回归测试（458 项，针对 Core）
+  tests/                    Core 与 Avalonia UI 回归测试
   native/                   原生库（libmpv、BASS/DSD）
   tools/                    构建工具
 ```
@@ -69,22 +69,24 @@ dotnet run --project src/PrismWave.Avalonia/PrismWave.Avalonia.csproj
 git checkout main
 dotnet build src/PrismWave.Avalonia/PrismWave.Avalonia.csproj
 dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
+dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## 最新版本：v1.0.3（WinUI 版）
+## 最新版本：v2.0.0（Avalonia 版）
 
-最新的安装包发布基于 WinUI 版本：
+2.0.0 带来 Avalonia 界面、统一播放控制、播放队列修复、歌曲右键菜单、完善的多语言设置，以及关于页面与更新检测。
 
-- 修复单曲循环模式下歌曲播放完成后无法重新播放的问题
-- 修复切换歌曲时进度条滑块未归位的问题
-- 库页面"更多选项"按钮改为右键上下文菜单
-- 收藏按钮统一无边框样式，更简洁
-- 修复播放在线歌曲时收藏按钮灰色不可用的问题
-- 搜索结果和首页趋势歌曲支持"添加到库"
-- 增强 migu、酷狗、太合的音源解析（添加 gdstudio 兜底）
+下载请前往 [v2.0.0 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)。
+Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
+完整改动请查看[版本说明](docs/releases/v2.0.0.md)。
 
-下载请前往 [v1.0.3 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v1.0.3)。
-Avalonia 版本将在重写全面验证后发布。
+本地打包需要 .NET 10 SDK 与 Inno Setup 6：
+
+```powershell
+.\tools\build_installer.ps1
+```
+
+安装器与 SHA-256 校验文件输出到 `artifacts/release-v2.0.0/`。
 
 ## 音频说明
 

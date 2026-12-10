@@ -7,20 +7,28 @@ namespace PrismWave.Avalonia.Views.Library;
 
 public partial class AlbumsPage : UserControl
 {
+    private readonly Action _navigateToAlbum;
     private AlbumsViewModel Vm => (AlbumsViewModel)DataContext!;
 
-    public AlbumsPage()
+    public AlbumsPage() : this(App.Services.Albums,
+        () => App.Services.Shell.NavigateCommand.Execute("LocalAlbumDetail"))
     {
-        InitializeComponent();
-        DataContext = App.Services.Albums;
     }
 
-    private void Album_Tapped(object? sender, RoutedEventArgs e)
+    internal AlbumsPage(AlbumsViewModel viewModel, Action navigateToAlbum)
+    {
+        InitializeComponent();
+        DataContext = viewModel;
+        _navigateToAlbum = navigateToAlbum;
+    }
+
+    private void Album_Click(object? sender, RoutedEventArgs e)
     {
         if ((sender as Control)?.Tag is AlbumModel album)
         {
             Vm.SelectAlbumCommand.Execute(album);
-            App.Services.Shell.NavigateCommand.Execute("LocalAlbumDetail");
+            _navigateToAlbum();
+            e.Handled = true;
         }
     }
 

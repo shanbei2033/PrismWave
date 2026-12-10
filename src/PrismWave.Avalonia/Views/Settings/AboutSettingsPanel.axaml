@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fa="using:FluentAvalonia.UI.Controls"
+             x:Class="PrismWave.Avalonia.Views.Settings.AboutSettingsPanel">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="22" Margin="0,20,12,20" MaxWidth="720" HorizontalAlignment="Left">
+      <StackPanel Spacing="6">
+        <TextBlock Text="PrismWave" FontSize="28" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding Text.AboutDescription}" Classes="caption" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+          <TextBlock Text="{Binding Text.CurrentVersionLabel}" Classes="caption" VerticalAlignment="Center" />
+          <TextBlock x:Name="VersionLabel" Text="{Binding CurrentVersion}" FontSize="16" FontWeight="SemiBold" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Spacing="14">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="5" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Text.CheckForUpdates}" Classes="sectionTitle" TextWrapping="Wrap" />
+            <TextBlock x:Name="UpdateStatusLabel" Text="{Binding UpdateStatusText}" Classes="caption" TextWrapping="Wrap" MinWidth="0" />
+          </StackPanel>
+          <Button x:Name="CheckUpdateButton" Grid.Column="1" Command="{Binding CheckUpdateCommand}" VerticalAlignment="Center"
+                  AutomationProperties.Name="{Binding Text.CheckForUpdates}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <fa:ProgressRing Width="16" Height="16" IsVisible="{Binding IsCheckingUpdate}" IsActive="{Binding IsCheckingUpdate}" />
+              <TextBlock Text="{Binding UpdateButtonText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+        <Button x:Name="DownloadUpdateButton" Content="{Binding Text.DownloadUpdate}" Command="{Binding DownloadUpdateCommand}"
+                IsVisible="{Binding HasUpdate}" HorizontalAlignment="Left" />
+        <Border Height="1" Background="{StaticResource PrismCardBorderBrush}" Margin="0,2" />
+        <ToggleSwitch x:Name="AutoUpdateToggle" Content="{Binding Text.AutoCheckUpdate}" IsChecked="{Binding AutoCheckUpdate, Mode=TwoWay}"
+                      OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+        <TextBlock Text="{Binding Text.AutoCheckUpdateDescription}" Classes="caption" TextWrapping="Wrap" Margin="0,-6,0,0" />
+        <TextBlock Text="{Binding Text.UpdateDismissDescription}" Classes="caption" TextWrapping="Wrap" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

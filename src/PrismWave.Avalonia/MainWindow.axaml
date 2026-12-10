@@ -1,19 +1,87 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:PrismWave.Avalonia.Views.Shell"
+        xmlns:controls="using:PrismWave.Avalonia.Controls"
+        xmlns:media="using:PrismWave.Avalonia.Controls.Media"
         x:Class="PrismWave.Avalonia.MainWindow"
-        Title="PrismWave"
-        Width="1600" Height="900" MinWidth="980" MinHeight="620"
+        Title="PrismWave" Width="1440" Height="900" MinWidth="980" MinHeight="620"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaChromeHints="PreferSystemChrome"
-        ExtendClientAreaTitleBarHeightHint="42"
-        Background="#FF292A2D">
-  <Panel>
-    <views:ShellPage />
-    <!-- 顶部 42px 标题栏拖动区（对齐 WinUI ExtendsContentIntoTitleBar 行为） -->
-    <Border x:Name="TitleBarDragRegion" Height="42" VerticalAlignment="Top"
-            Background="Transparent"
-            PointerPressed="TitleBarDragRegion_PointerPressed"
-            DoubleTapped="TitleBarDragRegion_DoubleTapped" />
-  </Panel>
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="46"
+        TransparencyLevelHint="Transparent" Background="Transparent">
+  <Window.Styles>
+    <Style Selector="Button.windowControl">
+      <Setter Property="Width" Value="42" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource PrismTextSecondaryBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <media:RoundedSurface x:Name="WindowControlSurface"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Padding="{TemplateBinding Padding}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+          </media:RoundedSurface>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.windowControl:pointerover /template/ media|RoundedSurface#WindowControlSurface">
+      <Setter Property="Background" Value="#16FFFFFF" />
+    </Style>
+    <Style Selector="Button.windowControl:focus-visible /template/ media|RoundedSurface#WindowControlSurface">
+      <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+    <Style Selector="Button.windowControl:pressed /template/ media|RoundedSurface#WindowControlSurface">
+      <Setter Property="Background" Value="#30FFFFFF" />
+    </Style>
+    <Style Selector="Button.windowControl:pointerover">
+      <Setter Property="Foreground" Value="{StaticResource PrismTextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.windowControl.close:pointerover">
+      <Setter Property="Foreground" Value="{StaticResource PrismDangerBrush}" />
+    </Style>
+  </Window.Styles>
+
+  <media:RoundedSurface x:Name="WindowSurface" CornerRadius="12" Background="{StaticResource PrismSurfaceBrush}">
+    <Panel>
+      <views:ShellPage />
+      <controls:UpdateNotification x:Name="StartupUpdateNotification" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                   Margin="16,58,16,16" ZIndex="200" />
+      <!-- The shell's own surfaces continue beneath this transparent drag region. -->
+      <Border x:Name="TitleBarDragRegion" Height="46" VerticalAlignment="Top"
+              Margin="0,0,148,0" Background="Transparent"
+              PointerPressed="TitleBarDragRegion_PointerPressed">
+        <StackPanel Orientation="Horizontal" Spacing="9" Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+          <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Foreground="{StaticResource PrismAccentBrush}" FontSize="17" VerticalAlignment="Center" />
+          <TextBlock Text="PrismWave" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
+      <StackPanel Orientation="Horizontal" Spacing="2" Height="46" Margin="0,0,10,0"
+                  HorizontalAlignment="Right" VerticalAlignment="Top">
+        <Button x:Name="MinimizeButton" Classes="windowControl" VerticalAlignment="Center"
+                Click="MinimizeButton_Click" ToolTip.Tip="最小化" AutomationProperties.Name="最小化">
+          <TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="12" />
+        </Button>
+        <Button x:Name="MaximizeRestoreButton" Classes="windowControl" VerticalAlignment="Center"
+                Click="MaximizeRestoreButton_Click" ToolTip.Tip="最大化" AutomationProperties.Name="最大化">
+          <TextBlock x:Name="MaximizeRestoreGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="12" />
+        </Button>
+        <Button x:Name="CloseButton" Classes="windowControl close" VerticalAlignment="Center"
+                Click="CloseButton_Click" ToolTip.Tip="关闭" AutomationProperties.Name="关闭">
+          <TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="12" />
+        </Button>
+      </StackPanel>
+    </Panel>
+  </media:RoundedSurface>
 </Window>

@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
@@ -6,7 +6,7 @@
              x:Name="TrendingRoot">
   <Grid x:Name="LayoutRoot" RowDefinitions="Auto,Auto">
     <TextBlock
-        Text="全球热门"
+        Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.GlobalPopular}"
         Margin="0,0,0,8"
         Classes="sectionTitle"
         FontSize="21" />
@@ -30,7 +30,7 @@
           BorderThickness="0"
           ScrollViewer.VerticalScrollBarVisibility="Disabled"
           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-          SelectionChanged="TrackList_SelectionChanged">
+          >
         <ListBox.ItemTemplate>
           <DataTemplate>
             <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44,32" ColumnSpacing="10">
@@ -53,10 +53,10 @@
                   Width="48"
                   Height="48"
                   Background="{StaticResource PrismSurfaceStrongBrush}"
-                  CornerRadius="6">
+                  CornerRadius="8">
                 <Grid>
                   <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="256" />
+                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
                 </Grid>
               </Border>
               <StackPanel
@@ -84,7 +84,7 @@
                   Foreground="{StaticResource PrismTextMutedBrush}"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Center" />
-              <Button
+              <Button Classes="flat"
                   Grid.Column="4"
                   Width="32"
                   Height="32"
@@ -95,13 +95,6 @@
                   BorderThickness="0"
                   Click="MoreButton_Click">
                 <TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <Button.ContextFlyout>
-                  <fa:FAMenuFlyout>
-                    <fa:MenuFlyoutItem Text="播放" Tag="{Binding}" Click="PlayMenuItem_Click" />
-                    <fa:MenuFlyoutItem Text="添加到库" Tag="{Binding}" Click="AddToLibraryMenuItem_Click" />
-                    <fa:MenuFlyoutItem Text="收藏" Tag="{Binding}" Click="FavoriteMenuItem_Click" />
-                  </fa:FAMenuFlyout>
-                </Button.ContextFlyout>
               </Button>
             </Grid>
           </DataTemplate>
@@ -118,7 +111,7 @@
           BorderThickness="0"
           ScrollViewer.VerticalScrollBarVisibility="Disabled"
           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-          SelectionChanged="TrackList_SelectionChanged">
+          >
         <ListBox.ItemTemplate>
           <DataTemplate>
             <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44,32" ColumnSpacing="10">
@@ -141,10 +134,10 @@
                   Width="48"
                   Height="48"
                   Background="{StaticResource PrismSurfaceStrongBrush}"
-                  CornerRadius="6">
+                  CornerRadius="8">
                 <Grid>
                   <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="256" />
+                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
                 </Grid>
               </Border>
               <StackPanel
@@ -172,7 +165,7 @@
                   Foreground="{StaticResource PrismTextMutedBrush}"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Center" />
-              <Button
+              <Button Classes="flat"
                   Grid.Column="4"
                   Width="32"
                   Height="32"
@@ -182,13 +175,6 @@
                   Background="Transparent"
                   BorderThickness="0"
                   Click="MoreButton_Click">
-                <Button.ContextFlyout>
-                  <fa:FAMenuFlyout>
-                    <fa:MenuFlyoutItem Text="播放" Tag="{Binding}" Click="PlayMenuItem_Click" />
-                    <fa:MenuFlyoutItem Text="添加到库" Tag="{Binding}" Click="AddToLibraryMenuItem_Click" />
-                    <fa:MenuFlyoutItem Text="收藏" Tag="{Binding}" Click="FavoriteMenuItem_Click" />
-                  </fa:FAMenuFlyout>
-                </Button.ContextFlyout>
                 <TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Button>
             </Grid>

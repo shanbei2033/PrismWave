@@ -1,3 +1,4 @@
+using PrismWave.Avalonia.Infrastructure;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PrismWave_WinUI.Models;
@@ -9,6 +10,7 @@ public sealed partial class TopPlaylistPage : UserControl
     public TopPlaylistPage()
     {
         InitializeComponent();
+        TrackListInteraction.Attach(TracksList, item => { if (item is HomeTrackModel track) App.Services.Home.PlayHomeTrackCommand.Execute(track); });
         DataContext = App.Services.Home;
     }
 

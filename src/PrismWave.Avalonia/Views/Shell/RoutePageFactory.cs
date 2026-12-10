@@ -21,6 +21,7 @@ public static class RoutePageFactory
             "Albums" => new AlbumsPage(),
             "Artists" => new ArtistsPage(),
             "Favorites" => new FavoritesPage(),
+            "Playlists" => new PlaylistsPage(),
             "LocalAlbumDetail" => new LocalAlbumDetailPage(),
             "ArtistDetail" => new ArtistDetailPage(),
             "Home" => new HomePage(),

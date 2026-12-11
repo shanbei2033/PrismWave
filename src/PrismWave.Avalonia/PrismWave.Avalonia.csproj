@@ -7,7 +7,7 @@
     <FileVersion>2.0.0.0</FileVersion>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\PrismWave.WinUI\Assets\AppIcon.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\assets\logo.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>PrismWave.Avalonia</RootNamespace>
@@ -29,6 +29,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PrismWave.Core\PrismWave.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\..\assets\logo.png" Link="Assets\logo.png" />
+    <AvaloniaResource Include="..\..\assets\logo.ico" Link="Assets\logo.ico" />
   </ItemGroup>
 
   <ItemGroup>

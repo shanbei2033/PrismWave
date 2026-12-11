@@ -20,13 +20,13 @@ AppPublisher=PrismWave
 AppPublisherURL=https://github.com/shanbei2033/PrismWave
 AppSupportURL=https://github.com/shanbei2033/PrismWave/issues
 AppUpdatesURL=https://github.com/shanbei2033/PrismWave/releases
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={code:DefaultInstallDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir={#InstallerOutputDir}
 OutputBaseFilename=PrismWave-Setup-{#MyAppVersion}
-SetupIconFile=..\src\PrismWave.WinUI\Assets\AppIcon.ico
+SetupIconFile=..\assets\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
 SolidCompression=yes
@@ -69,6 +69,14 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsUpdateMode
 
 [Code]
+function DefaultInstallDir(Param: String): String;
+begin
+  if DirExists('D:\') then
+    Result := 'D:\PrismWave'
+  else
+    Result := 'C:\PrismWave';
+end;
+
 function IsUpdateMode: Boolean;
 var
   Index: Integer;

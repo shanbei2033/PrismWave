@@ -4,6 +4,7 @@
         xmlns:controls="using:PrismWave.Avalonia.Controls"
         xmlns:media="using:PrismWave.Avalonia.Controls.Media"
         x:Class="PrismWave.Avalonia.MainWindow"
+        Icon="avares://PrismWave.Avalonia/Assets/logo.ico"
         Title="PrismWave" Width="1440" Height="900" MinWidth="980" MinHeight="620"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome"
@@ -63,7 +64,7 @@
               Margin="0,0,148,0" Background="Transparent"
               PointerPressed="TitleBarDragRegion_PointerPressed">
         <StackPanel Orientation="Horizontal" Spacing="9" Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-          <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Foreground="{StaticResource PrismAccentBrush}" FontSize="17" VerticalAlignment="Center" />
+          <Image Source="avares://PrismWave.Avalonia/Assets/logo.png" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center" />
           <TextBlock Text="PrismWave" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" VerticalAlignment="Center" />
         </StackPanel>
       </Border>

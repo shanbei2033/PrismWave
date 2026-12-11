@@ -1,6 +1,6 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-10-11（Avalonia 版功能补齐与歌词区修复后）
+更新时间：2026-12-11（logo、安装器与 v2.0.0 Release 同步完成）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
@@ -12,28 +12,34 @@
 
 | 项目 | 状态 |
 |------|------|
-| 工作目录 | `d:\Backup\Project\PrismWave_Next`（本机 Admin；旧机器 shanbei 为 `c:\Project\PrismWave`） |
+| 工作目录 | `F:\Project\PrismWave`（当前 Codex 工作区；旧环境路径仍见下文） |
 | 主分支 | `main`（Avalonia 版本，唯一活跃开发分支） |
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | `tests/PrismWave.WinUI.Tests/`（仅引用 Core，458 项测试基线） |
+| 测试工程 | `tests/PrismWave.WinUI.Tests/`（Core/WinUI 458 项历史基线）；`tests/PrismWave.Avalonia.Tests/`（Avalonia 资源与回归测试，当前 129 项） |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
 | 重写方案文档 | `docs/superpowers/specs/2026-10-09-avalonia-crossplatform-ui-rewrite.md` |
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
+| GitHub Release | [`v2.0.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)（安装器资产已更新） |
 
-Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。458 项测试全部通过。
+Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。458 项历史基线测试仍保留；当前发布前 Avalonia 测试为 129 项。
 
 2026-10-10 第五轮（P5 系列，见 QA 文档）完成性能与歌词体验专项：主路由页面实例缓存、专辑/搜索列表虚拟化（fa:ItemsRepeater）、封面解码位图 LRU（CoverBitmapCache 128MB）、全站封面按显示尺寸降采样、FullPlay 歌词延迟加载、歌词 42px Bold + 降采样管线真模糊（均匀晕开）+ RequestAnimationFrame vsync 帧循环。
 
 2026-10-11 第六轮（歌词模糊重做 + FullPlay 功能补齐）：歌词模糊改为**原尺寸真高斯核分离卷积**（σ=1.9 对齐 WinUI BlurAmount 档位）+ 模糊底叠 18% 清晰文本（对齐 WinUI CrispOverlayOpacity），经历 σ=16（用户嫌"运动模糊"）→ σ=4（嫌太浓）→ σ=1.9 的多轮参数收敛，**但用户最终评价仍不如 WinUI 版观感，歌词模糊特性待继续修**（见"已知待优化项"）。修复歌词舞台无法滚动/点击（Background=null 不参与命中测试）；修复点击歌词跳转后浏览态卡死；修复卡拉OK双行同亮（Core duration≤0 行 progress 恒 0 + Avalonia 高亮白字透明度乘 activation 衰减）；歌词行距收紧（LineGap=2、MinimumLineHeight=52、行内余量 +4，比 WinUI 基线 28/68/+16 更紧凑，用户偏好）。补齐 FullPlay 封面功能：双击封面弹出在线封面搜索替换（新建 Avalonia 版 CoverSearchDialog，FluentAvalonia ContentDialog + Core CoverSearchViewModel，Apple/Deezer/MusicBrainz 三源）；封面播放/暂停缩放动效（0.93↔1.0，270ms SplineEasing(0.2,0.7,0.2,1)，对齐 WinUI HITS 页）。458 项测试全部通过。
 
+2026-12-11 logo 与 Release 同步：使用 `D:\Backup\Project\PrismWave\1.png` 作为新软件 logo，清理透明边缘并生成 `assets/logo.png`（512×512 RGBA）与多尺寸 `assets/logo.ico`（16/24/32/48/64/128/256）。Avalonia 主窗口标题栏改用 PNG logo，窗口图标与应用 `ApplicationIcon` 改用 ICO，并通过 `LogoAssetTests` 校验嵌入资源头；旧 WinUI logo 资源保持不变。
+
+同日更新 `tools/setup.iss`：安装器图标改为 `assets/logo.ico`，默认安装目录改为有 `D:` 盘时的 `D:\PrismWave`，没有 `D:` 盘时回退到 `C:\PrismWave`。使用 Inno Setup 6 与 .NET 10 发布了 Windows x64 自包含安装包，并用新构建覆盖 GitHub `v2.0.0` Release 的 `PrismWave-Setup-2.0.0.exe` 和 `.sha256` 资产。代码提交为 `9b9e8c3`，已推送到 `origin/main`；安装包 SHA-256 为 `066028F0F6EDC152161111461A892E9583E03E63A58317AC1095876A26C83E36`。
+
 ### 环境准备（本机特殊配置，必读）
 
 ```powershell
-# 本机（d:\Project\PrismWave，用户 shanbei，非 Admin）：.NET 10 SDK 10.0.401 为用户级安装，
+# 当前工作区：F:\Project\PrismWave；PowerShell；.NET 10 SDK 10.0.301。
+# 旧机器本机（d:\Project\PrismWave，用户 shanbei，非 Admin）：.NET 10 SDK 10.0.401 为用户级安装，
 # 每次 shell 会话必须先设（shell 会话间不保留）：
 # $env:DOTNET_ROOT = "$env:LOCALAPPDATA\Microsoft\dotnet"
 # $env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
@@ -58,12 +64,20 @@ dotnet test tests\PrismWave.WinUI.Tests\PrismWave.WinUI.Tests.csproj --nologo -v
 # 构建 + 启动 Avalonia 版
 dotnet build src\PrismWave.Avalonia\PrismWave.Avalonia.csproj
 Start-Process "src\PrismWave.Avalonia\bin\Debug\net10.0\PrismWave.Avalonia.exe"
+
+# Release 安装器（当前机器 Inno Setup 6 路径）
+.\tools\build_installer.ps1 -Version 2.0.0 -IsccPath "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+
+# 发布前 Avalonia 测试
+dotnet test .\tests\PrismWave.Avalonia.Tests\PrismWave.Avalonia.Tests.csproj --configuration Release --no-restore
 ```
 
 **强制规则：每次代码改动后都必须打开 demo 验证效果。若 demo 正在运行，先 `Get-Process PrismWave.Avalonia | Stop-Process -Force` 再重新构建启动**（旧 exe 被锁定会导致构建失败或看到旧界面）。
 
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
+
+Release 构建输出在 `artifacts/release-v2.0.0/`（该目录被 `.gitignore` 忽略）。2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
 
 ---
 

@@ -83,7 +83,7 @@ public sealed class PageTransitionHost : Panel
         foreach (var stale in Children.OfType<Decorator>().Where(view => view != incoming && view != outgoing).ToArray()) Remove(stale);
         if (outgoing is not null) outgoing.IsHitTestVisible = false;
         if (incoming is not null) incoming.IsHitTestVisible = true;
-        if ((outgoing is null && incoming is not null && !AnimateInitialContent) || !IsLoaded || TransitionDuration <= TimeSpan.Zero
+        if ((outgoing is null && incoming is not null && !AnimateInitialContent) || !IsLoaded || !IsEffectivelyVisible || TransitionDuration <= TimeSpan.Zero
             || !MotionEnabled)
         {
             Settle();

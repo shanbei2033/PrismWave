@@ -6,7 +6,32 @@
              xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
              x:Class="PrismWave.Avalonia.Views.Player.FullPlayPage"
              PointerMoved="FullPlayPage_PointerMoved" PointerExited="FullPlayPage_PointerExited">
+  <UserControl.Styles>
+    <Style Selector="Button.fullPlayBack /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pointerover TextBlock.fullPlayBackIcon">
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pressed TextBlock.fullPlayBackIcon">
+      <Setter Property="Opacity" Value="0.6" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:focus-visible /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+  </UserControl.Styles>
   <Grid Background="{StaticResource PrismSurfaceElevatedBrush}">
+    <media:FullPlayBackdrop x:Name="FullPlayBackdrop" SourcePath="{Binding CurrentCoverPath}" />
 
     <Grid ColumnDefinitions="42*,58*" ColumnSpacing="40" Margin="40,108,40,30">
       <!-- 左列：播放器 -->
@@ -66,18 +91,18 @@
 
         <Grid Grid.Row="4" ColumnDefinitions="48,*,48" ColumnSpacing="10">
           <TextBlock Text="{Binding PositionLabel}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
-          <Slider x:Name="SeekSlider" Classes="filledProgress" IsEnabled="{Binding CanSeek}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" Grid.Column="1" Minimum="0"
+          <playback:PlaybackSeekSlider x:Name="SeekSlider" Classes="filledProgress" IsEnabled="{Binding CanSeek}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" Grid.Column="1" Minimum="0"
                   Maximum="{Binding SeekMaximum, Mode=OneWay}"
-                  Value="{Binding PositionSeconds, Mode=OneWay}"
-                  PointerCaptureLost="SeekSlider_PointerCaptureLost"
-                  KeyUp="SeekSlider_KeyUp" />
+                  PlaybackPosition="{Binding PositionSeconds, Mode=OneWay}"
+                  TrackIdentity="{Binding CurrentTrack, Mode=OneWay}"
+                  SeekRequested="SeekSlider_SeekRequested" />
           <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" Classes="caption" VerticalAlignment="Center" />
         </Grid>
       </Grid>
 
       <!-- 右列：歌词舞台 -->
       <Grid Grid.Column="1">
-        <lyrics:LyricsStage x:Name="LyricsStageHost"
+        <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="False"
                             LyricInvoked="LyricsStage_LyricInvoked"
                             ManualBrowseChanged="LyricsStage_ManualBrowseChanged" />
         <StackPanel MaxWidth="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14"
@@ -161,9 +186,9 @@
     </media:AnimatedReveal>
 
     <!-- 返回按钮 -->
-    <Button ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" Width="40" Height="40" Margin="24,62,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-            Click="BackButton_Click" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8">
-      <TextBlock Text="&#xE72B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    <Button x:Name="FullPlayBackButton" Classes="flat fullPlayBack" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" Width="40" Height="40" Margin="24,62,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+            Click="BackButton_Click" Background="Transparent" Padding="0" BorderThickness="0" BorderBrush="Transparent" CornerRadius="8">
+      <TextBlock Classes="fullPlayBackIcon" Text="&#xE72B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Button>
     <media:AnimatedReveal x:Name="FullPlayQueueOverlay" Margin="0,46,0,0" ClosedOffsetY="0">
       <Grid>

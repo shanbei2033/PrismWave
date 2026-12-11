@@ -1,26 +1,17 @@
-using System.ComponentModel;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using PrismWave_WinUI.ViewModels.Player;
 
 namespace PrismWave.Avalonia.Controls.Playback;
 
 public partial class BottomPlayerBar : UserControl
 {
-    private PlaybackViewModel? _subscribedViewModel;
-
     public BottomPlayerBar()
     {
         InitializeComponent();
-        DataContextChanged += OnDataContextChanged;
-        DetachedFromVisualTree += OnDetached;
-        AttachedToVisualTree += (_, _) => OnDataContextChanged(this, EventArgs.Empty);
     }
 
     public static readonly StyledProperty<ICommand?> FullPlayCommandProperty =
@@ -39,52 +30,6 @@ public partial class BottomPlayerBar : UserControl
     {
         get => GetValue(QueueCommandProperty);
         set => SetValue(QueueCommandProperty, value);
-    }
-
-    private void OnDataContextChanged(object? sender, EventArgs args)
-    {
-        if (_subscribedViewModel is not null)
-        {
-            _subscribedViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-            _subscribedViewModel = null;
-        }
-
-        if (DataContext is PlaybackViewModel viewModel)
-        {
-            _subscribedViewModel = viewModel;
-            viewModel.PropertyChanged += ViewModel_PropertyChanged;
-        }
-    }
-
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (_subscribedViewModel is not null)
-        {
-            _subscribedViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-            _subscribedViewModel = null;
-        }
-    }
-
-    private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(PlaybackViewModel.CurrentTrack))
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (ReferenceEquals(sender, _subscribedViewModel) && _subscribedViewModel?.PositionSeconds == 0)
-                    SeekSlider.Value = 0;
-            });
-        }
-        else if (e.PropertyName == nameof(PlaybackViewModel.PositionSeconds)
-                 && _subscribedViewModel is not null
-                 && _subscribedViewModel.PositionSeconds == 0)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (ReferenceEquals(sender, _subscribedViewModel) && _subscribedViewModel?.PositionSeconds == 0)
-                    SeekSlider.Value = 0;
-            });
-        }
     }
 
     private void BottomPlayerBar_SizeChanged(object? sender, SizeChangedEventArgs e)
@@ -169,21 +114,11 @@ public partial class BottomPlayerBar : UserControl
         }
     }
 
-    private void SeekSlider_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
-    {
-        CommitSeek();
-    }
-
-    private void SeekSlider_KeyUp(object? sender, KeyEventArgs e)
-    {
-        CommitSeek();
-    }
-
-    private void CommitSeek()
+    private void SeekSlider_SeekRequested(object? sender, SeekRequestedEventArgs e)
     {
         if (DataContext is PlaybackViewModel viewModel)
         {
-            viewModel.Seek(SeekSlider.Value);
+            viewModel.Seek(e.PositionSeconds);
         }
     }
 }

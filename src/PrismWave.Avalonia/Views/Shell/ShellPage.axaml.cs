@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FluentAvalonia.UI.Controls;
+using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Infrastructure;
 using PrismWave.Avalonia.Views.Placeholders;
 using PrismWave_WinUI.Infrastructure;
@@ -18,7 +19,6 @@ namespace PrismWave.Avalonia.Views.Shell;
 public partial class ShellPage : UserControl
 {
     private bool _isShellLoaded;
-    private int _immersiveRevision;
     private Control? _queueFocusReturnTarget;
     private int _queueFocusRevision;
     private readonly Dictionary<string, Control> _pageCache = new(StringComparer.Ordinal);
@@ -96,7 +96,7 @@ public partial class ShellPage : UserControl
 
     private void TopLevel_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && FullPlayOverlay.IsVisible)
+        if (e.Key == Key.Escape && FullPlayOverlay.IsExpanded)
         {
             Shell.GoBackCommand.Execute(null);
             e.Handled = true;
@@ -141,25 +141,32 @@ public partial class ShellPage : UserControl
         ShowRoute(request.Route);
     }
 
-    private void ShowImmersive(string route)
+    private void ShowImmersive(string route) => ShowImmersive(FullPlayOverlay, FullPlayHost,
+        route == "Hits" ? new Views.Hits.HitsStatusPage() : new Views.Player.FullPlayPage());
+
+    internal static void ShowImmersive(AnimatedReveal overlay, PageTransitionHost host, Control page)
     {
-        ++_immersiveRevision;
-        FullPlayOverlay.IsVisible = true;
-        FullPlayOverlay.IsHitTestVisible = true;
-        FullPlayHost.Content = route == "Hits"
-            ? new Views.Hits.HitsStatusPage()
-            : new Views.Player.FullPlayPage();
+        // Populate a closed overlay before revealing it. The outer reveal owns entry/exit;
+        // the page host only cross-fades navigation within the immersive surface.
+        host.Content = page;
+        overlay.IsExpanded = true;
     }
 
-    private async void HideFullPlay()
+    private void HideFullPlay() => _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
+
+    internal static async Task HideFullPlayAsync(AnimatedReveal overlay, PageTransitionHost host)
     {
-        if (!FullPlayOverlay.IsVisible) return;
-        var revision = ++_immersiveRevision;
-        FullPlayOverlay.IsHitTestVisible = false;
-        FullPlayHost.Content = null;
-        await FullPlayHost.TransitionTask;
-        if (revision == _immersiveRevision && FullPlayHost.Content is null)
-            FullPlayOverlay.IsVisible = false;
+        if (!overlay.IsVisible) return;
+        overlay.IsExpanded = false;
+        var exit = overlay.TransitionTask;
+        // Keep every currently painted page until the outer exit finishes, even when
+        // an inner cross-fade is still running. Clearing Content first can discard
+        // the visible outgoing page and leave only a transparent incoming page.
+        await exit;
+        // Reopening completes the interrupted task too. Only this exact exit may
+        // release content; open/close/open/close must not let an older exit win.
+        if (!overlay.IsExpanded && ReferenceEquals(exit, overlay.TransitionTask))
+            host.Content = null;
     }
 
     private void SetQueuePaneFocus(bool isOpen)

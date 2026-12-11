@@ -15,6 +15,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PrismWave.Avalonia.Controls.Lyrics;
 using PrismWave.Avalonia.Controls.Media;
+using PrismWave.Avalonia.Controls.Playback;
 using PrismWave.Avalonia.Views.Dialogs;
 using PrismWave_WinUI.Infrastructure.Lyrics;
 using PrismWave_WinUI.Models;
@@ -183,7 +184,6 @@ public sealed partial class FullPlayPage : UserControl
         {
             Dispatcher.UIThread.Post(() =>
             {
-                SeekSlider.Value = 0;
                 RefreshLyricsStage(LyricsPositionUpdateKind.TrackChanged);
             });
         }
@@ -324,21 +324,11 @@ public sealed partial class FullPlayPage : UserControl
         }
     }
 
-    private void SeekSlider_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    private void SeekSlider_SeekRequested(object? sender, SeekRequestedEventArgs e)
     {
-        CommitSeek();
-    }
-
-    private void SeekSlider_KeyUp(object? sender, KeyEventArgs e)
-    {
-        CommitSeek();
-    }
-
-    private void CommitSeek()
-    {
-        ViewModel.Seek(SeekSlider.Value);
+        ViewModel.Seek(e.PositionSeconds);
         LyricsStageHost.UpdatePlaybackSample(
-            Math.Max(0, SeekSlider.Value - ViewModel.LyricsOffsetSeconds),
+            Math.Max(0, e.PositionSeconds - ViewModel.LyricsOffsetSeconds),
             ViewModel.IsPlaying,
             LyricsPositionUpdateKind.Seek);
     }

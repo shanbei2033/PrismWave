@@ -55,6 +55,8 @@
         </media:AnimatedReveal>
       </Grid>
     </media:AnimatedReveal>
-    <Grid x:Name="FullPlayOverlay" Grid.Row="0" Grid.RowSpan="2" Margin="0" IsVisible="False" IsHitTestVisible="False"><media:PageTransitionHost x:Name="FullPlayHost" AnimateInitialContent="True" /></Grid>
+    <media:AnimatedReveal x:Name="FullPlayOverlay" Grid.Row="0" Grid.RowSpan="2" Margin="0" ClosedOffsetY="10" ExitDuration="0:0:0.28">
+      <media:PageTransitionHost x:Name="FullPlayHost" />
+    </media:AnimatedReveal>
   </Grid>
 </UserControl>

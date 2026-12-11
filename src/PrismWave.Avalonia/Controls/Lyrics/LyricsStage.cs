@@ -28,6 +28,21 @@ public sealed class LyricsManualBrowseChangedEventArgs(bool isManualBrowsing) : 
 /// </summary>
 public sealed class LyricsStage : Panel
 {
+    public static readonly StyledProperty<bool> InactiveLineBlurEnabledProperty =
+        AvaloniaProperty.Register<LyricsStage, bool>(nameof(InactiveLineBlurEnabled), true);
+
+    public bool InactiveLineBlurEnabled
+    {
+        get => GetValue(InactiveLineBlurEnabledProperty);
+        set => SetValue(InactiveLineBlurEnabledProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == InactiveLineBlurEnabledProperty) UpdateVisuals();
+    }
+
     private const double HorizontalPadding = 28d;
     private const double LineGap = 2d;
     private const double MinimumLineHeight = 52d;
@@ -194,7 +209,7 @@ public sealed class LyricsStage : Panel
                 centerY - (bounds.Height / 2),
                 visual.Scale,
                 visual.Opacity,
-                visual.BlurAmount,
+                InactiveLineBlurEnabled ? visual.BlurAmount : 0,
                 visual.KaraokeProgress,
                 visual.Activation);
         }

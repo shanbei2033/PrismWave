@@ -1,13 +1,11 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 
 namespace PrismWave.Avalonia.Controls.Media;
 
-/// <summary>A reversible reveal with one frame owner and no stale animation callbacks.</summary>
+/// <summary>A reversible reveal driven by animation frames, retaining its last frame on interruption.</summary>
 public sealed class AnimatedReveal : Decorator
 {
     public static readonly StyledProperty<bool> IsExpandedProperty =
@@ -18,18 +16,34 @@ public sealed class AnimatedReveal : Decorator
         AvaloniaProperty.Register<AnimatedReveal, double>(nameof(ClosedOffsetX));
     public static readonly StyledProperty<double> ClosedOffsetYProperty =
         AvaloniaProperty.Register<AnimatedReveal, double>(nameof(ClosedOffsetY), 12);
+    public static readonly StyledProperty<TimeSpan> ExitDurationProperty =
+        AvaloniaProperty.Register<AnimatedReveal, TimeSpan>(nameof(ExitDuration), TimeSpan.FromMilliseconds(220));
     private readonly TranslateTransform _offset = new(0, 12);
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
-    private readonly Stopwatch _clock = new();
     private TaskCompletionSource? _completion;
+    private TimeSpan? _lastFrame;
+    private double _elapsedMilliseconds;
+    private double _durationMilliseconds;
+    private int _motionRevision;
+    private bool _expanding;
     private double _fromOpacity, _fromX, _fromY;
     private double _toOpacity, _toX, _toY;
-    internal bool? AnimationsEnabledOverride { get; set; }
+    private bool? _animationsEnabledOverride;
+    internal bool? AnimationsEnabledOverride
+    {
+        get => _animationsEnabledOverride;
+        set
+        {
+            _animationsEnabledOverride = value;
+            if (!(value ?? MotionPreferences.AnimationsEnabled)) Settle();
+        }
+    }
     internal Task TransitionTask { get; private set; } = Task.CompletedTask;
+    internal Action<Action<TimeSpan>>? AnimationFrameSchedulerOverride { get; set; }
     public bool IsExpanded { get => GetValue(IsExpandedProperty); set => SetValue(IsExpandedProperty, value); }
     public bool KeepVisibleWhenCollapsed { get => GetValue(KeepVisibleWhenCollapsedProperty); set => SetValue(KeepVisibleWhenCollapsedProperty, value); }
     public double ClosedOffsetX { get => GetValue(ClosedOffsetXProperty); set => SetValue(ClosedOffsetXProperty, value); }
     public double ClosedOffsetY { get => GetValue(ClosedOffsetYProperty); set => SetValue(ClosedOffsetYProperty, value); }
+    public TimeSpan ExitDuration { get => GetValue(ExitDurationProperty); set => SetValue(ExitDurationProperty, value); }
 
     public AnimatedReveal()
     {
@@ -37,7 +51,6 @@ public sealed class AnimatedReveal : Decorator
         IsVisible = false;
         IsHitTestVisible = false;
         RenderTransform = _offset;
-        _timer.Tick += (_, _) => AdvanceFrame();
         AttachedToVisualTree += (_, _) => MotionPreferences.Changed += MotionPreferences_Changed;
         DetachedFromVisualTree += (_, _) =>
         {
@@ -65,7 +78,9 @@ public sealed class AnimatedReveal : Decorator
         // Retain the last displayed frame on a reversal. Never briefly restore the old endpoint.
         CompleteMotion();
         IsHitTestVisible = IsExpanded;
-        if (this.GetVisualRoot() is null || !(AnimationsEnabledOverride ?? MotionPreferences.AnimationsEnabled))
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is null || !(AnimationsEnabledOverride ?? MotionPreferences.AnimationsEnabled) ||
+            (!IsExpanded && ExitDuration <= TimeSpan.Zero))
         {
             Settle();
             TransitionTask = Task.CompletedTask;
@@ -74,20 +89,43 @@ public sealed class AnimatedReveal : Decorator
         _fromOpacity = Opacity;
         _fromX = _offset.X;
         _fromY = _offset.Y;
+        _expanding = IsExpanded;
         _toOpacity = IsExpanded ? 1 : 0;
         _toX = IsExpanded ? 0 : ClosedOffsetX;
         _toY = IsExpanded ? 0 : ClosedOffsetY;
+        _durationMilliseconds = IsExpanded ? 220 : ExitDuration.TotalMilliseconds;
         IsVisible = true;
         _completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         TransitionTask = _completion.Task;
-        _clock.Restart();
-        _timer.Start();
+        RequestFrame(topLevel, _motionRevision);
     }
 
-    private void AdvanceFrame()
+    private void RequestFrame(TopLevel topLevel, int revision)
     {
-        var progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / 220, 0, 1);
-        var eased = 1 - Math.Pow(1 - progress, 3);
+        void OnFrame(TimeSpan timestamp)
+        {
+            AdvanceFrame(timestamp, revision);
+            if (_completion is not null && revision == _motionRevision) RequestFrame(topLevel, revision);
+        }
+        if (AnimationFrameSchedulerOverride is { } schedule) schedule(OnFrame);
+        else topLevel.RequestAnimationFrame(OnFrame);
+    }
+
+    private void AdvanceFrame(TimeSpan timestamp, int revision)
+    {
+        // Old callbacks can still be queued after a reversal, detach or reduced-motion change.
+        if (_completion is null || revision != _motionRevision) return;
+        if (_lastFrame is { } previous)
+        {
+            // A dispatcher stall must not spend the entire exit while no intermediate
+            // frames can be drawn. Advance by at most two 60 Hz frames on recovery.
+            _elapsedMilliseconds += Math.Clamp((timestamp - previous).TotalMilliseconds, 0, 1000d / 30);
+        }
+        _lastFrame = timestamp;
+        var progress = Math.Clamp(_elapsedMilliseconds / _durationMilliseconds, 0, 1);
+        // Ease-out is appropriate on entry, but on exit it leaves only 16% opacity
+        // after 100ms of 220ms. Smoothstep keeps a readable middle and a soft tail.
+        var eased = _expanding ? 1 - Math.Pow(1 - progress, 3) : progress * progress * (3 - 2 * progress);
         Opacity = _fromOpacity + (_toOpacity - _fromOpacity) * eased;
         _offset.X = _fromX + (_toX - _fromX) * eased;
         _offset.Y = _fromY + (_toY - _fromY) * eased;
@@ -96,8 +134,9 @@ public sealed class AnimatedReveal : Decorator
 
     private void CompleteMotion()
     {
-        _timer.Stop();
-        _clock.Reset();
+        ++_motionRevision;
+        _lastFrame = null;
+        _elapsedMilliseconds = 0;
         var completion = _completion;
         _completion = null;
         completion?.TrySetResult();

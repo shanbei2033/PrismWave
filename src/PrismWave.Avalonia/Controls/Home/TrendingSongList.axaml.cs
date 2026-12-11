@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Avalonia.Layout;
 using PrismWave_WinUI.Models;
 
@@ -141,57 +140,6 @@ public sealed partial class TrendingSongList : UserControl
         {
             PlayCommand?.Execute(track);
         }
-    }
-
-    private void MoreButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button button)
-        {
-            if (button.DataContext is RankedTrackItem item) TrackContextMenu.Show(button, item);
-        }
-    }
-
-    private void PlayMenuItem_Click(object? sender, RoutedEventArgs e)
-    {
-        if ((sender as FluentAvalonia.UI.Controls.MenuFlyoutItem)?.Tag is RankedTrackItem { Track: { } track } &&
-            PlayCommand?.CanExecute(track) != false)
-        {
-            PlayCommand?.Execute(track);
-        }
-    }
-
-    private void AddToLibraryMenuItem_Click(object? sender, RoutedEventArgs e)
-    {
-        if ((sender as FluentAvalonia.UI.Controls.MenuFlyoutItem)?.Tag is RankedTrackItem { Track: { } track })
-        {
-            _ = App.Services.LibraryService.AddOnlineTrackAsync(ToTrackModel(track));
-        }
-    }
-
-    private void FavoriteMenuItem_Click(object? sender, RoutedEventArgs e)
-    {
-        if ((sender as FluentAvalonia.UI.Controls.MenuFlyoutItem)?.Tag is RankedTrackItem { Track: { } track })
-        {
-            _ = App.Services.LibraryService.ToggleFavoriteAsync(ToTrackModel(track));
-        }
-    }
-
-    private static TrackModel ToTrackModel(HomeTrackModel track)
-    {
-        var id = $"{track.Provider}:{track.ProviderTrackId ?? track.Title}";
-        var path = $"online://{track.Provider}/{Uri.EscapeDataString(track.ProviderTrackId ?? track.Title)}";
-        return new TrackModel(
-            id,
-            path,
-            track.Title,
-            track.Artist,
-            track.Album,
-            track.Duration,
-            track.CoverUrl,
-            IsRemote: true,
-            Provider: track.Provider,
-            PlaybackUrl: track.AudioUrl,
-            OnlineProviderTrackId: track.ProviderTrackId);
     }
 
     public sealed class RankedTrackItem

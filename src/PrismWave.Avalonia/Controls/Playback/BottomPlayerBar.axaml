@@ -29,7 +29,7 @@
         </StackPanel>
         <Grid Grid.Row="1" ColumnDefinitions="38,*,38" ColumnSpacing="10">
           <TextBlock Text="{Binding PositionLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center" />
-          <Slider x:Name="SeekSlider" Classes="filledProgress" Grid.Column="1" MinWidth="56" Minimum="0" Maximum="{Binding SeekMaximum}" IsEnabled="{Binding CanSeek}" Value="{Binding PositionSeconds, Mode=OneWay}" PointerCaptureLost="SeekSlider_PointerCaptureLost" KeyUp="SeekSlider_KeyUp" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" />
+          <playback:PlaybackSeekSlider x:Name="SeekSlider" Classes="filledProgress" Grid.Column="1" MinWidth="56" Minimum="0" Maximum="{Binding SeekMaximum}" IsEnabled="{Binding CanSeek}" PlaybackPosition="{Binding PositionSeconds, Mode=OneWay}" TrackIdentity="{Binding CurrentTrack, Mode=OneWay}" SeekRequested="SeekSlider_SeekRequested" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" />
           <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
         </Grid>
       </Grid>

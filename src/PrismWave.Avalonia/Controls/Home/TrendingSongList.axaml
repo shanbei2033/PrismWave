@@ -33,9 +33,9 @@
           >
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44,32" ColumnSpacing="10">
+            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44" ColumnSpacing="10">
               <Rectangle
-                  Grid.ColumnSpan="5"
+                  Grid.ColumnSpan="4"
                   Height="1"
                   Margin="30,0,4,0"
                   VerticalAlignment="Bottom"
@@ -84,18 +84,6 @@
                   Foreground="{StaticResource PrismTextMutedBrush}"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Center" />
-              <Button Classes="flat"
-                  Grid.Column="4"
-                  Width="32"
-                  Height="32"
-                  Padding="0"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center"
-                  Background="Transparent"
-                  BorderThickness="0"
-                  Click="MoreButton_Click">
-                <TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Button>
             </Grid>
           </DataTemplate>
         </ListBox.ItemTemplate>
@@ -114,9 +102,9 @@
           >
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44,32" ColumnSpacing="10">
+            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44" ColumnSpacing="10">
               <Rectangle
-                  Grid.ColumnSpan="5"
+                  Grid.ColumnSpan="4"
                   Height="1"
                   Margin="30,0,4,0"
                   VerticalAlignment="Bottom"
@@ -165,18 +153,6 @@
                   Foreground="{StaticResource PrismTextMutedBrush}"
                   HorizontalAlignment="Right"
                   VerticalAlignment="Center" />
-              <Button Classes="flat"
-                  Grid.Column="4"
-                  Width="32"
-                  Height="32"
-                  Padding="0"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center"
-                  Background="Transparent"
-                  BorderThickness="0"
-                  Click="MoreButton_Click">
-                <TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Button>
             </Grid>
           </DataTemplate>
         </ListBox.ItemTemplate>

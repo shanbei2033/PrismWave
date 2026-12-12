@@ -7,22 +7,41 @@ public sealed class MpvPlaybackEngineHost : IDisposable
 {
     private readonly IPlaybackEngineFactory _factory;
     private readonly AudioOutputFailoverState _failover;
-    private IPlaybackEngine _engine;
+    private IPlaybackEngine? _engine;
     private bool _disposed;
 
     public MpvPlaybackEngineHost(
         IPlaybackEngineFactory factory,
         string preferredModeId,
-        string outputDevice)
+        string outputDevice,
+        bool deferInitialization = false)
     {
         _factory = factory;
         _failover = new AudioOutputFailoverState(preferredModeId);
         OutputDevice = NormalizeDevice(outputDevice);
-        _engine = CreateAvailableEngine();
-        Attach(_engine);
+        if (!deferInitialization)
+        {
+            _engine = CreateAvailableEngine();
+            Attach(_engine);
+        }
     }
 
-    public IPlaybackEngine Engine => _engine;
+    public IPlaybackEngine Engine
+    {
+        get
+        {
+            ThrowIfDisposed();
+            if (_engine is null)
+            {
+                _engine = CreateAvailableEngine();
+                Attach(_engine);
+            }
+            return _engine;
+        }
+    }
+
+    // Inspecting or stopping an idle player must not initialize native decoders.
+    public IPlaybackEngine? EngineIfCreated => _engine;
     public long Generation { get; private set; }
     public AudioOutputRoute ActiveRoute => _failover.ActiveRoute;
     public string ActiveRouteLabel => AudioOutputPolicy.GetRouteDisplayName(ActiveRoute);
@@ -70,6 +89,27 @@ public sealed class MpvPlaybackEngineHost : IDisposable
         return true;
     }
 
+    public bool Load(
+        TrackModel track,
+        double volume,
+        bool autoplay,
+        long loadSequence,
+        string sourceKey,
+        out string? error)
+    {
+        ThrowIfDisposed();
+        // Native initialization now occurs on first play. Report an exhausted
+        // output chain through the same load-failure path as decoder failures.
+        IPlaybackEngine engine;
+        try { engine = Engine; }
+        catch (Exception exception)
+        {
+            error = exception.Message;
+            return false;
+        }
+        return engine.Load(track, volume, autoplay, loadSequence, sourceKey, out error);
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -78,12 +118,20 @@ public sealed class MpvPlaybackEngineHost : IDisposable
         }
 
         _disposed = true;
-        RetireEngine(_engine);
+        var retired = _engine;
+        _engine = null;
+        if (retired is not null) RetireEngine(retired);
     }
 
     private void ReplaceEngine(string reason)
     {
         var retired = _engine;
+        if (retired is null)
+        {
+            Generation++;
+            return;
+        }
+        _engine = null;
         Detach(retired);
         RetireEngine(retired, alreadyDetached: true);
         Generation++;

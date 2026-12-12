@@ -8,6 +8,27 @@ namespace PrismWave_WinUI.Tests;
 
 public sealed class SettingsServiceConcurrencyTests
 {
+    [Theory]
+    [InlineData("broken json")]
+    [InlineData("null")]
+    public async Task CorruptSettingsAreBackedUpBeforeRecovery(string original)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"PrismWave.SettingsTests.{Guid.NewGuid():N}");
+        var path = Path.Combine(directory, "settings.json");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(path, original);
+            var service = new SettingsService(new FlutterPreferencesMigrationService(), path);
+            var backup = Assert.Single(Directory.GetFiles(directory, "settings.json.corrupt.*"));
+            Assert.Equal(original, await File.ReadAllTextAsync(backup));
+            Assert.NotNull(JsonSerializer.Deserialize<SettingsSnapshot>(await File.ReadAllTextAsync(path), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            await service.SaveAsync(service.Current with { Language = "zh-CN" });
+            Assert.Equal(original, await File.ReadAllTextAsync(backup));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task ConcurrentSaves_PersistNewestCompleteSnapshot()
     {

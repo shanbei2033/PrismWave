@@ -80,20 +80,7 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory)
                     if (response.Content.Headers.ContentLength is > MaxImageBytes)
                         throw new InvalidDataException("Artwork exceeds the download limit.");
                     await using var input = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-                    using var output = new MemoryStream();
-                    var buffer = ArrayPool<byte>.Shared.Rent(32768);
-                    try
-                    {
-                        int read;
-                        while ((read = await input.ReadAsync(buffer.AsMemory(), timeout.Token).ConfigureAwait(false)) > 0)
-                        {
-                            if (output.Length + read > MaxImageBytes)
-                                throw new InvalidDataException("Artwork exceeds the download limit.");
-                            output.Write(buffer, 0, read);
-                        }
-                    }
-                    finally { ArrayPool<byte>.Shared.Return(buffer); }
-                    var data = output.ToArray();
+                    var data = await ReadImageBytesAsync(input, response.Content.Headers.ContentLength, timeout.Token).ConfigureAwait(false);
                     if (data.Length == 0) throw new InvalidDataException("Empty artwork response.");
                     await SaveAsync(cachePath, data).ConfigureAwait(false);
                     return data;
@@ -105,6 +92,35 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory)
             }
         }
         finally { _downloads.Release(); }
+    }
+
+    internal static async Task<byte[]> ReadImageBytesAsync(Stream input, long? contentLength, CancellationToken token)
+    {
+        if (contentLength is > MaxImageBytes) throw new InvalidDataException("Artwork exceeds the download limit.");
+        if (contentLength is > 0)
+        {
+            // A normal HTTP image has a known length: fill the final array directly instead
+            // of growing a MemoryStream and making a second full-size ToArray copy (LOH).
+            var data = GC.AllocateUninitializedArray<byte>((int)contentLength.Value);
+            await input.ReadExactlyAsync(data, token).ConfigureAwait(false);
+            var extra = new byte[1];
+            if (await input.ReadAsync(extra, token).ConfigureAwait(false) != 0)
+                throw new InvalidDataException("Artwork length differs from its declared size.");
+            return data;
+        }
+        using var output = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(32768);
+        try
+        {
+            int read;
+            while ((read = await input.ReadAsync(buffer.AsMemory(0, 32768), token).ConfigureAwait(false)) > 0)
+            {
+                if (output.Length + read > MaxImageBytes) throw new InvalidDataException("Artwork exceeds the download limit.");
+                output.Write(buffer, 0, read);
+            }
+            return output.ToArray();
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     private static bool IsTransient(Exception error) => error is OperationCanceledException

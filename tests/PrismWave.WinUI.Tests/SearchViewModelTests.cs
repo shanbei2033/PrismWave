@@ -116,6 +116,71 @@ public sealed class SearchViewModelTests
         Assert.Equal(onlineResult.Title, playback.LastPlayed?.Title);
     }
 
+    [Fact]
+    public async Task SlowHistorySaveCannotLetAnOlderSearchReplaceTheLatestResults()
+    {
+        var settings = new FakeSettingsService(CreateSettings()) { DelayFirstSave = true };
+        var search = new FakeSearchService();
+        var vm = CreateViewModel(search, settings);
+        vm.Query = "First";
+        var first = vm.RunSearchCommand.ExecuteAsync(null);
+        await settings.FirstSaveStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(vm.IsSearching);
+        vm.Query = "Second";
+        await vm.SelectHistoryCommand.ExecuteAsync("Second");
+        settings.ReleaseFirstSave.SetResult();
+        await first;
+        Assert.False(vm.IsSearching);
+        Assert.DoesNotContain(search.Calls, call => call.EndsWith(":First", StringComparison.Ordinal));
+        Assert.Contains(vm.DisplayItems, item => item.Result?.Title == "Second");
+        Assert.DoesNotContain(vm.DisplayItems, item => item.StatusMessage == "正在搜索…");
+    }
+
+    [Fact]
+    public async Task EmptySubmissionDoesNotLeaveAnActiveSearchPermanentlyBusy()
+    {
+        var search = new FakeSearchService { DelayFirstRequest = true };
+        var vm = CreateViewModel(search, new FakeSettingsService(CreateSettings()));
+        vm.Query = "First";
+        var first = vm.RunSearchCommand.ExecuteAsync(null);
+        await search.FirstRequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        vm.Query = " ";
+        await vm.SelectHistoryCommand.ExecuteAsync(" ");
+        search.ReleaseFirstRequest.SetResult();
+        await first;
+        Assert.False(vm.IsSearching);
+        Assert.Contains(vm.DisplayItems, item => item.Result?.Title == "First");
+    }
+
+    [Fact]
+    public async Task HistoryWriteFailureStillAllowsSearchAndStopsTheBusyState()
+    {
+        var settings = new FakeSettingsService(CreateSettings()) { FailSaves = true };
+        var search = new FakeSearchService();
+        var vm = CreateViewModel(search, settings);
+        vm.Query = "Song";
+        await vm.RunSearchCommand.ExecuteAsync(null);
+        Assert.False(vm.IsSearching);
+        Assert.Contains(vm.DisplayItems, item => item.Result?.Title == "Song");
+    }
+
+    [Theory]
+    [InlineData("03:00", 180)]
+    [InlineData("125:30", 7530)]
+    [InlineData("1:02:03", 3723)]
+    [InlineData("--:--", 0)]
+    public async Task SearchPlaybackUsesMusicDurationRatherThanHoursAndMinutes(string duration, double expected)
+    {
+        var search = new FakeSearchService { ResultDuration = duration };
+        var playback = new FakePlaybackService();
+        var vm = new SearchViewModel(search, playback, new FakeSettingsService(CreateSettings()), new FakeAccountService());
+        vm.Query = "Song";
+        await vm.RunSearchCommand.ExecuteAsync(null);
+        var item = vm.DisplayItems.First(item => item.Result is not null).Result!;
+        vm.PlaySearchResultCommand.Execute(item);
+        Assert.Equal(expected, playback.LastPlayed!.DurationSeconds);
+    }
+
     private static SearchViewModel CreateViewModel(
         FakeSearchService search,
         FakeSettingsService settings,
@@ -130,6 +195,7 @@ public sealed class SearchViewModelTests
 
     private sealed class FakeSearchService : IOnlineSearchService
     {
+        public string ResultDuration { get; set; } = "03:00";
         public List<string> Calls { get; } = [];
         public bool DelayFirstRequest { get; init; }
         public string? FailingProvider { get; init; }
@@ -148,7 +214,7 @@ public sealed class SearchViewModelTests
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return [new SearchResultModel(query, "Artist", "Album", "Local", "03:00", true, query)];
+            return [new SearchResultModel(query, "Artist", "Album", "Local", ResultDuration, true, query)];
         }
 
         public Task<IReadOnlyList<SearchResultModel>> SearchProviderAsync(
@@ -184,7 +250,7 @@ public sealed class SearchViewModelTests
             }
 
             return Task.FromResult<IReadOnlyList<SearchResultModel>>(
-                [new SearchResultModel(query, "Artist", "Album", "NetEase", "03:00", false, $"online://netease/1")]);
+                [new SearchResultModel(query, "Artist", "Album", "NetEase", ResultDuration, false, $"online://netease/1")]);
         }
 
         private async Task<IReadOnlyList<SearchResultModel>> WaitAndReturnAsync(
@@ -192,7 +258,7 @@ public sealed class SearchViewModelTests
             CancellationToken cancellationToken)
         {
             await ReleaseFirstRequest.Task.WaitAsync(cancellationToken);
-            return [new SearchResultModel(query, "Artist", "Album", "NetEase", "03:00", false, $"online://netease/1")];
+            return [new SearchResultModel(query, "Artist", "Album", "NetEase", ResultDuration, false, $"online://netease/1")];
         }
     }
 
@@ -200,11 +266,21 @@ public sealed class SearchViewModelTests
     {
         public SettingsSnapshot Current { get; private set; } = current;
         public event EventHandler? SettingsChanged;
-        public Task SaveAsync(SettingsSnapshot snapshot)
+        public bool DelayFirstSave { get; init; }
+        public bool FailSaves { get; init; }
+        public TaskCompletionSource FirstSaveStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirstSave { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _saves;
+        public async Task SaveAsync(SettingsSnapshot snapshot)
         {
+            if (FailSaves) throw new IOException("Simulated read-only disk");
             Current = snapshot;
             SettingsChanged?.Invoke(this, EventArgs.Empty);
-            return Task.CompletedTask;
+            if (++_saves == 1 && DelayFirstSave)
+            {
+                FirstSaveStarted.SetResult();
+                await ReleaseFirstSave.Task;
+            }
         }
     }
 

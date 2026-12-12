@@ -1,10 +1,68 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-12-11（FullPlay 退场、背景刷新与进度拖动修复；本轮仅推送代码与文档，不发布 Release）
+更新时间：2026-12-12（代码审查与进程级内存优化；本批次提交代码与交接文档，不发布 Release）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+---
+
+## 本批次交付范围（2026-12-12）
+
+- 提交目标：GitHub shanbei2033/PrismWave 的 main 分支，包含代码审查修复、组件内存优化、进程内存优化、回归测试和三份 QA 报告；不创建 Release。
+- 最终验收：Core 545/545、Avalonia 207/207，0 失败、0 跳过；Release 构建 0 警告、0 错误。仅整理交接文档后不重复全量测试。
+- 性能边界：首页短时对照驻留内存下降约 46.76MiB；FullPlay 播放态未证实显著稳定下降；实际屏幕 FPS、长期播放和真实扫码登录仍待验证。
+- 排除内容：artifacts 下诊断转储、测量构建、备份与撤回实验不入库；认证信息不写入源码、文档或远程 URL。最终提交号与推送结果由本次交付消息给出。
+
+---
+
+## 最新接手重点：2026-12-12 进程级内存优化
+
+用户要求整个进程尽可能低占用，保持现有功能且禁用 computer-use。详见 [进程级内存优化报告](docs/qa/2026-12-12-process-memory-optimization.md)。
+
+- 保留：mpv 首次播放时初始化；所有状态轮询、停止、音量和未播放的设备偏好变更均不加载原生引擎。初始化失败回到原有播放错误状态，dispose 不创建/复活引擎。
+- 保留：主程序 runtimeconfig 配置 System.GC.ConserveMemory=5；不硬限内存、不手动 GC、不裁剪工作集，不改音质、分辨率、动画或网络缓冲。
+- **已撤回** FullPlay 原生像素直接写入实验：像素正确但 Release 配对基准显著变慢。FullPlayColorField.cs 已恢复原样。不要重新应用 artifacts/process-memory-20261212/DiscardedFrameExperiment.cs.txt 或该目录下 optimized-final/ 构建；process-comparison-final.csv 与 launch-final.csv 对应撤回实验，不是交付数据。
+- 修正原生编解码连续加载测试探针的旧 EOF 污染：下一次 load 前 stop 并排空旧事件。产品解码器未改。
+- 最终回归 Core 545/545、Avalonia 207/207（752/752）；证据 core-final.trx、avalonia-final.trx。进程采样只认 process-comparison-deliverable.csv；完整测量范围/限制看报告。
+- 最终干净短时对照：Home 40秒 Working Set 244.47→197.71MiB、Private 287.11→247.16MiB；FullPlay 40秒 305.30→315.53MiB，未证实播放态显著下降。数据与限制见报告。
+- 本批次将代码审查、组件内存、进程内存改动及三份 QA 报告一并提交至 origin/main；不创建 Release、tag 或安装包资产。artifacts 诊断转储、构建和备份仅保留在本机。
+
+---
+
+## 最新接手重点：2026-12-12 内存优化
+
+本轮新增内存优化，保留之前代码审查修改。用户要求尽可能降低内存且仍不使用 computer-use。详见 [内存优化报告](docs/qa/2026-12-12-memory-optimization.md)。
+
+- CoverBitmapCache 从 128MiB 降到 32MiB、最多 512 条，4 个共享加载 worker；缓存命中不排队。StableCoverImage 仅挂载后启动缓存未命中的加载，回收/切源取消消费者；无人需要且尚未开始的任务跳过，其他共享消费者受保护。已开始的共享加载仍可完成并缓存，淘汰不 Dispose 其他控件在用的位图。
+- LyricsStage 不再预建全曲高亮布局，LyricsLinePresenter 绘制需要时创建。隐藏行释放可重建高亮、逐字几何和模糊图；卸载清理所有文字布局，重入恢复。基础布局保留以保证点击和滚动定位。延迟/预先布局逐字高亮像素一致测试通过。
+- 已知长度封面响应直接读最终数组；音频磁盘缓存使用池化 64KiB buffer；在线搜索缓存限 128、地址缓存限 256，新增活动时清过期项；二维码刷新/关闭释放自有 Bitmap。
+- 不降低封面解码尺寸、动画、字体、音频质量、缓存缓冲时长，不使用定时 GC 或裁剪工作集。32MiB 是缓存像素引用预算，不是整个进程内存上限；较旧列表可能从磁盘重解码。
+
+可复现合成场景：96 张 512px 封面缓存持有 96MiB → 32MiB；24 请求峰值 worker 24 → 4；600 行初始高亮布局 600 → 0，歌词场景累计分配 27,937,152 → 20,359,712B，托管保留量仅小幅降低。4MiB 已知长度下载分配 4,194,568B。原始 TRX/备份在 artifacts/memory-optimization-20261212/，不进源码提交。
+
+**本阶段全量：Core 540/540、Avalonia 207/207，合计 747/747，无跳过；最终交付为顶部 752/752。** 两工程顺序构建。本阶段改动纳入本批次源码提交，不创建 Release。尚未完成相同用户操作轨迹的长期 Working Set/GPU 对照与真实扫码登录验证，不能声称进程总内存下降 75%。完成构建测试后重新启动工作区 Debug 应用。
+
+---
+
+## 本轮接手重点：2026-12-12 代码审查
+
+用户要求审查 bug 与性能，在保留现有功能的前提下修复；持续要求不使用 computer-use。本轮使用终端、可控异步服务、Avalonia Headless 和本机 CPU 基准。完整问题表、修复、性能与边界见 [代码审查报告](docs/qa/2026-12-12-code-audit.md)。
+
+- 已修搜索保存历史前后的请求竞态、空提交卡忙碌、历史写盘失败中断搜索；统一音乐时长解析，03:00=180 秒，并覆盖长分钟/小时及无效元数据。
+- 已修在线专辑旧响应覆盖和加载失败卡状态；重复添加在线曲目保留收藏，未配本地目录时恢复收藏顺序；专辑/歌手查询复用分组索引，曲库重排移除平方级查重。
+- 凭据按路径共享异步锁、异步 IO 和临时文件替换；取消和损坏文件不覆盖原数据；仍沿用原 JSON 格式，锁只覆盖同进程。损坏 settings.json 在恢复默认/迁移配置前保留 .corrupt. 副本，读取权限异常不再当作空配置。
+- 封面淡入结束后释放旧图，卸载控件清除位图强引用，重新挂载复用缓存；相同尺寸/圆角不再重复分配裁剪几何。保留现有 180ms 淡入和共享位图所有权。
+- 测试修正：公共 512px logo 断言；资源测试显式初始化 Avalonia；队列动画用可控帧时间检查中间帧；Avalonia 测试集合串行，隔离共享 Dispatcher/资源/输入状态。
+
+最终验证：Core **538/538**，Avalonia **197/197**，合计 **735/735**，无失败、无跳过。两个工程顺序构建，避免共享 Core obj 文件锁。最新 TRX 为 artifacts/code-audit-20261212/core-verified.trx、avalonia-serial.trx；同目录保留失败复现、修改前备份与 benchmark 源码/CSV，不随源码提交。
+
+本机 20,000 首合成曲库：重排核心循环中位 1107.111ms → 2.519ms；100 次专辑查询 29.759ms → 0.009ms，分配 127,220,864 → 13,664 字节。基准范围与限制详见报告，不是端到端 UI 耗时或实际 FPS。
+
+待测项目：远程封面每次写盘后的目录扫描/排序、FullPlay 实机 GPU/屏幕帧率与首开时间、重复预模糊缓存、大曲库批量更新、真实网络和音频设备。未把这些候选优化宣称为已修复 bug，也未扩大修改。
+
+本阶段改动纳入本批次源码提交；此前提交 ba1d2a3 是上轮 FullPlay 修复。没有创建 Release。以上 735 项为代码审查阶段验证，747 项为组件内存阶段验证；最终交付以顶部 752 项结果为准，下文 2026-12-11 数据为历史记录。
 
 ---
 
@@ -17,7 +75,7 @@
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | `tests/PrismWave.WinUI.Tests/`（Core/WinUI 458 项历史基线）；`tests/PrismWave.Avalonia.Tests/`（Avalonia 资源与回归测试，当前 190 项，全部通过） |
+| 测试工程 | `tests/PrismWave.WinUI.Tests/`（当前 545 项）；`tests/PrismWave.Avalonia.Tests/`（当前 207 项）；最终 752/752 通过 |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
@@ -25,7 +83,7 @@
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
 | GitHub Release | [`v2.0.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)（安装器资产已更新） |
 
-Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。458 项历史基线测试仍保留；当前 Avalonia Debug 回归测试为 190 项（190 passed / 0 failed / 0 skipped）。历史 v2.0.0 Release 的 129 项结果见下文，本轮没有重跑 Core/WinUI 基线。
+Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。458 项历史基线测试仍保留并扩展；2026-12-12 最终回归 Core/WinUI 545 项、Avalonia 207 项全部通过。历史 v2.0.0 Release 的 129 项及 2026-12-11 的 190 项结果见下文，均不是当前测试总数。
 
 2026-10-10 第五轮（P5 系列，见 QA 文档）完成性能与歌词体验专项：主路由页面实例缓存、专辑/搜索列表虚拟化（fa:ItemsRepeater）、封面解码位图 LRU（CoverBitmapCache 128MB）、全站封面按显示尺寸降采样、FullPlay 歌词延迟加载、歌词 42px Bold + 降采样管线真模糊（均匀晕开）+ RequestAnimationFrame vsync 帧循环。
 

@@ -1,11 +1,12 @@
 using Avalonia.Platform;
+using Avalonia.Headless.XUnit;
 using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
 
 public sealed class LogoAssetTests
 {
-    [Fact]
+    [AvaloniaFact]
     public void LogoAndWindowIconAreEmbeddedAvaloniaResources()
     {
         using var logo = AssetLoader.Open(new Uri("avares://PrismWave.Avalonia/Assets/logo.png"));

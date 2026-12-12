@@ -13,6 +13,8 @@ namespace PrismWave_WinUI.Services.Implementations;
 
 public sealed class OnlineProviderService : IOnlineProviderService
 {
+    private const int MaximumSearchEntries = 128;
+    private const int MaximumResolutionEntries = 256;
     private const string TaiheAppId = "16073360";
     private const string TaiheSignSalt = "0b50b02fd0d73a9c4c8c3a781c30845f";
     private static readonly TimeSpan ProviderSearchTimeout = TimeSpan.FromSeconds(4);
@@ -2409,6 +2411,7 @@ public sealed class OnlineProviderService : IOnlineProviderService
             _resolutionCache[key] = new CachedResolution(
                 resolution,
                 expiresAt);
+            TrimCaches(now);
         }
     }
 
@@ -2441,8 +2444,24 @@ public sealed class OnlineProviderService : IOnlineProviderService
     {
         lock (_cacheGate)
         {
-            _searchCache[key] = new CachedSearch(results.ToList(), _timeProvider.GetUtcNow() + SearchLifetime);
+            var now = _timeProvider.GetUtcNow();
+            _searchCache[key] = new CachedSearch(results.ToArray(), now + SearchLifetime);
+            TrimCaches(now);
         }
+    }
+
+    // Called under _cacheGate. Previously, expired keys were removed only when queried
+    // again, so a long session with unique searches retained every result indefinitely.
+    private void TrimCaches(DateTimeOffset now)
+    {
+        foreach (var key in _searchCache.Where(pair => pair.Value.ExpiresAt <= now).Select(pair => pair.Key).ToArray())
+            _searchCache.Remove(key);
+        foreach (var key in _resolutionCache.Where(pair => pair.Value.ExpiresAt <= now).Select(pair => pair.Key).ToArray())
+            _resolutionCache.Remove(key);
+        while (_searchCache.Count > MaximumSearchEntries)
+            _searchCache.Remove(_searchCache.MinBy(pair => pair.Value.ExpiresAt).Key);
+        while (_resolutionCache.Count > MaximumResolutionEntries)
+            _resolutionCache.Remove(_resolutionCache.MinBy(pair => pair.Value.ExpiresAt).Key);
     }
 
     private void InvalidateSearchCacheForQuery(string query)

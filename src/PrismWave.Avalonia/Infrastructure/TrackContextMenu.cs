@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using PrismWave.Avalonia.Controls.Home;
 using PrismWave_WinUI.Models;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Player;
 
@@ -56,8 +57,7 @@ internal static class TrackContextMenu
     }
 
     private static double ParseDuration(string value) =>
-        TimeSpan.TryParseExact(value, [@"m\:ss", @"mm\:ss", @"h\:mm\:ss", @"hh\:mm\:ss"],
-            System.Globalization.CultureInfo.InvariantCulture, out var time) ? time.TotalSeconds : 0;
+        TrackDuration.ParseSeconds(value);
 
     public static ContextMenu Create(Control host, object source) => Create(host, source, null);
 

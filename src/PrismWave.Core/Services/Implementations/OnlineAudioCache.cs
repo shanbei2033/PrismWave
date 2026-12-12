@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -90,6 +91,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         var finalPath = Path.Combine(directory, $"{key}{extension}");
         var temporaryPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
         long reservation = 0;
+        byte[]? buffer = null;
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, source);
@@ -138,13 +140,13 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
-                128 * 1024,
+                64 * 1024,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var buffer = new byte[128 * 1024];
+            buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
             long written = 0;
             while (true)
             {
-                var read = await input.ReadAsync(buffer, cancellationToken);
+                var read = await input.ReadAsync(buffer.AsMemory(0, 64 * 1024), cancellationToken);
                 if (read == 0)
                 {
                     break;
@@ -188,6 +190,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         }
         finally
         {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
             TryDelete(temporaryPath);
             lock (_gate)
             {

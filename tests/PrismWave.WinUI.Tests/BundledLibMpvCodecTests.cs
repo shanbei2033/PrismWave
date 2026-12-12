@@ -112,6 +112,14 @@ public sealed class BundledLibMpvCodecTests
 
         public (bool Started, string Diagnostic) PlayToNullAudio(string mediaPath, TimeSpan timeout)
         {
+            // A previous short fixture may reach EOF after we observe its restart.
+            // Stop it synchronously and drain those old events before the next load.
+            Assert.True(Command("stop") >= 0);
+            while (true)
+            {
+                var pending = _waitEvent(_handle, 0);
+                if (pending == nint.Zero || Marshal.PtrToStructure<MpvEvent>(pending).EventId == 0) break;
+            }
             var commandResult = Command("loadfile", mediaPath, "replace");
             if (commandResult < 0)
             {

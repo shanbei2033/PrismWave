@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.ViewModels.Library;
@@ -194,7 +195,7 @@ public sealed partial class AlbumsViewModel : ObservableObject
     {
         var seconds = tracks.Sum(track => track.DurationSeconds > 0
             ? track.DurationSeconds
-            : TimeSpan.TryParse(track.Duration, out var duration) ? duration.TotalSeconds : 0);
+            : TrackDuration.ParseSeconds(track.Duration));
         if (seconds <= 0)
         {
             return "--:--";

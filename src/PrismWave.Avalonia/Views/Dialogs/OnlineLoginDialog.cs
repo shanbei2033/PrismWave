@@ -81,6 +81,13 @@ public static class OnlineLoginDialog
             CloseButtonText = "Cancel"
         };
         var cancelled = false;
+        Bitmap? qrBitmap = null;
+        void ClearQrImage()
+        {
+            qrImage.Source = null;
+            qrBitmap?.Dispose();
+            qrBitmap = null;
+        }
 
         void CloseRequested() => dialog.Hide();
 
@@ -96,7 +103,11 @@ public static class OnlineLoginDialog
                     return;
                 }
 
-                qrImage.Source = Bitmap.DecodeToWidth(new MemoryStream(pngBytes), 480);
+                using var encoded = new MemoryStream(pngBytes, writable: false);
+                var nextBitmap = Bitmap.DecodeToWidth(encoded, 480);
+                ClearQrImage();
+                qrBitmap = nextBitmap;
+                qrImage.Source = nextBitmap;
                 progress.IsActive = false;
                 statusText.Text = "Use the provider app to scan this QR code.";
             });
@@ -130,7 +141,7 @@ public static class OnlineLoginDialog
 
         async Task RunLoginAsync()
         {
-            qrImage.Source = null;
+            ClearQrImage();
             progress.IsActive = true;
             refreshButton.IsVisible = false;
             statusText.Text = "Creating a secure sign-in code…";
@@ -152,6 +163,7 @@ public static class OnlineLoginDialog
             cancelled = true;
             coordinator.Cancel();
             coordinator.Dispose();
+            ClearQrImage();
         };
 
         var showTask = dialog.ShowAsync(window);

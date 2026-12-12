@@ -34,6 +34,7 @@ public sealed class LyricsLinePresenter : Control
 
     private FormattedText? _baseText;
     private FormattedText? _highlightText;
+    private Func<FormattedText>? _highlightFactory;
     private readonly MatrixTransform _transform = new();
     private WriteableBitmap? _blurredBitmap;
     private double _blurMix;
@@ -60,9 +61,46 @@ public sealed class LyricsLinePresenter : Control
         _karaokeReveal = null;
         _baseText = baseText;
         _highlightText = highlightText;
+        _highlightFactory = null;
         LineHeight = lineHeight;
         ReleaseBlurredBitmap();
         InvalidateVisual();
+    }
+
+    internal void SetContent(FormattedText baseText, Func<FormattedText> highlightFactory, double lineHeight, string text)
+    {
+        _text = text;
+        _karaokeReveal = null;
+        _baseText = baseText;
+        _highlightText = null;
+        _highlightFactory = highlightFactory;
+        LineHeight = lineHeight;
+        ReleaseBlurredBitmap();
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    internal void ClearContent()
+    {
+        _baseText = null;
+        _highlightText = null;
+        _highlightFactory = null;
+        _karaokeReveal = null;
+        _text = string.Empty;
+        ReleaseBlurredBitmap();
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && !IsVisible)
+        {
+            ReleaseBlurredBitmap();
+            _karaokeReveal = null;
+            if (_highlightFactory is not null) _highlightText = null;
+        }
     }
 
     /// <summary>逐帧应用视觉状态。blurAmount>0.02 时启用模糊位图混合（当前行 blurAmount=0 保持锐利）。</summary>
@@ -145,6 +183,8 @@ public sealed class LyricsLinePresenter : Control
         if (_baseText is null) return;
         using var opacityPush = context.PushOpacity(opacity);
         context.DrawText(_baseText, new Point(0, 0));
+        if (_karaokeProgress > 0 && _activation > 0.001)
+            _highlightText ??= _highlightFactory?.Invoke();
         if (_highlightText is not null && _karaokeProgress > 0 && _activation > 0.001)
         {
             using var highlightPush = context.PushOpacity(Math.Clamp(_activation, 0, 1));

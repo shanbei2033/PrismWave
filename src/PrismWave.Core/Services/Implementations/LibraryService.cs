@@ -16,6 +16,8 @@ public sealed class LibraryService : ILibraryService
     private readonly List<TrackModel> _tracks = new();
     private readonly List<string> _folders = new();
     private readonly List<AlbumModel> _albums = new();
+    private ILookup<string, TrackModel> _albumTracks = Array.Empty<TrackModel>().ToLookup(AlbumIdOf, StringComparer.OrdinalIgnoreCase);
+    private ILookup<string, TrackModel> _artistTracks = Array.Empty<TrackModel>().ToLookup(track => NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase);
     private readonly List<ArtistModel> _artists = new();
     private readonly List<TrackModel> _favorites = new();
     private readonly List<LibraryFolderStatus> _folderStatuses = new();
@@ -142,7 +144,7 @@ public sealed class LibraryService : ILibraryService
                     _folderStatuses.Clear();
                     var onlineTracks = new List<TrackModel>();
                     MergeOnlineTracks(onlineTracks, _settingsService.Current.OnlineLibraryTracks);
-                    ReplaceTracks(onlineTracks, []);
+                    ReplaceTracks(onlineTracks, _settingsService.Current.FavoriteOrderPaths);
                     IsScanning = false;
                     ScanProgress = new LibraryScanProgress(revision, LibraryScanPhase.Completed, 0, 0, null);
                     Notify();
@@ -311,6 +313,9 @@ public sealed class LibraryService : ILibraryService
         var entries = (_settingsService.Current.OnlineLibraryTracks ?? [])
             .Where(e => !PathsEqual(e.Path, descriptor))
             .ToList();
+        var stored = (_settingsService.Current.OnlineLibraryTracks ?? []).FirstOrDefault(e => PathsEqual(e.Path, descriptor));
+        var current = _tracks.FirstOrDefault(t => PathsEqual(t.Path, descriptor));
+        track = track with { IsFavorite = track.IsFavorite || stored?.IsFavorite == true || current?.IsFavorite == true };
         entries.Add(ToEntry(track));
 
         await SaveSettingsAsync(_settingsService.Current with { OnlineLibraryTracks = entries });
@@ -473,14 +478,12 @@ public sealed class LibraryService : ILibraryService
 
     public IReadOnlyList<TrackModel> GetAlbumTracks(string albumId)
     {
-        return _tracks.Where(track => AlbumIdOf(track) == albumId).ToList();
+        return _albumTracks[albumId].ToList();
     }
 
     public IReadOnlyList<TrackModel> GetArtistTracks(string artistName)
     {
-        return _tracks
-            .Where(track => string.Equals(NormalizeArtist(track.Artist), artistName, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        return _artistTracks[artistName].ToList();
     }
 
     private void CoverService_CoverChanged(object? sender, CoverChangedEventArgs e)
@@ -589,13 +592,14 @@ public sealed class LibraryService : ILibraryService
         var byPath = _tracks
             .GroupBy(track => track.Path, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        var reordered = orderedPaths.Where(byPath.ContainsKey).Select(path => byPath[path]).ToList();
+        var reordered = new List<TrackModel>(_tracks.Count);
+        foreach (var path in orderedPaths)
+        {
+            if (byPath.Remove(path, out var track)) reordered.Add(track);
+        }
         foreach (var track in _tracks)
         {
-            if (!reordered.Any(item => PathsEqual(item.Path, track.Path)))
-            {
-                reordered.Add(track);
-            }
+            if (byPath.Remove(track.Path)) reordered.Add(track);
         }
 
         _tracks.Clear();
@@ -605,8 +609,9 @@ public sealed class LibraryService : ILibraryService
 
     private void RebuildDerivedCollections(IReadOnlyList<string> favoriteOrder)
     {
-        var albums = _tracks
-            .GroupBy(AlbumIdOf, StringComparer.OrdinalIgnoreCase)
+        _albumTracks = _tracks.ToLookup(AlbumIdOf, StringComparer.OrdinalIgnoreCase);
+        _artistTracks = _tracks.ToLookup(track => NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase);
+        var albums = _albumTracks
             .OrderBy(group => NormalizeAlbum(group.First().Album), StringComparer.CurrentCultureIgnoreCase)
             .Select(group => new AlbumModel(
                 group.Key,
@@ -615,8 +620,7 @@ public sealed class LibraryService : ILibraryService
                 group.Count(),
                 group.Select(track => track.CoverPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path))))
             .ToList();
-        var artists = _tracks
-            .GroupBy(track => NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase)
+        var artists = _artistTracks
             .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
             .Select(group => new ArtistModel(group.Key, InitialOf(group.Key), group.Count()))
             .ToList();
@@ -675,7 +679,7 @@ public sealed class LibraryService : ILibraryService
         _folderStatuses.Clear();
         var onlineTracks = new List<TrackModel>();
         MergeOnlineTracks(onlineTracks, _settingsService.Current.OnlineLibraryTracks);
-        ReplaceTracks(onlineTracks, []);
+        ReplaceTracks(onlineTracks, _settingsService.Current.FavoriteOrderPaths);
         Error = null;
         IsScanning = false;
         ScanProgress = LibraryScanProgress.Idle;

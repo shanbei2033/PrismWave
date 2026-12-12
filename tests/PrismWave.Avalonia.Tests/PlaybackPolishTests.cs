@@ -326,14 +326,33 @@ public sealed class PlaybackPolishTests
             var overlay = page.FindControl<AnimatedReveal>("FullPlayQueueOverlay")!;
             var reveal = page.FindControl<AnimatedReveal>("FullPlayQueueReveal")!;
             overlay.AnimationsEnabledOverride = reveal.AnimationsEnabledOverride = true;
+            var callbacks = new Queue<Action<TimeSpan>>();
+            overlay.AnimationFrameSchedulerOverride = reveal.AnimationFrameSchedulerOverride = callbacks.Enqueue;
+            var timestamp = TimeSpan.Zero;
+            void Tick(double milliseconds)
+            {
+                timestamp += TimeSpan.FromMilliseconds(milliseconds);
+                var frame = callbacks.ToArray();
+                callbacks.Clear();
+                foreach (var callback in frame) callback(timestamp);
+                Render(window);
+            }
+            void Finish()
+            {
+                for (var i = 0; i < 30 && (!overlay.TransitionTask.IsCompleted || !reveal.TransitionTask.IsCompleted); i++) Tick(20);
+                Assert.True(overlay.TransitionTask.IsCompleted);
+                Assert.True(reveal.TransitionTask.IsCompleted);
+            }
             Assert.IsType<QueuePane>(reveal.Child);
             Click(window, Position(button, window, .5));
             Render(window);
             Assert.True(reveal.IsExpanded);
-            await Task.Delay(65);
-            Render(window);
+            Tick(0);
+            Tick(30);
+            Tick(30);
             Assert.InRange(reveal.Opacity, .001, .999);
             SaveFrame(window, "fullplay-queue-opening.png");
+            Finish();
             await reveal.TransitionTask;
             Assert.Equal(1, reveal.Opacity);
             var close = page.FindControl<QueuePane>("FullPlayQueuePane")!.FindControl<Button>("QueueCloseButton")!;
@@ -341,10 +360,12 @@ public sealed class PlaybackPolishTests
             Assert.True(overlay.IsVisible);
             Assert.False(reveal.IsExpanded);
             Assert.False(reveal.IsHitTestVisible);
-            await Task.Delay(55);
-            Render(window);
+            Tick(0);
+            Tick(30);
+            Tick(25);
             Assert.InRange(reveal.Opacity, .001, .999);
             SaveFrame(window, "fullplay-queue-closing.png");
+            Finish();
             await Task.WhenAll(overlay.TransitionTask, reveal.TransitionTask);
             Render(window);
             Assert.False(overlay.IsVisible);

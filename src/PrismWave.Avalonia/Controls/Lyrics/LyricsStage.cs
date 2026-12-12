@@ -84,8 +84,13 @@ public sealed class LyricsStage : Panel
         {
             _frameGeneration++;
             _frameScheduled = false;
+            DisposeLayoutCache();
         };
-        AttachedToVisualTree += (_, _) => EnsureRenderLoop();
+        AttachedToVisualTree += (_, _) =>
+        {
+            RebuildLayoutCache();
+            EnsureRenderLoop();
+        };
     }
 
     public event EventHandler<LyricsLineInvokedEventArgs>? LyricInvoked;
@@ -235,16 +240,14 @@ public sealed class LyricsStage : Panel
         {
             var text = _lyrics[index].Text ?? string.Empty;
             var baseText = CreateFormattedText(text, layoutWidth, BaseBrush);
-            var highlightText = CreateFormattedText(text, layoutWidth, HighlightBrush);
-            var contentHeight = Math.Max(baseText.Height, highlightText.Height);
+            var contentHeight = baseText.Height;
             var height = Math.Max(MinimumLineHeight, contentHeight + 4);
             _layoutCache.Add(new LyricsLayoutEntry(
                 text,
                 baseText,
-                highlightText,
                 layoutWidth,
                 height));
-            _presenters[index].SetContent(baseText, highlightText, height, text);
+            _presenters[index].SetContent(baseText, () => CreateFormattedText(text, layoutWidth, HighlightBrush), height, text);
         }
 
         _scene.SetLineMetrics(_layoutCache.Select(entry => entry.Height).ToArray(), LineGap);
@@ -255,6 +258,7 @@ public sealed class LyricsStage : Panel
     {
         foreach (var extra in _presenters.Skip(_lyrics.Count))
         {
+            extra.ClearContent();
             Children.Remove(extra);
         }
 
@@ -431,6 +435,7 @@ public sealed class LyricsStage : Panel
     private void DisposeLayoutCache()
     {
         _layoutCache.Clear();
+        foreach (var presenter in _presenters) presenter.ClearContent();
         for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
             _presenters[index].IsVisible = false;
         _visibleRange = default;
@@ -446,15 +451,13 @@ public sealed class LyricsStage : Panel
     private sealed class LyricsLayoutEntry(
         string text,
         FormattedText baseText,
-        FormattedText highlightText,
         double layoutWidth,
         double height)
     {
         public string Text { get; } = text;
         public FormattedText Base { get; } = baseText;
-        public FormattedText Highlight { get; } = highlightText;
         public double LayoutWidth { get; } = layoutWidth;
         public double Height { get; } = height;
-        public double Width => Math.Max(Base.Width, Highlight.Width);
+        public double Width => Base.Width;
     }
 }

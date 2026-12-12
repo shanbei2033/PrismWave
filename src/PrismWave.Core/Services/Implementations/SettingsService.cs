@@ -141,10 +141,13 @@ public sealed class SettingsService : ISettingsService
 
         try
         {
-            return JsonSerializer.Deserialize<SettingsSnapshot>(File.ReadAllText(_settingsPath), JsonOptions);
+            return JsonSerializer.Deserialize<SettingsSnapshot>(File.ReadAllText(_settingsPath), JsonOptions)
+                ?? throw new JsonException("The settings file contains no settings snapshot.");
         }
-        catch
+        catch (JsonException)
         {
+            // Keep the original bytes recoverable before startup replaces corrupt settings with defaults.
+            File.Copy(_settingsPath, _settingsPath + $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.{Guid.NewGuid():N}");
             return null;
         }
     }

@@ -14,6 +14,11 @@
     <AssemblyName>PrismWave.Avalonia</AssemblyName>
   </PropertyGroup>
 
+  <!-- Favor a smaller managed heap without a hard limit or forced collections. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.12" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.12" />

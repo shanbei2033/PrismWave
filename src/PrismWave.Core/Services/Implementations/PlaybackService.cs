@@ -57,7 +57,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         _mpvHost = new MpvPlaybackEngineHost(
             playbackEngineFactory ?? new MpvPlaybackEngineFactory(),
             settings.AudioOutputMode,
-            settings.AudioOutputDevice);
+            settings.AudioOutputDevice,
+            deferInitialization: true);
         _mpvHost.PlaybackEnded += (_, _) =>
         {
             var hitsRevision = CaptureHitsCallbackRevision();
@@ -126,7 +127,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         CancelPendingLoad();
-        _mpvHost.Engine.Stop();
+        _mpvHost.EngineIfCreated?.Stop();
         CurrentTrack = null;
         if (_queue.Count > 0)
         {
@@ -158,12 +159,12 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         if (IsPlaying)
         {
             StartupLog.Write($"playback.pause: title=\"{CurrentTrack.Title}\"");
-            _mpvHost.Engine.Pause();
+            _mpvHost.EngineIfCreated?.Pause();
         }
         else
         {
             StartupLog.Write($"playback.resume: title=\"{CurrentTrack.Title}\"");
-            _mpvHost.Engine.Play();
+            _mpvHost.EngineIfCreated?.Play();
         }
 
         RefreshPlayerState();
@@ -215,7 +216,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         Volume = Math.Clamp(volume, 0, 1);
-        _mpvHost.Engine.SetVolume(Volume);
+        _mpvHost.EngineIfCreated?.SetVolume(Volume);
         Notify();
     }
 
@@ -231,9 +232,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        var duration = DurationSeconds > 0 ? DurationSeconds : _mpvHost.Engine.DurationSeconds;
+        var duration = DurationSeconds > 0 ? DurationSeconds : (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         var clamped = duration > 0 ? Math.Clamp(seconds, 0, duration) : Math.Max(0, seconds);
-        _mpvHost.Engine.Seek(clamped);
+        _mpvHost.EngineIfCreated?.Seek(clamped);
 
         PositionSeconds = clamped;
         Notify();
@@ -358,7 +359,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             CurrentTrack = _queue.Count == 0 ? null : _queue[Math.Min(index, _queue.Count - 1)];
             if (CurrentTrack is null)
             {
-                _mpvHost.Engine.Stop();
+                _mpvHost.EngineIfCreated?.Stop();
                 IsPlaying = false;
                 IsLoading = false;
                 Status = PlaybackStatus.Idle;
@@ -389,7 +390,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
         CurrentTrack = null;
         CancelPendingLoad();
-        _mpvHost.Engine.Stop();
+        _mpvHost.EngineIfCreated?.Stop();
         IsPlaying = false;
         IsLoading = false;
         Error = null;
@@ -468,7 +469,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             Error = null;
             PositionSeconds = 0;
             DurationSeconds = CurrentTrack.DurationSeconds;
-            _mpvHost.Engine.Stop();
+            _mpvHost.EngineIfCreated?.Stop();
             Notify();
             _ = ResolveAndLoadCurrentTrackAsync(CurrentTrack, autoplay, revision, cancellationToken);
             return;
@@ -498,7 +499,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             _loadRevision,
             sourceKey,
             autoplay);
-        if (!_mpvHost.Engine.Load(
+        if (!_mpvHost.Load(
             track,
             Volume,
             autoplay,
@@ -506,7 +507,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             loadContext.SourceKey,
             out var error))
         {
-            Error = error ?? _mpvHost.Engine.Error;
+            Error = error ?? _mpvHost.EngineIfCreated?.Error;
             var failureKind = OnlinePlaybackFailureClassifier.Classify(Error);
             StartupLog.Write(
                 $"playback.mpv.load-failed: kind={failureKind}, provider={track.Provider}, candidate={OnlinePlaybackCandidateKey.Create(track)}, attempt={_remoteRecoveryPolicy.SourceAttemptCount}, source={DescribeSource(track.PlaybackSource)}");
@@ -688,14 +689,14 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         CancelLocalStartupWatchdog();
         IsLoading = false;
-        IsPlaying = _mpvHost.Engine.IsPlaying;
+        IsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         Error = null;
         Status = IsPlaying ? PlaybackStatus.Playing : PlaybackStatus.Paused;
         _remoteRecoveryPolicy.MarkOpened(CurrentTrack.Id);
         if (_pendingRecoverySeekSeconds is double resumePosition)
         {
             _pendingRecoverySeekSeconds = null;
-            _mpvHost.Engine.Seek(resumePosition);
+            _mpvHost.EngineIfCreated?.Seek(resumePosition);
             PositionSeconds = resumePosition;
             StartupLog.Write(
                 $"playback.remote.resume-seek: provider={CurrentTrack.Provider}, candidate={OnlinePlaybackCandidateKey.Create(CurrentTrack)}, attempt={_remoteRecoveryPolicy.SourceAttemptCount}, position={resumePosition:0.###}");
@@ -774,7 +775,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             failedTrack.IsRemote,
             failureKind);
         var candidateKey = OnlinePlaybackCandidateKey.Create(failedTrack);
-        var resumePosition = Math.Max(PositionSeconds, _mpvHost.Engine.PositionSeconds);
+        var resumePosition = Math.Max(PositionSeconds, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
         StartupLog.Write(
             $"playback.remote.failure: kind={failureKind}, provider={failedTrack.Provider}, candidate={candidateKey}, attempt={_remoteRecoveryPolicy.SourceAttemptCount}, action={recoveryAction}, source={DescribeSource(failedTrack.PlaybackSource)}");
 
@@ -911,7 +912,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         TrackModel track,
         bool autoplay)
     {
-        var resumePosition = Math.Max(PositionSeconds, _mpvHost.Engine.PositionSeconds);
+        var resumePosition = Math.Max(PositionSeconds, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
         if (!_mpvHost.TryFallback(reason))
         {
             StartupLog.Write(
@@ -1012,7 +1013,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         return new MpvPlaybackSnapshot(
             CurrentTrack,
-            Math.Max(PositionSeconds, _mpvHost.Engine.PositionSeconds),
+            Math.Max(PositionSeconds, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0)),
             IsPlaying || Status == PlaybackStatus.Buffering);
     }
 
@@ -1093,9 +1094,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     private void RefreshPlayerState()
     {
-        IsPlaying = _mpvHost.Engine.IsPlaying;
+        IsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         IsLoading = false;
-        Error = _mpvHost.Engine.Error;
+        Error = _mpvHost.EngineIfCreated?.Error;
         Status = Error is not null
             ? PlaybackStatus.Failed
             : IsPlaying
@@ -1149,14 +1150,14 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        var enginePosition = Math.Max(0, _mpvHost.Engine.PositionSeconds);
+        var enginePosition = Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
         if (PositionSeconds < 1 && enginePosition > 5)
         {
             return;
         }
 
         PositionSeconds = enginePosition;
-        var naturalDuration = _mpvHost.Engine.DurationSeconds;
+        var naturalDuration = (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         if (naturalDuration > 0)
         {
             DurationSeconds = naturalDuration;

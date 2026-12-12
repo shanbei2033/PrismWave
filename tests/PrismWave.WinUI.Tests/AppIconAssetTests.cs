@@ -13,8 +13,9 @@ public sealed class AppIconAssetTests
         var source = File.ReadAllText(Path.Combine(assets, "AppIconMaster.svg"));
 
         Assert.Equal((1024, 1024), (width, height));
+        // The Avalonia logo is a separate asset updated to 512px in December 2026.
         Assert.Equal(
-            (1024, 1024),
+            (512, 512),
             ReadPngSize(Path.Combine(FindRepositoryDirectory("assets"), "logo.png")));
         Assert.Contains("fill=\"#1e292f\"", source, StringComparison.Ordinal);
         Assert.DoesNotContain("filter", source, StringComparison.OrdinalIgnoreCase);

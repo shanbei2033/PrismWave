@@ -58,7 +58,7 @@ public sealed partial class PlaybackService
         ResetHitsPlaybackState();
 
         CancelPendingLoad();
-        _mpvHost.Engine.Stop();
+        _mpvHost.EngineIfCreated?.Stop();
 
         var settings = _settingsService.Current;
         _mpvHost.ResetPreference(
@@ -81,7 +81,7 @@ public sealed partial class PlaybackService
         _hitsTrack = null;
         _hitsIsLoading = false;
         _hitsIsPlaying = false;
-        _mpvHost.Engine.Stop();
+        _mpvHost.EngineIfCreated?.Stop();
 
         _hitsTrack = track;
         _hitsIsLoading = true;
@@ -95,7 +95,7 @@ public sealed partial class PlaybackService
             checked((int)revision),
             sourceKey,
             autoplay: true);
-        if (!_mpvHost.Engine.Load(
+        if (!_mpvHost.Load(
             track,
             Volume,
             autoplay: true,
@@ -105,7 +105,7 @@ public sealed partial class PlaybackService
         {
             SetHitsPlaybackFailed(
                 revision,
-                error ?? _mpvHost.Engine.Error ?? "The audio source could not be opened.");
+                error ?? _mpvHost.EngineIfCreated?.Error ?? "The audio source could not be opened.");
             return;
         }
 
@@ -120,7 +120,7 @@ public sealed partial class PlaybackService
             return;
         }
 
-        _mpvHost.Engine.Pause();
+        _mpvHost.EngineIfCreated?.Pause();
         _hitsIsPlaying = false;
         NotifyHits(revision);
     }
@@ -133,9 +133,9 @@ public sealed partial class PlaybackService
             return;
         }
 
-        _mpvHost.Engine.Play();
-        _hitsIsPlaying = _mpvHost.Engine.IsPlaying;
-        _hitsError = _mpvHost.Engine.Error;
+        _mpvHost.EngineIfCreated?.Play();
+        _hitsIsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
+        _hitsError = _mpvHost.EngineIfCreated?.Error;
         NotifyHits(revision);
     }
 
@@ -149,11 +149,11 @@ public sealed partial class PlaybackService
 
         var duration = _hitsDurationSeconds > 0
             ? _hitsDurationSeconds
-            : _mpvHost.Engine.DurationSeconds;
+            : (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         var clamped = duration > 0
             ? Math.Clamp(seconds, 0, duration)
             : Math.Max(0, seconds);
-        _mpvHost.Engine.Seek(clamped);
+        _mpvHost.EngineIfCreated?.Seek(clamped);
         _hitsPositionSeconds = clamped;
         NotifyHits(revision);
     }
@@ -177,7 +177,7 @@ public sealed partial class PlaybackService
         _hitsPositionSeconds = 0;
         _hitsDurationSeconds = clearTrack ? 0 : _hitsDurationSeconds;
         _hitsError = null;
-        _mpvHost.Engine.Stop();
+        _mpvHost.EngineIfCreated?.Stop();
         NotifyHits(revision);
     }
 
@@ -206,8 +206,8 @@ public sealed partial class PlaybackService
         var duration = DurationSeconds;
         if (CurrentTrack is not null)
         {
-            position = Math.Max(position, _mpvHost.Engine.PositionSeconds);
-            duration = Math.Max(duration, _mpvHost.Engine.DurationSeconds);
+            position = Math.Max(position, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
+            duration = Math.Max(duration, (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0));
         }
 
         return new PlaybackSessionSnapshot(
@@ -238,7 +238,7 @@ public sealed partial class PlaybackService
         if (CurrentTrack is null)
         {
             CancelPendingLoad();
-            _mpvHost.Engine.Stop();
+            _mpvHost.EngineIfCreated?.Stop();
             IsLoading = false;
             IsPlaying = false;
             Status = PlaybackStatus.Idle;
@@ -280,12 +280,12 @@ public sealed partial class PlaybackService
         }
 
         _hitsIsLoading = false;
-        _hitsIsPlaying = _mpvHost.Engine.IsPlaying;
+        _hitsIsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         _hitsError = null;
-        _hitsPositionSeconds = Math.Max(0, _mpvHost.Engine.PositionSeconds);
-        if (_mpvHost.Engine.DurationSeconds > 0)
+        _hitsPositionSeconds = Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
+        if ((_mpvHost.EngineIfCreated?.DurationSeconds ?? 0) > 0)
         {
-            _hitsDurationSeconds = _mpvHost.Engine.DurationSeconds;
+            _hitsDurationSeconds = (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         }
 
         NotifyHits(revision);
@@ -334,7 +334,7 @@ public sealed partial class PlaybackService
         _hitsIsPlaying = false;
         _hitsPositionSeconds = _hitsDurationSeconds > 0
             ? _hitsDurationSeconds
-            : Math.Max(0, _mpvHost.Engine.PositionSeconds);
+            : Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
         NotifyHits(revision);
         return true;
     }
@@ -346,22 +346,22 @@ public sealed partial class PlaybackService
             return false;
         }
 
-        _hitsPositionSeconds = Math.Max(0, _mpvHost.Engine.PositionSeconds);
-        if (_mpvHost.Engine.DurationSeconds > 0)
+        _hitsPositionSeconds = Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
+        if ((_mpvHost.EngineIfCreated?.DurationSeconds ?? 0) > 0)
         {
-            _hitsDurationSeconds = _mpvHost.Engine.DurationSeconds;
+            _hitsDurationSeconds = (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         }
 
         if (!_hitsIsLoading)
         {
-            _hitsIsPlaying = _mpvHost.Engine.IsPlaying;
+            _hitsIsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         }
 
-        if (!string.IsNullOrWhiteSpace(_mpvHost.Engine.Error))
+        if (!string.IsNullOrWhiteSpace(_mpvHost.EngineIfCreated?.Error))
         {
             _hitsIsLoading = false;
             _hitsIsPlaying = false;
-            _hitsError = _mpvHost.Engine.Error;
+            _hitsError = _mpvHost.EngineIfCreated?.Error;
         }
 
         NotifyHits(revision);

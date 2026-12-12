@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.ViewModels.Search;
@@ -98,6 +99,7 @@ public sealed partial class SearchViewModel : ObservableObject
     [RelayCommand]
     private async Task RunSearchAsync()
     {
+        if (string.IsNullOrWhiteSpace(Query)) return;
         _searchCancellation?.Cancel();
         _searchCancellation?.Dispose();
         _searchCancellation = new CancellationTokenSource();
@@ -106,18 +108,14 @@ public sealed partial class SearchViewModel : ObservableObject
 
     private async Task ExecuteSearchAsync(bool addToHistory, CancellationToken cancellationToken)
     {
-        var revision = ++_searchRevision;
         var cleaned = Query.Trim();
         if (cleaned.Length == 0)
         {
             return;
         }
 
+        var revision = ++_searchRevision;
         HasSubmittedSearch = true;
-        if (addToHistory)
-        {
-            await AddHistoryAsync(cleaned);
-        }
         IsSearching = true;
         Error = null;
         _sourceStates.Clear();
@@ -126,6 +124,8 @@ public sealed partial class SearchViewModel : ObservableObject
         RebuildDisplayItems();
         try
         {
+            if (addToHistory) await AddHistoryAsync(cleaned);
+            if (revision != _searchRevision || cancellationToken.IsCancellationRequested) return;
             var tasks = _sourceStates.Keys
                 .Select(source => LoadSourceAsync(source, cleaned, revision, cancellationToken))
                 .ToList();
@@ -136,7 +136,7 @@ public sealed partial class SearchViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            Error = exception.Message;
+            if (revision == _searchRevision) Error = exception.Message;
         }
         finally
         {
@@ -152,6 +152,7 @@ public sealed partial class SearchViewModel : ObservableObject
     [RelayCommand]
     private async Task SelectHistoryAsync(string value)
     {
+        if (string.IsNullOrWhiteSpace(value)) return;
         Query = value;
         _searchCancellation?.Cancel();
         _searchCancellation?.Dispose();
@@ -225,12 +226,17 @@ public sealed partial class SearchViewModel : ObservableObject
         await SaveHistoryAsync();
     }
 
-    private Task SaveHistoryAsync()
+    private async Task SaveHistoryAsync()
     {
-        return _settingsService.SaveAsync(_settingsService.Current with
+        try
         {
-            SearchHistory = History.ToList()
-        });
+            await _settingsService.SaveAsync(_settingsService.Current with { SearchHistory = History.ToList() });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // History is optional: a full or read-only disk must not disable searching.
+            StartupLog.Write("search.history.save.failed", error);
+        }
     }
 
     private void AddSource(string key, string title)
@@ -332,7 +338,7 @@ public sealed partial class SearchViewModel : ObservableObject
     }
 
     private static double ParseDuration(string value) =>
-        TimeSpan.TryParse(value, out var duration) ? duration.TotalSeconds : 0;
+        TrackDuration.ParseSeconds(value);
 
     private static string FriendlySourceError(string source, Exception exception) => source switch
     {

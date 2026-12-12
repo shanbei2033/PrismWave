@@ -301,6 +301,50 @@ public sealed class LibraryServiceTests
         Assert.Contains("Could not delete", service.Error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AlbumLookupIsCaseInsensitiveAndIndexesFollowFavoriteChanges()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var first = CreateTrack(Path.Combine(library.Root, "first.wav"));
+        var second = CreateTrack(Path.Combine(library.Root, "second.wav"));
+        var service = CreateService(CreateSettings([library.Root]), new FakeScanner((folders, _, _) => Task.FromResult(Success(folders, [first, second]))));
+        await service.InitializeAsync();
+        var album = Assert.Single(service.Albums);
+        Assert.Equal(new[] { first.Id, second.Id }, service.GetAlbumTracks(album.Id.ToUpperInvariant()).Select(track => track.Id));
+        Assert.Equal(2, service.GetArtistTracks("ARTIST").Count);
+        await service.ToggleFavoriteAsync(first);
+        Assert.True(service.GetAlbumTracks(album.Id)[0].IsFavorite);
+        Assert.True(service.GetArtistTracks("Artist")[0].IsFavorite);
+        Assert.Empty(service.GetAlbumTracks("missing"));
+    }
+
+    [Fact]
+    public async Task AddingAnExistingOnlineFavoriteDoesNotClearItsFavoriteFlag()
+    {
+        var service = CreateService(CreateSettings(), new FakeScanner());
+        var track = CreateTrack("online://test/song") with { IsRemote = true, Provider = "test" };
+        await service.ToggleFavoriteAsync(track);
+        Assert.True(Assert.Single(service.Favorites).IsFavorite);
+        await service.AddOnlineTrackAsync(track);
+        Assert.True(Assert.Single(service.Tracks).IsFavorite);
+        Assert.Single(service.Favorites);
+    }
+
+    [Fact]
+    public async Task FolderlessInitializationRetainsSavedOnlineFavoriteOrder()
+    {
+        var settings = CreateSettings();
+        var service = CreateService(settings, new FakeScanner());
+        var first = CreateTrack("online://test/a") with { IsRemote = true };
+        var second = CreateTrack("online://test/b") with { IsRemote = true };
+        await service.ToggleFavoriteAsync(first);
+        await service.ToggleFavoriteAsync(second);
+        await service.PersistFavoriteOrderAsync(new[] { second, first });
+        var reopened = CreateService(settings, new FakeScanner());
+        await reopened.InitializeAsync();
+        Assert.Equal(new[] { second.Path, first.Path }, reopened.Favorites.Select(track => track.Path));
+    }
+
     private static LibraryService CreateService(
         FakeSettingsService settings,
         ILocalMusicScanner scanner,

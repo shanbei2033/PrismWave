@@ -27,12 +27,16 @@ public sealed class StableCoverImage : Panel
     public static readonly StyledProperty<int> DecodeMaxEdgeProperty = AvaloniaProperty.Register<
         StableCoverImage, int>(nameof(DecodeMaxEdge), 1600);
 
+    private bool _attached;
+    private CancellationTokenSource? _loadCancellation;
     private readonly Image _currentImage;
     private Image? _pendingImage;
     private string? _requestedSource;
     private int _requestedMaxEdge;
     private int _loadRevision;
     private Size _lastArrangedSize;
+    private double _lastClipRadius = double.NaN;
+    private DispatcherTimer? _promotionTimer;
 
     public StableCoverImage()
     {
@@ -40,15 +44,19 @@ public sealed class StableCoverImage : Panel
         Children.Add(_currentImage);
         AttachedToVisualTree += (_, _) =>
         {
+            _attached = true;
             MotionPreferences.Changed += MotionPreferences_Changed;
             LoadSource(SourcePath);
         };
         DetachedFromVisualTree += (_, _) =>
         {
+            _attached = false;
+            CancelLoad();
             MotionPreferences.Changed -= MotionPreferences_Changed;
             ++_loadRevision;
             _requestedSource = null;
             PromotePendingImage();
+            RemoveCurrentImage();
         };
     }
 
@@ -118,6 +126,7 @@ public sealed class StableCoverImage : Panel
             return;
         }
 
+        CancelLoad();
         _requestedSource = source;
         _requestedMaxEdge = maxEdge;
         var revision = ++_loadRevision;
@@ -138,13 +147,33 @@ public sealed class StableCoverImage : Panel
             return;
         }
 
-        _ = LoadBitmapAsync(source, revision, maxEdge);
+        // Virtualized templates and retained pages may update bindings before they are visible.
+        // Preserve cheap cache hits above, but do not decode/download a never-attached control.
+        if (!_attached)
+        {
+            _requestedSource = null;
+            return;
+        }
+        _loadCancellation = new CancellationTokenSource();
+        _ = LoadBitmapAsync(source, revision, maxEdge, _loadCancellation.Token);
     }
 
-    private async Task LoadBitmapAsync(string source, int revision, int maxEdge)
+    private void CancelLoad()
     {
-        var bitmap = await CoverBitmapCache.GetOrLoadAsync(source, maxEdge,
-            () => ReadBitmapAsync(source, maxEdge)).ConfigureAwait(false);
+        _loadCancellation?.Cancel();
+        _loadCancellation?.Dispose();
+        _loadCancellation = null;
+    }
+
+    private async Task LoadBitmapAsync(string source, int revision, int maxEdge, CancellationToken token)
+    {
+        Bitmap? bitmap;
+        try
+        {
+            bitmap = await CoverBitmapCache.GetOrLoadAsync(source, maxEdge,
+                () => ReadBitmapAsync(source, maxEdge), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (revision != _loadRevision)
@@ -162,7 +191,7 @@ public sealed class StableCoverImage : Panel
             _pendingImage = pending;
             Children.Add(pending);
 
-            // 淡入 180ms 后叠在新图上方（下一帧再置 1，保证过渡生效）
+            // 新图叠在旧图上方淡入 180ms（下一帧再置 1，保证过渡生效）
             pending.Transitions = MotionPreferences.AnimationsEnabled ? new Transitions
             {
                 new DoubleTransition
@@ -180,6 +209,19 @@ public sealed class StableCoverImage : Panel
                     }
 
                     pending.Opacity = 1;
+                    if (!MotionPreferences.AnimationsEnabled)
+                    {
+                        PromotePendingImage();
+                        return;
+                    }
+
+                    // Leave one frame of grace after the 180ms fade before releasing the old image.
+                    _promotionTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) =>
+                    {
+                        if (revision == _loadRevision && ReferenceEquals(_pendingImage, pending))
+                            PromotePendingImage();
+                    });
+                    _promotionTimer.Start();
                 },
                 DispatcherPriority.Render);
         });
@@ -250,6 +292,8 @@ public sealed class StableCoverImage : Panel
     /// <summary>把已淡入完成的 pending 提升为 current 并释放旧位图，保证旧图生命周期正确结束。</summary>
     private void PromotePendingImage()
     {
+        _promotionTimer?.Stop();
+        _promotionTimer = null;
         if (_pendingImage is null)
         {
             return;
@@ -298,8 +342,10 @@ public sealed class StableCoverImage : Panel
 
     private void UpdateClip(Size size)
     {
-        _lastArrangedSize = size;
         var radius = CornerRadius;
+        if (_lastArrangedSize == size && _lastClipRadius == radius) return;
+        _lastArrangedSize = size;
+        _lastClipRadius = radius;
         if (radius <= 0.5 || size.Width <= 0 || size.Height <= 0)
         {
             Clip = null;

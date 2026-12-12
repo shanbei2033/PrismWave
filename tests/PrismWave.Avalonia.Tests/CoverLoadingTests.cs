@@ -11,6 +11,72 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class CoverLoadingTests
 {
+    [AvaloniaFact]
+    public void DetachReleasesCoverAndReattachRestoresCachedImage()
+    {
+        var source = "https://covers.test/" + Guid.NewGuid();
+        var bitmap = Pixel();
+        CoverBitmapCache.Put(source, 1600, bitmap);
+        var control = new StableCoverImage { SourcePath = source };
+        var window = new Window { Content = control };
+        try
+        {
+            window.Show();
+            Assert.Same(bitmap, Assert.IsType<Image>(Assert.Single(control.Children)).Source);
+            window.Content = null;
+            Assert.Null(Assert.IsType<Image>(Assert.Single(control.Children)).Source);
+            window.Content = control;
+            Assert.Same(bitmap, Assert.IsType<Image>(Assert.Single(control.Children)).Source);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task FadeCompletionReleasesPreviousCoverWithoutAnotherSourceChange()
+    {
+        var source = "https://covers.test/" + Guid.NewGuid();
+        var previous = Pixel();
+        CoverBitmapCache.Put(source, 1600, previous);
+        var control = new StableCoverImage { SourcePath = source };
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+        using (var bitmap = new SKBitmap(10, 10))
+        using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+            await File.WriteAllBytesAsync(file, data.ToArray());
+        var window = new Window { Content = control };
+        try
+        {
+            window.Show();
+            control.SourcePath = file;
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (Assert.IsType<Image>(control.Children[0]).Source == previous && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            var image = Assert.IsType<Image>(Assert.Single(control.Children));
+            Assert.NotNull(image.Source);
+            Assert.NotSame(previous, image.Source);
+        }
+        finally { window.Close(); File.Delete(file); }
+    }
+
+    [AvaloniaFact]
+    public void UnchangedRoundedClipReusesGeometryAndUpdatesForRadiusOrSize()
+    {
+        var control = new StableCoverImage { CornerRadius = 12 };
+        control.Measure(new Size(100, 100));
+        control.Arrange(new Rect(0, 0, 100, 100));
+        var clip = control.Clip;
+        Assert.NotNull(clip);
+        control.InvalidateArrange();
+        control.Arrange(new Rect(0, 0, 100, 100));
+        Assert.Same(clip, control.Clip);
+        control.CornerRadius = 20;
+        Assert.NotSame(clip, control.Clip);
+        clip = control.Clip;
+        control.Arrange(new Rect(0, 0, 120, 100));
+        Assert.NotSame(clip, control.Clip);
+        control.CornerRadius = 0;
+        Assert.Null(control.Clip);
+    }
+
     private static Bitmap Pixel() => new WriteableBitmap(new PixelSize(2, 2), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
 
     [AvaloniaFact]

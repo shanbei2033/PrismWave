@@ -21,6 +21,7 @@ public sealed partial class HomeViewModel : ObservableObject
     private AlbumModel? _selectedAlbum;
     private bool _isAlbumLoading;
     private string? _albumError;
+    private int _albumLoadRevision;
     private string? _bannerBackdrop;
 
     public HomeViewModel(
@@ -196,20 +197,25 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task SelectAlbumAsync(AlbumModel album)
     {
+        var revision = ++_albumLoadRevision;
         SelectedAlbum = album;
         SelectedAlbumTracks.Clear();
         IsAlbumLoading = true;
         AlbumError = null;
-        var tracks = await _homeService.LoadAlbumTracksAsync(album.Id);
-        foreach (var track in tracks)
+        try
         {
-            SelectedAlbumTracks.Add(ApplyCoverOverride(track));
+            var tracks = await _homeService.LoadAlbumTracksAsync(album.Id);
+            if (revision != _albumLoadRevision) return;
+            foreach (var track in tracks) SelectedAlbumTracks.Add(ApplyCoverOverride(track));
+            if (tracks.Count == 0) AlbumError = "No album tracks are currently available.";
         }
-
-        IsAlbumLoading = false;
-        if (tracks.Count == 0)
+        catch (Exception error)
         {
-            AlbumError = "No album tracks are currently available.";
+            if (revision == _albumLoadRevision) AlbumError = error.Message;
+        }
+        finally
+        {
+            if (revision == _albumLoadRevision) IsAlbumLoading = false;
         }
     }
 

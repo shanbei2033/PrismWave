@@ -155,6 +155,44 @@ public sealed class HomeViewModelPlaybackTests
         Assert.Equal("https://cover.test/rock.jpg", viewModel.TopPlaylist.Tracks[0].CoverUrl);
     }
 
+    [Fact]
+    public async Task SelectingAnotherAlbumDiscardsOlderTracksAndLoadingState()
+    {
+        var home = new FakeOnlineHomeService(new HomeSectionModel("top", "Top", "", []));
+        var firstResult = new TaskCompletionSource<IReadOnlyList<HomeTrackModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondResult = new TaskCompletionSource<IReadOnlyList<HomeTrackModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        home.AlbumLoader = id => id == "first" ? firstResult.Task : secondResult.Task;
+        var vm = new HomeViewModel(home, new FakePlaybackService());
+        var first = vm.SelectAlbumCommand.ExecuteAsync(new AlbumModel("first", "First", "Artist", 1, null));
+        var second = vm.SelectAlbumCommand.ExecuteAsync(new AlbumModel("second", "Second", "Artist", 1, null));
+        firstResult.SetResult([CreateRockTrack() with { Title = "Old song" }]);
+        await first;
+        Assert.True(vm.IsAlbumLoading);
+        Assert.Empty(vm.SelectedAlbumTracks);
+        secondResult.SetResult([CreateRockTrack() with { Title = "New song" }]);
+        await second;
+        Assert.False(vm.IsAlbumLoading);
+        Assert.Equal("New song", Assert.Single(vm.SelectedAlbumTracks).Title);
+        Assert.Equal("second", vm.SelectedAlbum!.Id);
+    }
+
+    [Fact]
+    public async Task AlbumLoadFailureShowsErrorAndAllowsRetry()
+    {
+        var home = new FakeOnlineHomeService(new HomeSectionModel("top", "Top", "", []));
+        home.AlbumLoader = _ => Task.FromException<IReadOnlyList<HomeTrackModel>>(new IOException("Network interrupted"));
+        var vm = new HomeViewModel(home, new FakePlaybackService());
+        var album = new AlbumModel("album", "Album", "Artist", 1, null);
+        await vm.SelectAlbumCommand.ExecuteAsync(album);
+        Assert.False(vm.IsAlbumLoading);
+        Assert.Equal("Network interrupted", vm.AlbumError);
+        home.AlbumLoader = _ => Task.FromResult<IReadOnlyList<HomeTrackModel>>([CreateRockTrack()]);
+        await vm.SelectAlbumCommand.ExecuteAsync(album);
+        Assert.False(vm.IsAlbumLoading);
+        Assert.Null(vm.AlbumError);
+        Assert.Single(vm.SelectedAlbumTracks);
+    }
+
     private static HomeViewModel CreateViewModel(
         IOnlineHomeService home,
         IPlaybackService playback,
@@ -228,10 +266,12 @@ public sealed class HomeViewModelPlaybackTests
         public Task RefreshAsync(bool force = false, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
+        public Func<string, Task<IReadOnlyList<HomeTrackModel>>>? AlbumLoader { get; set; }
+
         public Task<IReadOnlyList<HomeTrackModel>> LoadAlbumTracksAsync(
             string albumId,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<HomeTrackModel>>(Array.Empty<HomeTrackModel>());
+            AlbumLoader?.Invoke(albumId) ?? Task.FromResult<IReadOnlyList<HomeTrackModel>>(Array.Empty<HomeTrackModel>());
     }
 
     private sealed class FakePlaybackService : IPlaybackService

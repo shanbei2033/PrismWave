@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.0.0-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.1.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -72,13 +72,13 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## 最新版本：v2.0.0（Avalonia 版）
+## 最新版本：v2.1.0（Avalonia 版）
 
-2.0.0 带来 Avalonia 界面、统一播放控制、播放队列修复、歌曲右键菜单、完善的多语言设置，以及关于页面与更新检测。
+2.1.0 新增品牌启动动画、独立歌曲属性页、全屏歌词字号调节与单行横向滚动，完善歌曲右键菜单和播放行高亮，修复在线音源恢复、账号资料与持久化问题，并优化内存占用。
 
-下载请前往 [v2.0.0 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)。
+下载请前往 [v2.1.0 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0)。
 Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
-完整改动请查看[版本说明](docs/releases/v2.0.0.md)。
+完整改动请查看[版本说明](docs/releases/v2.1.0.md)。
 
 本地打包需要 .NET 10 SDK 与 Inno Setup 6：
 
@@ -86,7 +86,7 @@ Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装
 .\tools\build_installer.ps1
 ```
 
-安装器与 SHA-256 校验文件输出到 `artifacts/release-v2.0.0/`。
+安装器与 SHA-256 校验文件输出到 `artifacts/release-v2.1.0/`。
 
 ## 音频说明
 

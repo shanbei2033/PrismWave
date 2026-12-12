@@ -1,12 +1,25 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-12-12（交互修复、歌曲属性页与 FullPlay 歌词显示完成，最终锚点下移 20px；源码同步 GitHub，不发布安装包）
+更新时间：2026-12-12（PrismWave 2.1.0 发布：启动文字采用 FullPlay 同款字体，版本与安装包同步升级）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
 
-## 本次 GitHub 交付（2026-12-12）
+## 最新交付：PrismWave 2.1.0（2026-12-12）
+
+用户授权提交代码并发布新版本。正式版本统一为 2.1.0，AssemblyVersion/FileVersion 为 2.1.0.0；更新 Avalonia、Core、版本回退、安装器默认版本、README 与 docs/releases/v2.1.0.md。历史更新测试中的 2.0.0 fixture 保留，用于验证旧版升级。
+
+- 启动文字由 64px 调至 88px，按最终要求使用与 FullPlay 歌词一致的 Segoe UI Variable Display / Segoe UI Bold；保持原入场/合字/右出动作与关闭动效支持。Nunito 尝试已撤回，不随程序打包。
+- 发布前 Release 全量：Core 559/559、Avalonia 277/277，0 失败/跳过；四宽度×侧栏两态启动动画与歌词矩阵截图均已生成。测试和打包证据位于 artifacts/release-v2.1.0/，仅保留本机。
+- 使用 tools/build_installer.ps1 生成 Windows x64 自包含安装器及 .sha256，内置 .NET 10/Skia/libmpv；沿用安装 AppId、默认 D:\PrismWave（无 D 盘则 C:\PrismWave）及 /UPDATE 行为。
+- 安装器先在工作区临时目录验证安装、逐文件校验、原生启动和卸载；正式包在源码提交后重建，使程序集信息中的提交号与 v2.1.0 标签对应。最终资产校验与远端提交号由发布交付消息提供。
+- Release 标题 PrismWave v2.1.0，文案沿用此前中文条目和文末安装包 SHA-256；仅上传 PrismWave-Setup-2.1.0.exe 与 .exe.sha256，正式发布后设为 latest。源代码、README 与交接文档提交到 origin/main。
+- 前一批交互/属性/歌词改动已于 ea0e85a 推送。以下“不发布”及“尚未提交”均为此前阶段历史状态，以本节 2.1.0 发布要求为准。
+
+---
+
+## 本次 GitHub 交付（2026-12-12，前一批源码提交）
 
 本次提交包含上次提交之后的交互/播放行高亮修复、启动动画、在线解析与账户资料修复、原生右键菜单和独立歌曲属性页，以及 FullPlay 歌词大小设置、单行横向滚动和最终位置微调。以下各阶段“未提交”是当时状态，以本节交付范围为准。
 

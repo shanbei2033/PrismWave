@@ -10,6 +10,8 @@ namespace PrismWave.Avalonia.Controls;
 /// <summary>A single, frame-driven wordmark entrance; no timers, bitmaps or per-frame layout.</summary>
 public sealed class StartupIntro : Grid
 {
+    private static readonly FontFamily WordmarkFont =
+        new("Segoe UI Variable Display,Segoe UI");
     private readonly TextBlock _prism;
     private readonly TextBlock _wave;
     private readonly StackPanel _wordmark;
@@ -54,7 +56,7 @@ public sealed class StartupIntro : Grid
 
     private static TextBlock Word(string text, string color, TranslateTransform offset) => new()
     {
-        Text = text, FontSize = 64, FontWeight = FontWeight.SemiBold,
+        Text = text, FontFamily = WordmarkFont, FontSize = 88, FontWeight = FontWeight.Bold,
         Foreground = new SolidColorBrush(Color.Parse(color)), RenderTransform = offset,
         TextWrapping = TextWrapping.NoWrap
     };

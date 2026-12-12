@@ -1,6 +1,6 @@
 ; Build with tools\build_installer.ps1. The AppId is shared with 1.x.
 #ifndef MyAppVersion
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #endif
 #ifndef PayloadDir
 #define PayloadDir SourcePath + "..\artifacts\release-v" + MyAppVersion + "\payload-win-x64"

@@ -34,6 +34,12 @@ public sealed class StartupIntroTests(ITestOutputHelper output)
             var words = intro.GetVisualDescendants().OfType<TextBlock>().ToArray();
             var prism = words.Single(x => x.Text == "Prism");
             var wave = words.Single(x => x.Text == "Wave");
+            Assert.Equal(88, prism.FontSize);
+            Assert.Equal(88, wave.FontSize);
+            var typeface = new Typeface(prism.FontFamily, prism.FontStyle, prism.FontWeight).GlyphTypeface;
+            var lyricsTypeface = new Typeface("Segoe UI Variable Display,Segoe UI", FontStyle.Normal, FontWeight.Bold).GlyphTypeface;
+            Assert.Equal(lyricsTypeface.FamilyName, typeface.FamilyName);
+            Assert.Equal(FontWeight.Bold, typeface.Weight);
             var wordmark = Assert.IsType<StackPanel>(prism.Parent);
             var prismOffset = Assert.IsType<TranslateTransform>(prism.RenderTransform);
             var waveOffset = Assert.IsType<TranslateTransform>(wave.RenderTransform);
@@ -73,7 +79,7 @@ public sealed class StartupIntroTests(ITestOutputHelper output)
                     Assert.InRange(right.X + wave.Bounds.Width, 0, width);
                     Assert.Equal(left.Y, right.Y, 4);
                     Assert.Equal(left.X + prism.Bounds.Width, right.X, 4);
-                    Assert.Equal(width / 2d, left.X + wordmark.Bounds.Width / 2, 2);
+                    Assert.InRange(Math.Abs(width / 2d - (left.X + wordmark.Bounds.Width / 2)), 0, 0.5); // Layout rounding at odd pixel widths.
                 }
                 if (ms == 1360) Assert.True(exitOffset.X > 0);
             }

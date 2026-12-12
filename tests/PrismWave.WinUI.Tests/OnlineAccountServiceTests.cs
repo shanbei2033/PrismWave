@@ -10,6 +10,45 @@ namespace PrismWave_WinUI.Tests;
 public sealed class OnlineAccountServiceTests
 {
     [Fact]
+    public async Task Netease_Qr_Login_Loads_Public_Profile_And_Publishes_It_To_Settings()
+    {
+        var handler = new ScriptedHttpHandler(
+            Response(HttpStatusCode.OK, """{"code":200,"unikey":"key"}"""),
+            Response(HttpStatusCode.OK, """{"code":803,"cookie":"MUSIC_U=secret"}"""),
+            Response(HttpStatusCode.OK, """{"code":200,"account":{"id":7},"profile":{"nickname":"云音乐用户","avatarUrl":"https://example.test/avatar.png"}}"""));
+        using var service = CreateService(new MemoryCredentialStore(), handler, new ScriptedHttpHandler());
+        await service.CreateChallengeAsync("netease", CancellationToken.None);
+
+        var snapshot = await service.PollAsync("netease", CancellationToken.None);
+        using var settings = new PrismWave_WinUI.ViewModels.Settings.OnlineAccountSettingsViewModel(service);
+
+        Assert.Equal("云音乐用户", snapshot.DisplayName);
+        Assert.Equal("https://example.test/avatar.png", snapshot.AvatarUrl);
+        Assert.Equal("云音乐用户", settings.Netease.DisplayName);
+        Assert.Equal(snapshot.AvatarUrl, settings.Netease.AvatarUrl);
+        Assert.EndsWith("/api/nuser/account/get", handler.Requests[2].Uri.AbsolutePath, StringComparison.Ordinal);
+        Assert.Contains("MUSIC_U=secret", handler.Requests[2].Cookie, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Netease_Public_Profile_Failure_Does_Not_Discard_Successful_Login()
+    {
+        var handler = new ScriptedHttpHandler(
+            Response(HttpStatusCode.OK, """{"code":200,"unikey":"key"}"""),
+            Response(HttpStatusCode.OK, """{"code":803,"cookie":"MUSIC_U=secret"}"""),
+            Response(HttpStatusCode.ServiceUnavailable, """{"code":503}"""));
+        var store = new MemoryCredentialStore();
+        using var service = CreateService(store, handler, new ScriptedHttpHandler());
+        await service.CreateChallengeAsync("netease", CancellationToken.None);
+
+        var snapshot = await service.PollAsync("netease", CancellationToken.None);
+
+        Assert.Equal(OnlineProviderAuthState.Authenticated, snapshot.State);
+        Assert.NotNull(await service.GetSessionAsync("netease", CancellationToken.None));
+        Assert.Single(store.Saved);
+    }
+
+    [Fact]
     public async Task Netease_Challenge_And_Poll_Map_All_Qr_States_And_Persist_Minimal_Cookies()
     {
         var handler = new ScriptedHttpHandler(
@@ -290,7 +329,7 @@ public sealed class OnlineAccountServiceTests
         store.Seed("netease", "{\"MUSIC_U\":\"secret\"}");
         var netease = new ScriptedHttpHandler(Response(
             HttpStatusCode.OK,
-            "{\"code\":200,\"account\":{\"id\":7},\"profile\":{\"nickname\":\"User\"}}"));
+            "{\"code\":200,\"account\":{\"id\":7},\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"}}"));
         var service = CreateService(store, netease, new ScriptedHttpHandler());
 
         var session = await service.GetSessionAsync("netease", CancellationToken.None);
@@ -300,6 +339,8 @@ public sealed class OnlineAccountServiceTests
         Assert.EndsWith("/api/nuser/account/get", request.Uri.AbsolutePath, StringComparison.Ordinal);
         Assert.Contains("MUSIC_U=secret", request.Cookie, StringComparison.Ordinal);
         Assert.Equal(OnlineProviderAuthState.Authenticated, service.GetSnapshot("netease").State);
+        Assert.Equal("User", service.GetSnapshot("netease").DisplayName);
+        Assert.Equal("https://example.test/avatar.png", service.GetSnapshot("netease").AvatarUrl);
     }
 
     [Theory]
@@ -337,7 +378,7 @@ public sealed class OnlineAccountServiceTests
         refresh.Headers.TryAddWithoutValidation("Set-Cookie", "MUSIC_U=refreshed-secret; Path=/; HttpOnly");
         var handler = new ScriptedHttpHandler(
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"key\"}"),
-            Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=secret\"}"),
+            Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=secret\"}"),
             refresh,
             Response(HttpStatusCode.OK, "{\"code\":200,\"account\":{\"id\":7}}"));
         var store = new MemoryCredentialStore();
@@ -369,7 +410,7 @@ public sealed class OnlineAccountServiceTests
     {
         var handler = new ScriptedHttpHandler(
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"key\"}"),
-            Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=secret\"}"),
+            Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=secret\"}"),
             Response(HttpStatusCode.OK, "{\"code\":301,\"account\":null}"));
         var store = new MemoryCredentialStore();
         var service = CreateService(store, handler, new ScriptedHttpHandler());
@@ -389,7 +430,7 @@ public sealed class OnlineAccountServiceTests
         var validation = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new ScriptedHttpHandler(
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"key\"}"),
-            Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=secret\"}"),
+            Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=secret\"}"),
             validation);
         var store = new MemoryCredentialStore();
         var service = CreateService(store, handler, new ScriptedHttpHandler());
@@ -412,7 +453,7 @@ public sealed class OnlineAccountServiceTests
     {
         var handler = new ScriptedHttpHandler(
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"key\"}"),
-            Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=secret\"}"));
+            Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=secret\"}"));
         var store = new MemoryCredentialStore();
         var service = CreateService(store, handler, new ScriptedHttpHandler());
         await service.CreateChallengeAsync("netease", CancellationToken.None);
@@ -546,7 +587,7 @@ public sealed class OnlineAccountServiceTests
         var staleTask = service.PollAsync("netease", CancellationToken.None);
         await handler.WaitForRequestCountAsync(2);
         var current = await service.CreateChallengeAsync("netease", CancellationToken.None);
-        oldPoll.SetResult(Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=stale\"}"));
+        oldPoll.SetResult(Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=stale\"}"));
         await staleTask;
 
         Assert.Equal("https://music.163.com/login?codekey=new", current.QrPayload);
@@ -558,7 +599,7 @@ public sealed class OnlineAccountServiceTests
     {
         var handler = new ScriptedHttpHandler(
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"old\"}"),
-            Response(HttpStatusCode.OK, "{\"code\":803,\"cookie\":\"MUSIC_U=stale\"}"),
+            Response(HttpStatusCode.OK, "{\"code\":803,\"profile\":{\"nickname\":\"User\",\"avatarUrl\":\"https://example.test/avatar.png\"},\"cookie\":\"MUSIC_U=stale\"}"),
             Response(HttpStatusCode.OK, "{\"code\":200,\"unikey\":\"new\"}"));
         var store = new MemoryCredentialStore
         {

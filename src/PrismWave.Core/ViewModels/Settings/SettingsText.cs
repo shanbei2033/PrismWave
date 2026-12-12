@@ -24,6 +24,9 @@ public sealed partial class SettingsText
 
     public static SettingsText For(string language) => new(language);
 
+    public string LyricsTab => T("歌词", "歌詞", "Lyrics");
+    public string LyricsFontSize => T("歌词显示大小", "歌詞顯示大小", "Lyrics text size");
+    public string LyricsFontSizeHint => T("调整 FullPlay 歌词字号，长歌词保持单行并随播放横向滚动。", "調整 FullPlay 歌詞字級，長歌詞保持單行並隨播放橫向捲動。", "Adjust FullPlay lyrics size. Long lines stay on one line and scroll with playback.");
     public string NoTrackSelected => T("未选择歌曲", "未選擇歌曲", "No track selected");
     public string SettingsTitle => T("设置", "設定", "Settings");
     public string BasicTab => T("基本", "基本", "Basic");

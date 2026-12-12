@@ -56,18 +56,14 @@
 
   <media:RoundedSurface x:Name="WindowSurface" CornerRadius="12" Background="{StaticResource PrismSurfaceBrush}">
     <Panel>
-      <views:ShellPage />
+      <ContentControl x:Name="ShellHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       <controls:UpdateNotification x:Name="StartupUpdateNotification" HorizontalAlignment="Right" VerticalAlignment="Top"
                                    Margin="16,58,16,16" ZIndex="200" />
+      <controls:StartupIntro x:Name="LaunchIntro" ZIndex="300" />
       <!-- The shell's own surfaces continue beneath this transparent drag region. -->
       <Border x:Name="TitleBarDragRegion" Height="46" VerticalAlignment="Top"
               Margin="0,0,148,0" Background="Transparent"
-              PointerPressed="TitleBarDragRegion_PointerPressed">
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-          <Image Source="avares://PrismWave.Avalonia/Assets/logo.png" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center" />
-          <TextBlock Text="PrismWave" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" VerticalAlignment="Center" />
-        </StackPanel>
-      </Border>
+              PointerPressed="TitleBarDragRegion_PointerPressed" />
       <StackPanel Orientation="Horizontal" Spacing="2" Height="46" Margin="0,0,10,0"
                   HorizontalAlignment="Right" VerticalAlignment="Top">
         <Button x:Name="MinimizeButton" Classes="windowControl" VerticalAlignment="Center"

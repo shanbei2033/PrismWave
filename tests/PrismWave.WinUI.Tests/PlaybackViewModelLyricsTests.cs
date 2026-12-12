@@ -701,6 +701,51 @@ public sealed class PlaybackViewModelLyricsTests
         Assert.Equal(new ShellNavigationRequest("Home", ShellNavigationKind.Back), requests[^1]);
     }
 
+    [Fact]
+    public void SongPropertiesKeepsTargetAcrossNestedPlayerAndReturnsToOriginalRoute()
+    {
+        var playing = CreateTrack();
+        var target = playing with { Id = "other", Path = "C:/Music/Other.flac", Title = "Other" };
+        var playback = new PlaybackViewModel(new FakePlaybackService(playing),
+            new FakeLyricsService(LyricsDocumentModel.Empty()));
+        var shell = new ShellViewModel(new FakeShellSettingsService(), new FakeShellLibraryService(), playback);
+        shell.Navigate("Search");
+        shell.ShowTrackProperties(target);
+        Assert.Equal("TrackProperties", shell.SelectedRoute);
+        Assert.Same(target, shell.PropertiesTrack);
+        Assert.Same(playing, playback.CurrentTrack);
+        shell.Navigate("FullPlay");
+        Assert.Same(target, shell.PropertiesTrack);
+        shell.GoBackCommand.Execute(null);
+        Assert.Equal("TrackProperties", shell.SelectedRoute);
+        Assert.Same(target, shell.PropertiesTrack);
+        shell.GoBackCommand.Execute(null);
+        Assert.Equal("Search", shell.SelectedRoute);
+        Assert.Null(shell.PropertiesTrack);
+        Assert.False(shell.CanGoBack);
+    }
+
+    [Fact]
+    public void ReopeningPropertiesUpdatesTargetWithoutAddingAnotherBackEntry()
+    {
+        var playback = new PlaybackViewModel(new FakePlaybackService(CreateTrack()),
+            new FakeLyricsService(LyricsDocumentModel.Empty()));
+        var shell = new ShellViewModel(new FakeShellSettingsService(), new FakeShellLibraryService(), playback);
+        shell.Navigate("LocalAlbumDetail");
+        shell.ShowTrackProperties(CreateTrack());
+        var replacement = CreateTrack() with { Id = "new", Title = "New song" };
+        var count = 0;
+        shell.NavigationRequested += (_, _) => count++;
+        shell.ShowTrackProperties(replacement);
+        Assert.Equal(1, count);
+        Assert.Same(replacement, shell.PropertiesTrack);
+        shell.GoBackCommand.Execute(null);
+        Assert.Equal("LocalAlbumDetail", shell.SelectedRoute);
+        Assert.Null(shell.PropertiesTrack);
+        shell.Navigate("Favorites");
+        Assert.False(shell.CanGoBack);
+    }
+
     private static TrackModel CreateTrack()
     {
         return new TrackModel("track", @"C:\Music\Song.flac", "Song", "Artist", "Album", "02:00", null, DurationSeconds: 120);

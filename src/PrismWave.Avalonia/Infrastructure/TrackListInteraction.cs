@@ -16,8 +16,8 @@ internal sealed class TrackListInteraction
     private Func<Control, object, ContextMenu> _menu;
     private object? _pressed;
     private Point _origin;
-    private ContextMenu? _openMenu;
-    internal ContextMenu? OpenMenu => _openMenu;
+    private readonly TrackContextInput _contextInput;
+    internal ContextMenu? OpenMenu => _contextInput.OpenMenu;
 
     internal static TrackListInteraction Attach(Control list, Action<object> play,
         Func<Control, object, ContextMenu>? menu = null)
@@ -37,21 +37,14 @@ internal sealed class TrackListInteraction
         _list = list; _play = play; _menu = menu;
         list.AddHandler(InputElement.PointerPressedEvent, Pressed, RoutingStrategies.Tunnel, true);
         list.AddHandler(InputElement.PointerReleasedEvent, Released, RoutingStrategies.Tunnel, true);
-        list.AddHandler(Control.ContextRequestedEvent, ContextRequested, RoutingStrategies.Tunnel, true);
+        _contextInput = TrackContextInput.Attach(list, (row, item) => _menu(row, item));
         list.AddHandler(InputElement.KeyDownEvent, KeyDown, RoutingStrategies.Tunnel, true);
-        list.DetachedFromVisualTree += (_, _) => { _pressed = null; _openMenu?.Close(); };
+        list.DetachedFromVisualTree += (_, _) => _pressed = null;
     }
 
     private (Control? Row, object? Item, bool Button) Hit(object? source)
     {
-        var button = false;
-        for (var visual = source as Visual; visual is not null && visual != _list; visual = visual.GetVisualParent())
-        {
-            if (visual is Button) button = true;
-            if (visual is ListBoxItem row) return (row, row.DataContext, button);
-            if (visual is Grid { Tag: PrismWave_WinUI.Models.SearchResultModel result } tagged) return (tagged, result, button);
-        }
-        return (null, null, button);
+        return TrackContextInput.Hit(_list, source);
     }
 
     private void Pressed(object? sender, PointerPressedEventArgs e)
@@ -78,29 +71,10 @@ internal sealed class TrackListInteraction
         }
     }
 
-    private void ContextRequested(object? sender, ContextRequestedEventArgs e)
-    {
-        if (e.Handled) return;
-        var hit = Hit(e.Source);
-        var list = _list as ListBox;
-        var item = hit.Item ?? list?.SelectedItem;
-        var row = hit.Row ?? (list?.SelectedIndex >= 0 ? list.ContainerFromIndex(list.SelectedIndex) : null);
-        if (row is not null && item is not null) { ShowMenu(row, item); e.Handled = true; }
-    }
-
     private void KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && e.Source is not Button && _list is ListBox { SelectedItem: { } item })
         { _play(item); e.Handled = true; }
     }
 
-    private void ShowMenu(Control row, object item)
-    {
-        _openMenu?.Close();
-        _openMenu = _menu(row, item);
-        // Open explicitly from this one routed ContextRequested handler. Do not also
-        // attach it to the row: Control's default handler would open it a second time.
-        row.ContextFlyout = null;
-        _openMenu.Open(row);
-    }
 }

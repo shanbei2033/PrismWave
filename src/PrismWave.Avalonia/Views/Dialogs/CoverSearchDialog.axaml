@@ -22,7 +22,7 @@
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
     </Grid>
 
-    <ScrollViewer Grid.Row="2" MinHeight="320" MaxHeight="430">
+    <ScrollViewer Grid.Row="2" MinHeight="320" MaxHeight="430" HorizontalScrollBarVisibility="Disabled">
       <ItemsControl ItemsSource="{Binding Results}">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
@@ -31,22 +31,27 @@
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button Classes="flat" Width="158" Margin="4" Padding="6" Background="Transparent" BorderThickness="0"
-                    HorizontalContentAlignment="Stretch" HorizontalAlignment="Left"
+            <Button Classes="flat coverResult" Width="158" Height="210" Margin="4" Padding="6" Background="Transparent" BorderThickness="0"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
                     Command="{Binding $parent[ItemsControl].DataContext.SelectResultCommand}"
                     CommandParameter="{Binding}">
-              <StackPanel Spacing="8">
-                <Border Height="142" Background="{StaticResource PrismSurfaceStrongBrush}" CornerRadius="8">
+              <Grid Width="146" RowDefinitions="142,22,20" RowSpacing="6" ClipToBounds="True">
+                <Border Background="{StaticResource PrismSurfaceStrongBrush}" CornerRadius="8">
                   <media:StableCoverImage SourcePath="{Binding ThumbnailUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="300" />
                 </Border>
-                <TextBlock Text="{Binding DisplayTitle}" FontWeight="SemiBold"
+                <TextBlock Grid.Row="1" Classes="coverResultTitle" Text="{Binding DisplayTitle}" FontWeight="SemiBold"
                            Foreground="{StaticResource PrismTextPrimaryBrush}"
-                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                  <TextBlock Text="{Binding Artist}" Classes="caption" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Classes="caption" />
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
+                           ToolTip.Tip="{Binding DisplayTitle}" />
+                <Grid Grid.Row="2" ColumnDefinitions="*,80" ColumnSpacing="6">
+                  <TextBlock Text="{Binding Artist}" Classes="caption coverResultArtist" TextTrimming="CharacterEllipsis"
+                             TextWrapping="NoWrap" MaxLines="1" ToolTip.Tip="{Binding Artist}" />
+                  <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Classes="caption coverResultSource"
+                             TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
+                             ToolTip.Tip="{Binding SourceLabel}" />
                 </Grid>
-              </StackPanel>
+              </Grid>
             </Button>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

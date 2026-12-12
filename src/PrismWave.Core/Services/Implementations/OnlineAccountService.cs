@@ -323,10 +323,10 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
             }
 
             var candidate = new OnlineProviderSession(key, cookies, revision + 1);
-            bool isValid;
+            AdapterSessionValidation validation;
             try
             {
-                isValid = await adapter.ValidateSessionAsync(candidate, cancellationToken).ConfigureAwait(false);
+                validation = await adapter.ValidateSessionWithProfileAsync(candidate, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -334,10 +334,10 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
             }
             catch
             {
-                isValid = false;
+                validation = new(false);
             }
 
-            if (!isValid)
+            if (!validation.IsValid)
             {
                 await ExpireSessionUnderCredentialGateAsync(key, state, revision, cancellationToken)
                     .ConfigureAwait(false);
@@ -356,7 +356,7 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
                 state.Session = candidate;
                 state.SessionVerified = true;
                 state.AuthenticationRecoveryAttempted = false;
-                state.Snapshot = new(key, OnlineProviderAuthState.Authenticated);
+                state.Snapshot = new(key, OnlineProviderAuthState.Authenticated, validation.DisplayName, validation.AvatarUrl);
 
                 return state.Session;
             }
@@ -420,10 +420,10 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
             if (recoveredCookies is not null)
             {
                 var recovered = new OnlineProviderSession(key, recoveredCookies, revision + 1);
-                bool isValid;
+                AdapterSessionValidation validation;
                 try
                 {
-                    isValid = await adapter.ValidateSessionAsync(recovered, cancellationToken).ConfigureAwait(false);
+                    validation = await adapter.ValidateSessionWithProfileAsync(recovered, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -431,10 +431,10 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
                 }
                 catch
                 {
-                    isValid = false;
+                    validation = new(false);
                 }
 
-                if (isValid)
+                if (validation.IsValid)
                 {
                     lock (_sync)
                     {
@@ -459,7 +459,12 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
                         state.Revision = recovered.SessionRevision;
                         state.Session = recovered;
                         state.SessionVerified = true;
-                        state.Snapshot = state.Snapshot with { State = OnlineProviderAuthState.Authenticated };
+                        state.Snapshot = state.Snapshot with
+                        {
+                            State = OnlineProviderAuthState.Authenticated,
+                            DisplayName = validation.DisplayName ?? state.Snapshot.DisplayName,
+                            AvatarUrl = validation.AvatarUrl ?? state.Snapshot.AvatarUrl,
+                        };
                         changedSnapshot = state.Snapshot;
                         return recovered;
                     }
@@ -714,10 +719,16 @@ internal interface IOnlineLoginAdapter
 
     Task<bool> ValidateSessionAsync(OnlineProviderSession session, CancellationToken cancellationToken);
 
+    async Task<AdapterSessionValidation> ValidateSessionWithProfileAsync(
+        OnlineProviderSession session, CancellationToken cancellationToken) =>
+        new(await ValidateSessionAsync(session, cancellationToken).ConfigureAwait(false));
+
     Task<IReadOnlyDictionary<string, string>?> RecoverSessionAsync(
         OnlineProviderSession session,
         CancellationToken cancellationToken);
 }
+
+internal sealed record AdapterSessionValidation(bool IsValid, string? DisplayName = null, string? AvatarUrl = null);
 
 internal sealed record AdapterChallenge(
     string QrPayload,
@@ -782,17 +793,50 @@ internal sealed class NeteaseQrLoginAdapter(HttpClient httpClient, Func<DateTime
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         using var json = JsonDocument.Parse(body);
         var code = TryGetInt32(json.RootElement, "code");
+        if (code == 803)
+        {
+            var authenticated = CreateAuthenticatedResult(json.RootElement, response);
+            if (authenticated.Cookies is not null
+                && (string.IsNullOrWhiteSpace(authenticated.DisplayName) || string.IsNullOrWhiteSpace(authenticated.AvatarUrl)))
+            {
+                try
+                {
+                    var session = new OnlineProviderSession("netease", authenticated.Cookies, 0);
+                    using var profileCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    profileCancellation.CancelAfter(TimeSpan.FromSeconds(3));
+                    var profile = await ValidateSessionWithProfileAsync(session, profileCancellation.Token).ConfigureAwait(false);
+                    if (profile.IsValid)
+                    {
+                        authenticated = authenticated with
+                        {
+                            DisplayName = profile.DisplayName ?? authenticated.DisplayName,
+                            AvatarUrl = profile.AvatarUrl ?? authenticated.AvatarUrl,
+                        };
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch
+                {
+                    // Public profile metadata is optional; its failure must not discard a successful QR login.
+                }
+            }
+            return authenticated;
+        }
         return code switch
         {
             800 => new(OnlineProviderAuthState.Expired),
             801 => new(OnlineProviderAuthState.WaitingForScan),
             802 => new(OnlineProviderAuthState.Scanned),
-            803 => CreateAuthenticatedResult(json.RootElement, response),
             _ => new(OnlineProviderAuthState.Failed, StatusMessage: "Login service is temporarily unavailable."),
         };
     }
 
     public async Task<bool> ValidateSessionAsync(
+        OnlineProviderSession session,
+        CancellationToken cancellationToken) =>
+        (await ValidateSessionWithProfileAsync(session, cancellationToken).ConfigureAwait(false)).IsValid;
+
+    public async Task<AdapterSessionValidation> ValidateSessionWithProfileAsync(
         OnlineProviderSession session,
         CancellationToken cancellationToken)
     {
@@ -801,7 +845,7 @@ internal sealed class NeteaseQrLoginAdapter(HttpClient httpClient, Func<DateTime
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            return false;
+            return new(false);
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -809,10 +853,11 @@ internal sealed class NeteaseQrLoginAdapter(HttpClient httpClient, Func<DateTime
         var root = json.RootElement;
         if (TryGetInt32(root, "code") != 200)
         {
-            return false;
+            return new(false);
         }
 
-        return IsNonNullObject(root, "account") || IsNonNullObject(root, "profile");
+        return new(IsNonNullObject(root, "account") || IsNonNullObject(root, "profile"),
+            ReadProfileString(root, "nickname"), ReadProfileString(root, "avatarUrl"));
     }
 
     public async Task<IReadOnlyDictionary<string, string>?> RecoverSessionAsync(
@@ -868,7 +913,16 @@ internal sealed class NeteaseQrLoginAdapter(HttpClient httpClient, Func<DateTime
 
         return !CookieUtilities.HasNeteaseAuthenticationCookie(cookies)
             ? new(OnlineProviderAuthState.Failed, StatusMessage: "Login could not be verified.")
-            : new(OnlineProviderAuthState.Authenticated, cookies);
+            : new(OnlineProviderAuthState.Authenticated, cookies,
+                ReadProfileString(root, "nickname"), ReadProfileString(root, "avatarUrl"));
+    }
+
+    private static string? ReadProfileString(JsonElement root, string propertyName)
+    {
+        var container = root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+            ? data : root;
+        return container.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.Object
+            ? TryGetString(profile, propertyName) : null;
     }
 
     private static int TryGetInt32(JsonElement element, string propertyName)

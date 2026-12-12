@@ -1,0 +1,40 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:PrismWave.Avalonia.Infrastructure"
+             x:Class="PrismWave.Avalonia.Views.Dialogs.LyricsSearchDialog">
+  <Grid Width="500" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBox x:Name="QueryBox"
+               Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LyricsSearchPlaceholder}"
+               KeyDown="QueryBox_KeyDown" />
+      <Button Grid.Column="1" x:Name="SearchButton"
+              Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ActionSearch}"
+              Click="SearchButton_Click" />
+    </Grid>
+    <TextBlock Grid.Row="1" x:Name="StatusText" Classes="caption"
+               TextWrapping="Wrap" MinHeight="18" />
+    <ListBox Grid.Row="2" x:Name="ResultsList" MinHeight="320" MaxHeight="430"
+             SelectionMode="Single"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             SelectionChanged="ResultsList_SelectionChanged">
+      <ListBox.Styles>
+        <Style Selector="ListBoxItem">
+          <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Grid Margin="2,8" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="12" RowSpacing="4">
+            <TextBlock Text="{Binding TrackName}" FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+            <TextBlock Grid.Row="1" Text="{Binding ArtistName}" Classes="caption"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+            <TextBlock Grid.Column="1" Grid.RowSpan="2" Text="{Binding Provider}" Classes="caption"
+                       VerticalAlignment="Center" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>

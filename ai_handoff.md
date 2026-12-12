@@ -1,10 +1,70 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-12-12（代码审查与进程级内存优化；本批次提交代码与交接文档，不发布 Release）
+更新时间：2026-12-12（交互修复、歌曲属性页与 FullPlay 歌词显示完成，最终锚点下移 20px；源码同步 GitHub，不发布安装包）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+## 本次 GitHub 交付（2026-12-12）
+
+本次提交包含上次提交之后的交互/播放行高亮修复、启动动画、在线解析与账户资料修复、原生右键菜单和独立歌曲属性页，以及 FullPlay 歌词大小设置、单行横向滚动和最终位置微调。以下各阶段“未提交”是当时状态，以本节交付范围为准。
+
+- 目标：shanbei2033/PrismWave 的 origin/main；不创建 Release、tag 或安装包。
+- 用户最后要求歌词再下移 20px，最终 ActiveLineVerticalOffset 从 76 改为 56 DIP，即相对最初位置上移 56px；点击定位及页面矩阵测试同步更新。
+- 包含 src/、tests/、本次四份 docs/qa 报告及本交接文档。artifacts 的测试截图、TRX、原生探针、备份和诊断数据仅保留本机，认证信息不写入源码、文档或远程 URL。
+- 最终验证：Core 保留本次歌词设置实现后的全量 559/559（位置微调未改 Core）；位置微调后重新执行 Avalonia 全量 277/277，0 失败/跳过；Release 构建 0 警告/错误。四宽度×两种侧栏×三档字号的最终页面证据位于 artifacts/github-handoff-20261212/final-screenshots/，TRX 位于 final-test-results/。暂存内容 diff 检查、凭据模式检查及诊断产物排除检查均通过。
+- 具体提交号与远端推送校验结果由本次最终交付消息提供；此文档随源码提交，避免为嵌入自身提交号再生成额外提交。
+
+---
+
+## 最新接手重点：2026-12-12 FullPlay 歌词显示
+
+用户要求歌词更大、歌词设置中可调大小、长行不换行而随播放横向显示，以及当前行上移约 70–80px。已完成，详见 [歌词显示 QA](docs/qa/2026-12-12-lyrics-display.md)。
+
+- FullPlay 默认 48px；设置 → 歌词 → 歌词显示大小，32–72px，保存并立即生效，退出重进恢复。SettingsSnapshot 新字段放在尾部，兼容旧 JSON。
+- LyricsStage 在 FullPlay 启用 SingleLine、最终 56 DIP 上移（用户要求在 76px 版本下移 20px）；点击命中同步偏移。通用舞台默认仍为 42px 和原换行行为。
+- 长行按照播放/逐字进度水平移动，暂停保持、跳转重算，短行不动；所有绘制层一起移动。MaxTextWidth 必须用 PositiveInfinity，0 在当前 Avalonia 实测产生空布局，不要按 XML 注释改回 0。
+- 本轮全量 Core 559/559、Avalonia 277/277；Release 0 警告/错误，diff 检查通过。四种宽度 × 两种侧栏状态 × 三档字号的 FullPlay 和对应设置页渲染证据位于 artifacts/lyrics-display-20261212/。未使用 computer-use，未提交/推送/发布。
+
+---
+
+## 最新接手重点：2026-12-12 原生菜单不可见根因
+
+用户反馈前轮修复后仍看不到右键菜单。已用生产 App 主题和 Windows 原生窗口复现真正根因：FluentAvaloniaTheme 不提供 Avalonia ContextMenu/MenuItem 模板，IsOpen=true 但 Template=null、尺寸为零。之前 TestApp 加载 FluentTheme 掩盖问题。详见 [原生菜单修复报告](docs/qa/2026-12-12-native-context-menu-fix.md)。
+
+- TrackContextMenu.Build 局部加载 FluentTheme，为菜单及子菜单提供模板；不要删除这行，也不要仅以 IsOpen 验证菜单可见。
+- TrackContextInput 直接接收 Tunnel 右键按下/释放，释放后 Input 优先级打开；不再依赖 Control 在未处理释放时才合成的 ContextRequested。保留键盘、长按、空白忽略和不改变播放状态。
+- 生产主题缺失回归已做失败基线复现；原生 Windows 消息路径验证曲库/搜索弹出实际非零 PopupRoot，并原生点击进入正确歌曲属性。原生子菜单程序化展开验证尺寸；悬停由 Headless 覆盖。
+- 本轮 Avalonia 266/266，Release 构建 0 警告/0 错误，diff 检查通过；Core 未修改、未重跑。证据 artifacts/context-menu-native-fix-20261212/。仍未提交/推送/发布，未使用 computer-use。
+
+---
+
+## 最新接手重点：2026-12-12 右键菜单与属性页
+
+用户澄清右键直接显示“添加到我最爱的 / 我的歌单 / 添加到库 / 属性”，仅“我的歌单”展开子菜单；属性进入独立页面并返回原列表。已实现，仍未提交或发布。详见 [本轮 QA](docs/qa/2026-12-12-context-menu-properties.md)。
+
+- TrackContextInput 统一普通歌曲列表、虚拟搜索与队列右键；使用 Bubble 的 ContextRequested，按指针命中歌曲，键盘请求允许聚焦/选中项，空白不使用旧选中项；右键不触发播放或改变播放行高亮。原 TrackListInteraction 仅保留播放输入并委托菜单处理。
+- 新增 TrackProperties 路由、ShellViewModel.ShowTrackProperties(TrackModel)/PropertiesTrack、只读 TrackPropertiesViewModel/Page，替换旧属性弹窗。展示实际目标歌曲的封面与十一项元数据，未知显示“未知”，长路径换行、文本可复制。
+- Shell 临时保留原页实例、滚动、焦点、队列及沉浸页，返回恢复；属性中开播放器再返回保留原目标。主导航离开或 Shell 卸载清理临时引用。
+- 新增 Avalonia 26 项及 Core 2 项；最终 Core 553/553、Avalonia 264/264，合计 817/817；Release 构建 0 警告/0 错误，diff 检查通过。实际生产菜单回调和隔离服务覆盖十类界面，属性页验证四宽度×侧栏两态。证据 artifacts/context-menu-properties-20261212/，仅本机保留。
+- 全程未使用 computer-use；Headless 测试与渲染检查已完成，原生 Windows 右键弹出效果留给启动后的 Debug 应用手动验收。下文 782/752 等测试数量为此前阶段记录。
+
+---
+
+## 最新接手重点：2026-12-12 交互修复与启动动画
+
+用户要求派出 8 个子代理修复 8 项问题，主代理负责启动动画和统一验证；全程禁止 computer-use，完成后启动当前 Debug 应用供用户手动检查。详情见 [本轮 QA 报告](docs/qa/2026-12-12-interaction-startup-fixes.md)。
+
+- 修复库、收藏、专辑/歌手详情与歌单的播放高亮：按用户最后澄清，使用整行背景与左侧指示条，歌名保持正常颜色。PlaybackRowSelection 同步当前播放与列表选中项，同时匹配 ID 与稳定 Path，适配 occurrence ID、列表重建及停止清除。
+- FullPlay 进度与音量未填充轨道底色改为局部 #40FFFFFF；移除窗口左上角 logo/文字，侧栏品牌改为 PrismWave，保留系统按钮和拖动功能。
+- 封面搜索固定卡片与文本行尺寸，长标题/艺人/来源单行省略；歌词搜索改为与封面相同的居中 ContentDialog，自动填当前歌名，取消/切歌丢弃旧请求。
+- 在线解析取消跨来源三个候选的饥饿问题，维持每源最多两个、4 秒候选超时与 12 秒总预算；失败 pinned 候选排除在重试之外。真实生产解析/原生播放 smoke 已验证一首完整在线流，源端付费限制仍然存在，未量化整体成功率。
+- 网易云 QR 成功补取公开 profile，恢复会话保留昵称/头像，设置页绑定真实头像；尚未真实重新扫码验证。
+- StartupIntro：Prism 左入、Wave 上入、中心合字后整体右出，约 1.6 秒；帧驱动 Transform，无逐帧布局。MainWindow 在动画完成后创建 Shell，启动更新检查随后执行，避免主页创建干扰运动。尊重动效关闭偏好；只播一次，退出停止回调。
+- 验证：Core 551/551、Avalonia 231/231，共 782 项；最终启动时序调整后定向 17 项再次通过。生产 App/MainWindow/Shell Headless 四宽度×侧栏两态×Shell/FullPlay 共 16 变体通过。Release 构建 0 警告/0 错误。原生窗口与 Headless 分帧证据留在 artifacts/bugfix-20261212/，不提交诊断产物。
+- 2026-12-12 续接验证：修复 PlaybackRowSelection 的 Avalonia 属性取值编译错误；歌曲交互 14/14（含四宽度×侧栏两态），Avalonia 全量 238/238，Release 构建 0 警告/0 错误。证据 artifacts/row-highlight-correction/。Core 本次未修改，未重跑其全量。
+- 当前为工作区改动，尚未提交/推送/发布；下文 752 项及先前“本批次提交”描述属于上一轮已提交的历史。
 
 ---
 

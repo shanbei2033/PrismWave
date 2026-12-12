@@ -11,6 +11,7 @@ namespace PrismWave.Avalonia;
 public partial class MainWindow : Window
 {
     private readonly CancellationTokenSource _windowLifetime = new();
+    private readonly TaskCompletionSource _startupReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public MainWindow() : this([]) { }
 
     public MainWindow(string[] args)
@@ -20,9 +21,17 @@ public partial class MainWindow : Window
         Width = launchSize.Width;
         Height = launchSize.Height;
         StartupLog.Write($"[Avalonia] window launch size: {launchSize.Width}x{launchSize.Height}");
+        // Building and shaping the homepage while the wordmark moves can block the
+        // UI thread. Prepare the real shell only after the launch sequence finishes.
+        LaunchIntro.Completed += (_, _) =>
+        {
+            ShellHost.Content ??= new Views.Shell.ShellPage();
+            _startupReady.TrySetResult();
+        };
         Opened += MainWindow_Opened;
         Closed += (_, _) =>
         {
+            LaunchIntro.Stop();
             _windowLifetime.Cancel();
             _windowLifetime.Dispose();
             App.Services.Settings.PropertyChanged -= Settings_PropertyChanged;
@@ -33,10 +42,12 @@ public partial class MainWindow : Window
     {
         ClampToWorkArea();
         UpdateWindowChrome();
+        LaunchIntro.Start();
         App.Services.Settings.PropertyChanged += Settings_PropertyChanged;
         try
         {
             // Let the first interactive frame settle; the network request never blocks startup.
+            await _startupReady.Task.WaitAsync(_windowLifetime.Token);
             await Task.Delay(900, _windowLifetime.Token);
             await App.Services.About.CheckAtStartupAsync(_windowLifetime.Token);
         }

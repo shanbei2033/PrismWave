@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Infrastructure;
@@ -22,7 +23,14 @@ public partial class ShellPage : UserControl
     private Control? _queueFocusReturnTarget;
     private int _queueFocusRevision;
     private readonly Dictionary<string, Control> _pageCache = new(StringComparer.Ordinal);
-    private ShellViewModel Shell => App.Services.Shell;
+    private readonly ShellViewModel _shell;
+    private readonly Func<string, Control> _createPage;
+    private ShellViewModel Shell => _shell;
+    private string _displayedRoute = "";
+    private PropertyReturnState? _propertiesReturn;
+    private sealed record PropertyReturnState(string Route, Control? Page, Control? Immersive,
+        bool QueueOpen, Control? Focus, (ScrollViewer View, Vector Offset)[] Scrolls);
+
 
     /// <summary>
     /// 固定主路由的页面实例缓存：页面仅是视图（VM 为启动单例），缓存后切换页面免 XAML 重实例化。
@@ -31,8 +39,12 @@ public partial class ShellPage : UserControl
     private static bool IsCacheableRoute(string route) =>
         route is "Home" or "Search" or "Library" or "Albums" or "Artists" or "Favorites" or "Settings";
 
-    public ShellPage()
+    public ShellPage() : this(App.Services.Shell, RoutePageFactory.Create) { }
+
+    internal ShellPage(ShellViewModel shell, Func<string, Control> createPage)
     {
+        _shell = shell;
+        _createPage = createPage;
         StartupLog.Write("[Avalonia] ShellPage constructor");
         InitializeComponent();
         DataContext = Shell;
@@ -62,6 +74,7 @@ public partial class ShellPage : UserControl
             topLevel.KeyDown += TopLevel_KeyDown;
         }
 
+        _displayedRoute = Shell.SelectedRoute;
         SyncSelection(Shell.SelectedRoute);
         ShowRoute(Shell.SelectedRoute);
         StartupLog.Write($"[Avalonia] shell initial route: {Shell.SelectedRoute}");
@@ -87,6 +100,7 @@ public partial class ShellPage : UserControl
         PlaybackQueuePane.CloseRequested -= QueuePane_CloseRequested;
         ++_queueFocusRevision;
         _queueFocusReturnTarget = null;
+        _propertiesReturn = null;
 
         if (TopLevel.GetTopLevel(this) is { } topLevel)
         {
@@ -96,6 +110,13 @@ public partial class ShellPage : UserControl
 
     private void TopLevel_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && Shell.SelectedRoute == "TrackProperties")
+        {
+            Shell.GoBackCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && FullPlayOverlay.IsExpanded)
         {
             Shell.GoBackCommand.Execute(null);
@@ -130,6 +151,46 @@ public partial class ShellPage : UserControl
 
     private void Shell_NavigationRequested(object? sender, ShellNavigationRequest request)
     {
+        if (request.Route == "TrackProperties")
+        {
+            _propertiesReturn ??= CapturePropertiesReturn();
+            Shell.CloseQueuePaneCommand.Execute(null);
+            HideFullPlay();
+            ShowRoute(request.Route);
+            _displayedRoute = request.Route;
+            SyncSelection(_propertiesReturn.Route);
+            return;
+        }
+
+        if (_propertiesReturn is { } saved)
+        {
+            if (request.Kind == ShellNavigationKind.Primary)
+                _propertiesReturn = null;
+            if (request.Kind == ShellNavigationKind.Back && request.Route == saved.Route)
+            {
+                _propertiesReturn = null;
+                ContentHost.Content = saved.Page;
+                if (saved.Immersive is not null)
+                    ShowImmersive(FullPlayOverlay, FullPlayHost, saved.Immersive);
+                else HideFullPlay();
+                _displayedRoute = request.Route;
+                SyncSelection(request.Route);
+                if (saved.QueueOpen && !Shell.IsQueuePaneOpen) Shell.ToggleQueuePaneCommand.Execute(null);
+                Dispatcher.UIThread.Post(() => {
+                    if (!_isShellLoaded || _displayedRoute != saved.Route) return;
+                    UpdateLayout();
+                    if (saved.Focus is { IsEffectivelyVisible: true, IsEnabled: true }) saved.Focus.Focus();
+                    foreach (var (view, offset) in saved.Scrolls) view.Offset = offset;
+                    Dispatcher.UIThread.Post(() => {
+                        if (!_isShellLoaded || _displayedRoute != saved.Route) return;
+                        foreach (var (view, offset) in saved.Scrolls) view.Offset = offset;
+                    }, DispatcherPriority.Background);
+                }, DispatcherPriority.Loaded);
+                return;
+            }
+        }
+
+        _displayedRoute = request.Route;
         SyncSelection(request.Route);
         if (request.Route is "FullPlay" or "Hits")
         {
@@ -141,8 +202,19 @@ public partial class ShellPage : UserControl
         ShowRoute(request.Route);
     }
 
+    private PropertyReturnState CapturePropertiesReturn()
+    {
+        var page = ContentHost.Content;
+        var immersive = FullPlayOverlay.IsExpanded ? FullPlayHost.Content : null;
+        var scrolls = new[] { page, immersive, PlaybackQueuePane }.Where(control => control is not null)
+            .SelectMany(control => control!.GetVisualDescendants().Prepend(control!)).OfType<ScrollViewer>()
+            .Select(view => (view, view.Offset)).ToArray();
+        return new(_displayedRoute, page, immersive, Shell.IsQueuePaneOpen,
+            TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control, scrolls);
+    }
+
     private void ShowImmersive(string route) => ShowImmersive(FullPlayOverlay, FullPlayHost,
-        route == "Hits" ? new Views.Hits.HitsStatusPage() : new Views.Player.FullPlayPage());
+        _createPage(route));
 
     internal static void ShowImmersive(AnimatedReveal overlay, PageTransitionHost host, Control page)
     {
@@ -226,7 +298,7 @@ public partial class ShellPage : UserControl
 
         if (!_pageCache.TryGetValue(route, out var page))
         {
-            page = RoutePageFactory.Create(route);
+            page = _createPage(route);
             if (IsCacheableRoute(route))
             {
                 _pageCache[route] = page;

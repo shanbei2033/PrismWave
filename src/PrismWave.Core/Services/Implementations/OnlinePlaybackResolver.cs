@@ -117,10 +117,17 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
             }
         }
 
+        // The pinned source was already attempted above. Do not spend another
+        // provider candidate slot on the same unavailable track in the fallback.
+        var fallbackExclusions = pinnedCandidateKey is null
+            ? exclusions
+            : new OnlinePlaybackExclusions(
+                exclusions.CandidateKeys.Append(pinnedCandidateKey),
+                exclusions.NormalizedPlaybackUrls);
         var fallback = await _providerService.SearchAndResolveAsync(
             track,
             descriptor.Provider,
-            exclusions,
+            fallbackExclusions,
             attempt,
             cancellationToken);
         StartupLog.Write(

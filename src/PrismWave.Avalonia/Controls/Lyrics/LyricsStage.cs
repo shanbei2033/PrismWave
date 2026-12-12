@@ -28,6 +28,18 @@ public sealed class LyricsManualBrowseChangedEventArgs(bool isManualBrowsing) : 
 /// </summary>
 public sealed class LyricsStage : Panel
 {
+    public static readonly StyledProperty<double> LyricFontSizeProperty =
+        AvaloniaProperty.Register<LyricsStage, double>(nameof(LyricFontSize), 42,
+            coerce: (_, value) => LyricsDisplayDefaults.NormalizeFontSize(value));
+    public static readonly StyledProperty<bool> SingleLineProperty =
+        AvaloniaProperty.Register<LyricsStage, bool>(nameof(SingleLine));
+    public static readonly StyledProperty<double> ActiveLineVerticalOffsetProperty =
+        AvaloniaProperty.Register<LyricsStage, double>(nameof(ActiveLineVerticalOffset));
+    public double LyricFontSize { get => GetValue(LyricFontSizeProperty); set => SetValue(LyricFontSizeProperty, value); }
+    public bool SingleLine { get => GetValue(SingleLineProperty); set => SetValue(SingleLineProperty, value); }
+    public double ActiveLineVerticalOffset { get => GetValue(ActiveLineVerticalOffsetProperty); set => SetValue(ActiveLineVerticalOffsetProperty, value); }
+    private double AnchorOffset => Math.Clamp(ActiveLineVerticalOffset, 0, Math.Max(0, Bounds.Height / 2 - LyricFontSize));
+
     public static readonly StyledProperty<bool> InactiveLineBlurEnabledProperty =
         AvaloniaProperty.Register<LyricsStage, bool>(nameof(InactiveLineBlurEnabled), true);
 
@@ -40,7 +52,13 @@ public sealed class LyricsStage : Panel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == InactiveLineBlurEnabledProperty) UpdateVisuals();
+        if (change.Property == LyricFontSizeProperty || change.Property == SingleLineProperty)
+        {
+            _layoutWidth = -1;
+            RebuildLayoutCache();
+            InvalidateMeasure();
+        }
+        if (change.Property == InactiveLineBlurEnabledProperty || change.Property == ActiveLineVerticalOffsetProperty) UpdateVisuals();
     }
 
     private const double HorizontalPadding = 28d;
@@ -71,6 +89,7 @@ public sealed class LyricsStage : Panel
     public LyricsStage()
     {
         Focusable = false;
+        ClipToBounds = true;
         // Background 为 null 的 Panel 不参与命中测试，滚轮/拖动/点击事件会穿透到宿主 Grid；
         // 对齐 WinUI 版根节点 <Grid Background="Transparent">，必须显式设透明刷。
         Background = Brushes.Transparent;
@@ -187,7 +206,7 @@ public sealed class LyricsStage : Panel
         }
 
         var viewportHeight = Math.Max(1, Bounds.Height);
-        var range = _scene.GetVisibleRange(viewportHeight);
+        var range = _scene.GetVisibleRange(viewportHeight + AnchorOffset * 2);
         range.End = Math.Min(range.End, _presenters.Count);
         for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
         {
@@ -200,7 +219,7 @@ public sealed class LyricsStage : Panel
 
             var presenter = _presenters[index];
             var bounds = _scene.GetLineBounds(index);
-            var centerY = (viewportHeight / 2) + (bounds.Center - _scene.ScrollOffset);
+            var centerY = (viewportHeight / 2) - AnchorOffset + (bounds.Center - _scene.ScrollOffset);
             var visual = _scene.GetLineVisualState(index);
             var visibleHalfHeight = (bounds.Height * visual.Scale / 2) + 32;
             if (centerY + visibleHalfHeight < 0 || centerY - visibleHalfHeight > viewportHeight)
@@ -216,7 +235,9 @@ public sealed class LyricsStage : Panel
                 visual.Opacity,
                 InactiveLineBlurEnabled ? visual.BlurAmount : 0,
                 visual.KaraokeProgress,
-                visual.Activation);
+                visual.Activation,
+                SingleLine ? HorizontalScrollOffset(_layoutCache[index].Width, _layoutWidth, visual.Scale,
+                    visual.KaraokeProgress, visual.Activation) : 0);
         }
     }
 
@@ -239,6 +260,7 @@ public sealed class LyricsStage : Panel
         for (var index = 0; index < _lyrics.Count; index++)
         {
             var text = _lyrics[index].Text ?? string.Empty;
+            if (SingleLine) text = text.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Replace('\u2028', ' ').Replace('\u2029', ' ');
             var baseText = CreateFormattedText(text, layoutWidth, BaseBrush);
             var contentHeight = baseText.Height;
             var height = Math.Max(MinimumLineHeight, contentHeight + 4);
@@ -275,18 +297,27 @@ public sealed class LyricsStage : Panel
         }
     }
 
-    private static FormattedText CreateFormattedText(string text, double layoutWidth, IBrush brush)
+    private FormattedText CreateFormattedText(string text, double layoutWidth, IBrush brush)
     {
         var formatted = new FormattedText(
             text,
             CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight,
             LineTypeface,
-            LyricsSceneController.CurrentFontSize,
+            LyricFontSize,
             brush);
-        formatted.MaxTextWidth = layoutWidth;
+        // Use infinity explicitly: Avalonia 11.3 produces an empty layout for width 0.
+        formatted.MaxTextWidth = SingleLine ? double.PositiveInfinity : layoutWidth;
         formatted.TextAlignment = TextAlignment.Left;
         return formatted;
+    }
+
+    internal static double HorizontalScrollOffset(double textWidth, double viewportWidth, double scale, double progress, double activation)
+    {
+        var overflow = Math.Max(0, textWidth - viewportWidth / Math.Max(0.01, scale));
+        // Give the first words time to settle, then expose the tail before the next line.
+        var travel = Math.Clamp((progress - 0.10) / 0.80, 0, 1);
+        return overflow * travel * Math.Clamp(activation, 0, 1);
     }
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -358,7 +389,7 @@ public sealed class LyricsStage : Panel
         if (!wasDrag)
         {
             var position = e.GetPosition(this);
-            var lineIndex = _scene.HitTest(position.Y, Bounds.Height);
+            var lineIndex = _scene.HitTest(position.Y + AnchorOffset, Bounds.Height);
             if (lineIndex >= 0)
             {
                 LyricInvoked?.Invoke(this, new LyricsLineInvokedEventArgs(lineIndex));

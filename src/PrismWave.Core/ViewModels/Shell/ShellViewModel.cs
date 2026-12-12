@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Infrastructure.Navigation;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Player;
@@ -15,6 +16,7 @@ public sealed partial class ShellViewModel : ObservableObject
         "AlbumDetail",
         "LocalAlbumDetail",
         "ArtistDetail",
+        "TrackProperties",
         "TopPlaylist"
     };
     private readonly Stack<string> _backStack = new();
@@ -41,6 +43,20 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     public PlaybackViewModel Playback { get; }
+    public TrackModel? PropertiesTrack { get; private set; }
+
+    public void ShowTrackProperties(TrackModel track)
+    {
+        PropertiesTrack = track;
+        OnPropertyChanged(nameof(PropertiesTrack));
+        if (SelectedRoute == "TrackProperties")
+        {
+            NavigationRequested?.Invoke(this, new ShellNavigationRequest("TrackProperties", ShellNavigationKind.Nested));
+            return;
+        }
+        Navigate("TrackProperties");
+    }
+
     public int FolderCount => _libraryService.Folders.Count;
     public int TrackCount => _libraryService.Tracks.Count;
     public int FavoriteCount => _libraryService.Favorites.Count;
@@ -214,5 +230,10 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         SelectedRoute = route;
         NavigationRequested?.Invoke(this, new ShellNavigationRequest(route, kind));
+        if (route != "TrackProperties" && !_backStack.Contains("TrackProperties"))
+        {
+            PropertiesTrack = null;
+            OnPropertyChanged(nameof(PropertiesTrack));
+        }
     }
 }

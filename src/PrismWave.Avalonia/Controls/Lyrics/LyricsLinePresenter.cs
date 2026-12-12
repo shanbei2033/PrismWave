@@ -40,6 +40,7 @@ public sealed class LyricsLinePresenter : Control
     private double _blurMix;
     private double _karaokeProgress;
     private double _activation;
+    private double _horizontalOffset;
     private string _text = string.Empty;
     private LyricsKaraokeReveal? _karaokeReveal;
 
@@ -110,7 +111,8 @@ public sealed class LyricsLinePresenter : Control
         double opacity,
         double blurAmount,
         double karaokeProgress,
-        double activation)
+        double activation,
+        double horizontalOffset = 0)
     {
         // Avalonia Matrix 为行向量约定（p' = p*M1*M2，M1 先作用），关于锚点 (0, LineHeight/2) 缩放：
         // T(0,-a) × S × T(0,+a)，再并上位移。顺序写反会把内容拉向原点。
@@ -131,6 +133,8 @@ public sealed class LyricsLinePresenter : Control
 
         contentChanged |= previousBlur != _blurMix || _karaokeProgress != karaokeProgress || _activation != activation;
         _karaokeProgress = karaokeProgress;
+        contentChanged |= _horizontalOffset != horizontalOffset;
+        _horizontalOffset = horizontalOffset;
         _activation = activation;
         if (contentChanged) InvalidateVisual();
     }
@@ -148,6 +152,7 @@ public sealed class LyricsLinePresenter : Control
             return;
         }
 
+        using var horizontal = context.PushTransform(Matrix.CreateTranslation(-_horizontalOffset, 0));
         if (_blurMix <= 0.001)
         {
             DrawSharp(context, 1);

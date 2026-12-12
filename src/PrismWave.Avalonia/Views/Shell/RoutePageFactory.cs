@@ -17,6 +17,8 @@ public static class RoutePageFactory
     {
         return route switch
         {
+            "TrackProperties" => new TrackPropertiesPage(),
+            "FullPlay" => new Views.Player.FullPlayPage(),
             "Library" => new LibraryPage(),
             "Albums" => new AlbumsPage(),
             "Artists" => new ArtistsPage(),

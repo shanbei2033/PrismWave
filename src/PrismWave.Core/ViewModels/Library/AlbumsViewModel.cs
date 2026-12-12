@@ -14,6 +14,7 @@ public sealed partial class AlbumsViewModel : ObservableObject
     private AlbumModel? _selectedAlbum;
     private string _searchQuery = string.Empty;
     private string? _currentTrackId;
+    private string? _currentTrackPath;
 
     public AlbumsViewModel(ILibraryService libraryService, IPlaybackService playbackService)
     {
@@ -22,6 +23,7 @@ public sealed partial class AlbumsViewModel : ObservableObject
         _libraryService.LibraryChanged += (_, _) => Refresh();
         _playbackService.StateChanged += (_, _) => RefreshPlaybackState();
         Refresh();
+        RefreshPlaybackState();
     }
 
     public ObservableCollection<AlbumModel> Albums { get; } = new();
@@ -56,6 +58,12 @@ public sealed partial class AlbumsViewModel : ObservableObject
 
     public bool HasSelection => SelectedAlbum is not null;
     public bool IsEmpty => FilteredAlbums.Count == 0;
+    public string? CurrentTrackPath
+    {
+        get => _currentTrackPath;
+        private set => SetProperty(ref _currentTrackPath, value);
+    }
+
     public string? CurrentTrackId
     {
         get => _currentTrackId;
@@ -184,6 +192,7 @@ public sealed partial class AlbumsViewModel : ObservableObject
 
     private void RefreshPlaybackState()
     {
+        CurrentTrackPath = _playbackService.CurrentTrack?.Path;
         var trackId = _playbackService.CurrentTrack?.Id;
         if (!string.Equals(CurrentTrackId, trackId, StringComparison.Ordinal))
         {

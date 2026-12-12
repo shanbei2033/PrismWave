@@ -38,6 +38,9 @@
           x:Name="FavoriteTracksList"
           ItemsSource="{Binding VisibleTracks}"
           SelectionMode="Single"
+          infra:PlaybackRowSelection.Enabled="True"
+          infra:PlaybackRowSelection.CurrentId="{Binding CurrentTrackId}"
+          infra:PlaybackRowSelection.CurrentPath="{Binding CurrentTrackPath}"
           Background="Transparent">
         <ListBox.ItemTemplate>
           <DataTemplate>

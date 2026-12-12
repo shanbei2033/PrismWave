@@ -7,6 +7,10 @@
              x:Class="PrismWave.Avalonia.Views.Player.FullPlayPage"
              PointerMoved="FullPlayPage_PointerMoved" PointerExited="FullPlayPage_PointerExited">
   <UserControl.Styles>
+    <!-- Let the artwork show through a soft rail instead of an opaque dark stripe. -->
+    <Style Selector="Slider.filledProgress">
+      <Setter Property="Background" Value="#40FFFFFF" />
+    </Style>
     <Style Selector="Button.fullPlayBack /template/ media|RoundedSurface#ButtonSurface">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -103,6 +107,7 @@
       <!-- 右列：歌词舞台 -->
       <Grid Grid.Column="1">
         <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="False"
+                            SingleLine="True" LyricFontSize="48" ActiveLineVerticalOffset="56"
                             LyricInvoked="LyricsStage_LyricInvoked"
                             ManualBrowseChanged="LyricsStage_ManualBrowseChanged" />
         <StackPanel MaxWidth="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14"
@@ -133,30 +138,6 @@
           <Button Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8"
                   x:Name="LyricsSearchToolButton" Click="SearchLyricsButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchOnlineLyrics}">
             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            <Button.Flyout>
-              <Flyout Placement="LeftEdgeAlignedBottom">
-                <Grid Width="320" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10" MinHeight="380">
-                  <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchOnlineLyrics}" Classes="sectionTitle" />
-                  <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox x:Name="LyricsSearchInput" Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LyricsSearchPlaceholder}" KeyDown="LyricsSearchInput_KeyDown" />
-                    <Button Grid.Column="1" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchTitle}" Click="LyricsSearchRunButton_Click" />
-                  </Grid>
-                  <TextBlock x:Name="LyricsSearchStatusText" Grid.Row="2" Classes="caption" TextWrapping="Wrap" IsVisible="False" />
-                  <ListBox Grid.Row="3" x:Name="LyricsSearchResults" SelectionMode="Single"
-                           ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="LyricsSearchResults_SelectionChanged">
-                    <ListBox.ItemTemplate>
-                      <DataTemplate>
-                        <StackPanel Margin="2,6" Spacing="2">
-                          <TextBlock Text="{Binding TrackName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                          <TextBlock Text="{Binding ArtistName}" Classes="caption" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                          <TextBlock Text="{Binding Provider}" Classes="caption" Opacity="0.7" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ListBox.ItemTemplate>
-                  </ListBox>
-                </Grid>
-              </Flyout>
-            </Button.Flyout>
           </Button>
           <Button Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AdjustLyricsOffset}"
                   x:Name="LyricsOffsetToolButton">

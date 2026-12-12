@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
@@ -19,6 +18,7 @@ using PrismWave.Avalonia.Controls.Playback;
 using PrismWave.Avalonia.Views.Dialogs;
 using PrismWave_WinUI.Infrastructure.Lyrics;
 using PrismWave_WinUI.Models;
+using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Player;
 
 namespace PrismWave.Avalonia.Views.Player;
@@ -38,7 +38,6 @@ public sealed partial class FullPlayPage : UserControl
         @"^[+-]?\d+(?:\.\d?)?$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private readonly ObservableCollection<LyricsSearchResultModel> _lyricsSearchResults = new();
     private readonly ScaleTransform _coverScale = new() { ScaleX = 1, ScaleY = 1 };
     private Border? _coverBorder;
     private DispatcherTimer? _lyricsReturnTimer;
@@ -46,27 +45,30 @@ public sealed partial class FullPlayPage : UserControl
     private bool _lyricsRefreshScheduled;
     private bool _areLyricsToolsExpanded;
     private bool _isCoverSearchDialogOpen;
+    private global::FluentAvalonia.UI.Controls.ContentDialog? _lyricsSearchDialog;
     private bool _isPointerNearLyricsTools;
     private bool _lyricsToolsKeyboardActive;
     private readonly DispatcherTimer _lyricsToolsHideTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _isFullPlayQueueOpen;
-    private Flyout? LyricsSearchFlyout => LyricsSearchToolButton.Flyout as Flyout;
     private Flyout? LyricsOffsetFlyout => LyricsOffsetToolButton.Flyout as Flyout;
     private readonly PlaybackViewModel _viewModel;
     private PlaybackViewModel ViewModel => _viewModel;
 
-    public FullPlayPage() : this(App.Services.Playback) { }
+    private readonly ISettingsService? _lyricsSettings;
 
-    internal FullPlayPage(PlaybackViewModel viewModel)
+    public FullPlayPage() : this(App.Services.Playback, App.Services.SettingsService) { }
+
+    internal FullPlayPage(PlaybackViewModel viewModel, ISettingsService? lyricsSettings = null)
     {
         _viewModel = viewModel;
+        _lyricsSettings = lyricsSettings;
         InitializeComponent();
         DataContext = ViewModel;
         Loaded += FullPlayPage_Loaded;
         Unloaded += FullPlayPage_Unloaded;
         _lyricsToolsHideTimer.Tick += LyricsToolsHideTimer_Tick;
         AddHandler(KeyDownEvent, FullPlayQueue_KeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
-        foreach (var flyout in new[] { LyricsSearchFlyout, LyricsOffsetFlyout })
+        foreach (var flyout in new[] { LyricsOffsetFlyout })
         {
             if (flyout is null) continue;
             flyout.Opened += LyricsToolFlyout_Opened;
@@ -111,6 +113,8 @@ public sealed partial class FullPlayPage : UserControl
 
     private void FullPlayPage_Loaded(object? sender, RoutedEventArgs e)
     {
+        ApplyLyricsDisplaySettings();
+        if (_lyricsSettings is not null) _lyricsSettings.SettingsChanged += LyricsSettings_Changed;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.Lyrics.CollectionChanged += Lyrics_CollectionChanged;
         MotionPreferences.Changed += CoverMotionPreferences_Changed;
@@ -146,6 +150,7 @@ public sealed partial class FullPlayPage : UserControl
 
     private void FullPlayPage_Unloaded(object? sender, RoutedEventArgs e)
     {
+        _lyricsSearchDialog?.Hide();
         _lyricsToolsHideTimer.Stop();
         _isPointerNearLyricsTools = false;
         _lyricsToolsKeyboardActive = false;
@@ -153,6 +158,7 @@ public sealed partial class FullPlayPage : UserControl
         LyricsToolsReveal.IsExpanded = false;
         SetFullPlayQueueOpen(false);
         ++_deferredLyricsLoadRevision;
+        if (_lyricsSettings is not null) _lyricsSettings.SettingsChanged -= LyricsSettings_Changed;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.Lyrics.CollectionChanged -= Lyrics_CollectionChanged;
         MotionPreferences.Changed -= CoverMotionPreferences_Changed;
@@ -174,6 +180,15 @@ public sealed partial class FullPlayPage : UserControl
         UpdateCoverScale(ViewModel.IsPlaying);
     }
 
+    private void ApplyLyricsDisplaySettings() => LyricsStageHost.LyricFontSize =
+        LyricsDisplayDefaults.NormalizeFontSize(_lyricsSettings?.Current.LyricsFontSize ?? LyricsDisplayDefaults.FontSize);
+
+    private void LyricsSettings_Changed(object? sender, EventArgs e)
+    {
+        if (Dispatcher.UIThread.CheckAccess()) ApplyLyricsDisplaySettings();
+        else Dispatcher.UIThread.Post(() => { if (IsLoaded) ApplyLyricsDisplaySettings(); });
+    }
+
     private double EffectiveLyricsPosition => Math.Max(
         0,
         ViewModel.PositionSeconds - ViewModel.LyricsOffsetSeconds);
@@ -182,6 +197,8 @@ public sealed partial class FullPlayPage : UserControl
     {
         if (e.PropertyName == nameof(PlaybackViewModel.CurrentTrack))
         {
+            // A search result belongs to the song that opened the dialog.
+            _lyricsSearchDialog?.Hide();
             Dispatcher.UIThread.Post(() =>
             {
                 RefreshLyricsStage(LyricsPositionUpdateKind.TrackChanged);
@@ -400,7 +417,7 @@ public sealed partial class FullPlayPage : UserControl
 
     private bool KeepLyricsToolsVisible => _isPointerNearLyricsTools ||
         (_lyricsToolsKeyboardActive && LyricsToolsReveal.IsKeyboardFocusWithin) ||
-        LyricsSearchFlyout?.IsOpen == true || LyricsOffsetFlyout?.IsOpen == true;
+        _lyricsSearchDialog is not null || LyricsOffsetFlyout?.IsOpen == true;
 
     private void ShowLyricsTools()
     {
@@ -428,7 +445,6 @@ public sealed partial class FullPlayPage : UserControl
         LyricsToolActions.IsExpanded = expanding;
         if (!expanding)
         {
-            LyricsSearchFlyout?.Hide();
             LyricsOffsetFlyout?.Hide();
         }
         LyricsToolsToggleIcon.Text = expanding ? "\uE711" : "\uE713";
@@ -445,78 +461,31 @@ public sealed partial class FullPlayPage : UserControl
 
     private async void SearchLyricsButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.CurrentTrack is null)
+        if (_lyricsSearchDialog is not null || ViewModel.CurrentTrack is null || TopLevel.GetTopLevel(this) is not { } topLevel)
         {
             return;
         }
 
         ShowLyricsTools();
         SetLyricsToolsExpanded(true);
-
-        LyricsSearchFlyout?.ShowAt(LyricsSearchToolButton);
-        await RunLyricsSearchAsync();
-    }
-
-    private async void LyricsSearchRunButton_Click(object? sender, RoutedEventArgs e)
-    {
-        await RunLyricsSearchAsync();
-    }
-
-    private async void LyricsSearchInput_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
+        using var content = new LyricsSearchDialog(ViewModel);
+        var dialog = new global::FluentAvalonia.UI.Controls.ContentDialog
         {
-            e.Handled = true;
-            await RunLyricsSearchAsync();
-        }
-    }
-
-    private async Task RunLyricsSearchAsync()
-    {
-        var query = string.IsNullOrWhiteSpace(LyricsSearchInput.Text)
-            ? ViewModel.CurrentTitle
-            : LyricsSearchInput.Text.Trim();
-        LyricsSearchStatusText.IsVisible = true;
-        LyricsSearchStatusText.Text = "正在搜索…";
+            Title = "搜索歌词",
+            CloseButtonText = "关闭",
+            Content = content
+        };
+        _lyricsSearchDialog = dialog;
+        content.LyricsApplied += (_, _) => dialog.Hide();
         try
         {
-            var results = await ViewModel.SearchOnlineLyricsAsync(query);
-            _lyricsSearchResults.Clear();
-            foreach (var result in results)
-            {
-                _lyricsSearchResults.Add(result);
-            }
-
-            LyricsSearchResults.ItemsSource = _lyricsSearchResults;
-            LyricsSearchStatusText.IsVisible = _lyricsSearchResults.Count == 0;
-            LyricsSearchStatusText.Text = _lyricsSearchResults.Count == 0 ? "未找到匹配的歌词" : string.Empty;
+            await dialog.ShowAsync(topLevel);
         }
-        catch (Exception error)
+        finally
         {
-            LyricsSearchStatusText.IsVisible = true;
-            LyricsSearchStatusText.Text = $"搜索失败：{error.Message}";
+            _lyricsSearchDialog = null;
+            ScheduleLyricsToolsHide();
         }
-    }
-
-    private async void LyricsSearchResults_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (sender is not ListBox list
-            || list.SelectedItem is not LyricsSearchResultModel result)
-        {
-            return;
-        }
-
-        list.SelectedIndex = -1;
-        LyricsSearchStatusText.IsVisible = true;
-        LyricsSearchStatusText.Text = $"正在应用 {result.Provider} 歌词…";
-        var applied = await ViewModel.ApplyLyricsSearchResultAsync(result);
-        if (applied)
-        {
-            LyricsSearchFlyout?.Hide();
-            return;
-        }
-
-        LyricsSearchStatusText.Text = "应用失败，请重试";
     }
 
     private void LyricsOffsetFlyout_Opened(object? sender, EventArgs e)

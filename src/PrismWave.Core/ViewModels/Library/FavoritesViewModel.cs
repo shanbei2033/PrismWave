@@ -13,6 +13,7 @@ public sealed partial class FavoritesViewModel : ObservableObject
     private readonly List<TrackModel> _favorites = [];
     private string _searchQuery = string.Empty;
     private string? _currentTrackId;
+    private string? _currentTrackPath;
 
     public FavoritesViewModel(ILibraryService libraryService, IPlaybackService playbackService)
     {
@@ -36,6 +37,12 @@ public sealed partial class FavoritesViewModel : ObservableObject
                 RefreshVisibleTracks();
             }
         }
+    }
+
+    public string? CurrentTrackPath
+    {
+        get => _currentTrackPath;
+        private set => SetProperty(ref _currentTrackPath, value);
     }
 
     public string? CurrentTrackId
@@ -125,6 +132,7 @@ public sealed partial class FavoritesViewModel : ObservableObject
 
     private void RefreshPlaybackIdentity()
     {
+        CurrentTrackPath = _playbackService.CurrentTrack?.Path;
         var trackId = _playbackService.CurrentTrack?.Id;
         if (!string.Equals(CurrentTrackId, trackId, StringComparison.Ordinal))
         {

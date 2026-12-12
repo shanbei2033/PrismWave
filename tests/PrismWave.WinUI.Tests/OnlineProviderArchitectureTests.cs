@@ -103,7 +103,7 @@ public sealed class OnlineProviderArchitectureTests
     }
 
     [Fact]
-    public async Task ProviderScheduler_AttemptsAtMostThreeDistinctCandidates()
+    public async Task ProviderScheduler_GivesEveryProviderACandidateWithinTheTimeBudget()
     {
         var adapters = Enumerable.Range(0, 5)
             .Select(index => new NullResolutionAdapter($"fake-{index}"))
@@ -125,7 +125,86 @@ public sealed class OnlineProviderArchitectureTests
         var result = await service.SearchAndResolveAsync(track);
 
         Assert.Null(result);
-        Assert.Equal(3, adapters.Sum(adapter => adapter.ResolveCalls));
+        Assert.Equal(5, adapters.Sum(adapter => adapter.ResolveCalls));
+    }
+
+    [Fact]
+    public async Task ProviderScheduler_FastUnavailableProvidersDoNotStarveSlowerHealthyProvider()
+    {
+        var unavailable = Enumerable.Range(0, 3)
+            .Select(index => new NullResolutionAdapter($"fast-{index}"))
+            .ToArray();
+        var healthy = new SearchDelayedAdapter("healthy", ["playable"], "playable");
+        var service = new OnlineProviderService(adapters: unavailable.Cast<IOnlineMusicProviderAdapter>().Append(healthy));
+
+        var result = await service.SearchAndResolveAsync(RequestedTrack());
+
+        Assert.Equal("healthy:playable", result?.CandidateKey);
+        Assert.Equal(3, unavailable.Sum(adapter => adapter.ResolveCalls));
+        Assert.Equal(["playable"], healthy.AttemptedIds);
+    }
+
+    [Fact]
+    public async Task ProviderScheduler_ExcludedCandidatesDoNotConsumeTheTwoCandidateLimit()
+    {
+        var adapter = new SearchDelayedAdapter("fake", ["failed-1", "failed-2", "playable"], "playable");
+        var service = new OnlineProviderService(adapters: [adapter]);
+
+        var result = await service.SearchAndResolveAsync(
+            RequestedTrack(), "fake", new OnlinePlaybackExclusions(["fake:failed-1", "fake:failed-2"]), 2);
+
+        Assert.Equal("fake:playable", result?.CandidateKey);
+        Assert.Equal(["playable"], adapter.AttemptedIds);
+    }
+
+    [Fact]
+    public async Task ProviderScheduler_StillLimitsEachProviderToTwoCandidates()
+    {
+        var adapter = new SearchDelayedAdapter("fake", ["unavailable-1", "unavailable-2", "playable"], "playable");
+        var service = new OnlineProviderService(adapters: [adapter]);
+
+        var result = await service.SearchAndResolveAsync(RequestedTrack());
+
+        Assert.Null(result);
+        Assert.Equal(["unavailable-1", "unavailable-2"], adapter.AttemptedIds);
+    }
+
+    [Fact]
+    public async Task Resolver_DoesNotCountAlreadyFailedPinnedSourceAgainstFallbackCandidates()
+    {
+        var adapter = new SearchDelayedAdapter("fake", ["pinned", "unavailable", "playable"], "playable");
+        var service = new OnlineProviderService(adapters: [adapter]);
+        var resolver = new OnlinePlaybackResolver(service);
+        var track = RequestedTrack() with { Path = "online://fake/pinned", PlaybackUrl = "online://fake/pinned", Provider = "fake" };
+
+        var result = await resolver.ResolveAsync(track);
+
+        Assert.Equal("fake:playable", result?.CandidateKey);
+        Assert.Equal(["pinned", "unavailable", "playable"], adapter.AttemptedIds);
+    }
+
+    private static TrackModel RequestedTrack() => new(
+        "requested", "online://online/requested", "Song", "Artist", "Album", "03:00", null,
+        true, "Online", "online://online/requested", DurationSeconds: 180);
+
+    private sealed class SearchDelayedAdapter(string provider, string[] ids, string playableId) : IOnlineMusicProviderAdapter
+    {
+        public string ProviderKey => provider;
+        public List<string> AttemptedIds { get; } = [];
+
+        public async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchAsync(string query, CancellationToken cancellationToken)
+        {
+            await Task.Delay(40, cancellationToken);
+            return ids.Select(id => new OnlineProviderTrackModel(provider, id, "Song", "Artist", "Album", 180)).ToArray();
+        }
+
+        public Task<OnlinePlaybackResolution?> ResolveAsync(OnlineProviderResolveContext context, CancellationToken cancellationToken)
+        {
+            AttemptedIds.Add(context.ProviderTrackId);
+            return Task.FromResult(context.ProviderTrackId == playableId
+                ? new OnlinePlaybackResolution("https://audio.test/playable.mp3", provider, playableId)
+                : null);
+        }
     }
 
     [Fact]

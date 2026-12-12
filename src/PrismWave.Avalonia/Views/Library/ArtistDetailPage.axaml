@@ -55,6 +55,9 @@
         Grid.Row="3"
         ItemsSource="{Binding #PageRoot.IndexedTracks}"
         SelectionMode="Single"
+          infra:PlaybackRowSelection.Enabled="True"
+          infra:PlaybackRowSelection.CurrentId="{Binding CurrentTrackId}"
+          infra:PlaybackRowSelection.CurrentPath="{Binding CurrentTrackPath}"
         Background="Transparent">
       <ListBox.ItemTemplate>
         <DataTemplate>

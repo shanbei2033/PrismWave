@@ -175,11 +175,73 @@ public sealed class SongInteractionTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1280, 216)] [InlineData(1280, 64)]
+    [InlineData(1440, 216)] [InlineData(1440, 64)]
+    [InlineData(1600, 216)] [InlineData(1600, 64)]
+    [InlineData(1920, 216)] [InlineData(1920, 64)]
+    public void CurrentLibraryRowSurfaceFollowsPlaybackWithoutColoringTitle(int width, int sidebarWidth)
+    {
+        var songs = Songs();
+        var library = new LibraryStub(songs);
+        var playback = new PlaybackStub();
+        playback.Play(songs[0]);
+        var model = new AlbumsViewModel(library, playback);
+        model.SelectAlbumCommand.Execute(library.Albums[0]);
+        var page = new LocalAlbumDetailPage(model);
+        var window = CreateWindow(page);
+        window.Width = width - sidebarWidth;
+        Render(window);
+        try
+        {
+            var list = page.FindControl<ListBox>("AlbumTracksList")!;
+            var primary = Assert.IsAssignableFrom<IBrush>(page.FindResource("PrismTextPrimaryBrush"));
+            void AssertPlayingRow(int selected)
+            {
+                Render(window);
+                Assert.Equal(selected, list.SelectedIndex);
+                for (var index = 0; index < songs.Length; index++)
+                {
+                    var row = Assert.IsType<ListBoxItem>(list.ContainerFromIndex(index));
+                    Assert.Equal(index == selected, row.IsSelected);
+                    var title = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == songs[index].Title);
+                    Assert.Same(primary, title.Foreground);
+                    if (index == selected)
+                    {
+                        // The existing theme paints the full selected row, not the song title.
+                        Assert.Contains(row.GetVisualDescendants().OfType<global::Avalonia.Controls.Presenters.ContentPresenter>(),
+                            presenter => presenter.Background is ISolidColorBrush brush && brush.Color.A > 0);
+                    }
+                }
+                Assert.Equal(selected >= 0 ? songs[selected].Path : null,
+                    list.SelectedItem is IndexedTrack current ? current.Track.Path : null);
+            }
+            AssertPlayingRow(0);
+            playback.Play(songs[1]);
+            AssertPlayingRow(1);
+            Save(window, $"row-highlight-{width}-{sidebarWidth}.png");
+            // Home/album occurrence IDs can differ from the library identity.
+            playback.Play(songs[1] with { Id = "section-daily-1" });
+            AssertPlayingRow(1);
+            var calls = playback.PlayCalls;
+            // A rebuilt item source must reselect the new wrapper without playing it.
+            model.SelectedTracks.RemoveAt(1);
+            model.SelectedTracks.Insert(1, songs[1] with { Album = "updated metadata" });
+            AssertPlayingRow(1);
+            Assert.Equal(calls, playback.PlayCalls);
+            playback.Play(songs[1] with { Id = "other-provider:1", Path = "online://other-provider/1" });
+            AssertPlayingRow(-1);
+            playback.Stop();
+            AssertPlayingRow(-1);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public void PropertiesAndOnlineConversionContainActualMetadata()
     {
         var track = Songs()[0] with { BitrateKbps = 960, SampleRateHz = 96000, Channels = 2, Codec = "FLAC", FileSizeBytes = 32 * 1024 * 1024 };
-        var content = TrackContextMenu.PropertiesContent(track);
+        var content = new TrackPropertiesPage(new TrackPropertiesViewModel(track), () => { });
         var window = CreateWindow(content);
         try
         {
@@ -256,9 +318,9 @@ public sealed class SongInteractionTests
         public PlaybackMode Mode => PlaybackMode.Loop; public PlaybackStatus Status => PlaybackStatus.Paused;
         public double Volume => .5; public double PositionSeconds => 0; public double DurationSeconds => 210;
         public bool IsLoading => false; public bool IsPlaying => false; public string? Error => null;
-        public event EventHandler? StateChanged { add { } remove { } }
-        public void Play(TrackModel t, IReadOnlyList<TrackModel>? q = null) { PlayCalls++; CurrentTrack = t; Queue = q ?? [t]; }
-        public void Stop() { } public void TogglePlayPause() { } public void Next() { } public void Previous() { }
+        public event EventHandler? StateChanged;
+        public void Play(TrackModel t, IReadOnlyList<TrackModel>? q = null) { PlayCalls++; CurrentTrack = t; Queue = q ?? [t]; StateChanged?.Invoke(this, EventArgs.Empty); }
+        public void Stop() { CurrentTrack = null; StateChanged?.Invoke(this, EventArgs.Empty); } public void TogglePlayPause() { } public void Next() { } public void Previous() { }
         public void CycleMode() { } public void SetVolume(double value) { } public void Seek(double value) { }
         public void PlayFromQueue(TrackModel track) { } public void ReorderQueue(IReadOnlyList<TrackModel> tracks) { }
         public void RemoveFromQueue(TrackModel track) { } public void ClearQueue() { }

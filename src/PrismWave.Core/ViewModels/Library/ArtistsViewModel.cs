@@ -13,6 +13,7 @@ public sealed partial class ArtistsViewModel : ObservableObject
     private ArtistModel? _selectedArtist;
     private string _searchQuery = string.Empty;
     private string? _currentTrackId;
+    private string? _currentTrackPath;
 
     public ArtistsViewModel(ILibraryService libraryService, IPlaybackService playbackService)
     {
@@ -21,6 +22,7 @@ public sealed partial class ArtistsViewModel : ObservableObject
         _libraryService.LibraryChanged += (_, _) => Refresh();
         _playbackService.StateChanged += (_, _) => RefreshPlaybackState();
         Refresh();
+        RefreshPlaybackState();
     }
 
     public ObservableCollection<ArtistModel> Artists { get; } = new();
@@ -57,6 +59,12 @@ public sealed partial class ArtistsViewModel : ObservableObject
     public string SelectedArtistMetadata => SelectedArtist is null
         ? string.Empty
         : $"{SelectedArtist.TrackCount} 首歌曲";
+    public string? CurrentTrackPath
+    {
+        get => _currentTrackPath;
+        private set => SetProperty(ref _currentTrackPath, value);
+    }
+
     public string? CurrentTrackId
     {
         get => _currentTrackId;
@@ -142,6 +150,7 @@ public sealed partial class ArtistsViewModel : ObservableObject
 
     private void RefreshPlaybackState()
     {
+        CurrentTrackPath = _playbackService.CurrentTrack?.Path;
         var trackId = _playbackService.CurrentTrack?.Id;
         if (!string.Equals(CurrentTrackId, trackId, StringComparison.Ordinal))
         {

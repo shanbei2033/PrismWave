@@ -38,7 +38,17 @@ public sealed record SettingsSnapshot(
     string OnlineCacheDirectory = "",
     IReadOnlyList<OnlineLibraryTrackEntry>? OnlineLibraryTracks = null,
     bool AutoCheckUpdate = true,
-    string IgnoredUpdateVersion = "");
+    string IgnoredUpdateVersion = "",
+    double LyricsFontSize = LyricsDisplayDefaults.FontSize);
+
+public static class LyricsDisplayDefaults
+{
+    public const double FontSize = 48;
+    public const double MinimumFontSize = 32;
+    public const double MaximumFontSize = 72;
+    public static double NormalizeFontSize(double value) => double.IsFinite(value)
+        ? Math.Clamp(Math.Round(value), MinimumFontSize, MaximumFontSize) : FontSize;
+}
 
 public static class OnlineAudioCacheDefault
 {

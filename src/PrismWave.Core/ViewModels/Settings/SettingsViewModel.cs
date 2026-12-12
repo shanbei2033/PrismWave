@@ -14,6 +14,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IPlaybackService _playbackService;
     private readonly IMusicFolderPicker _folderPicker;
     private readonly IOnlineAudioCache _onlineAudioCache;
+    private double _lyricsFontSize = LyricsDisplayDefaults.FontSize;
     private string _language = "zh-CN";
     private bool _experimentalFeaturesEnabled;
     private bool _onlineModeEnabled = true;
@@ -49,6 +50,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _playbackService.StateChanged += (_, _) => RefreshPlaybackStatus();
         var settings = settingsService.Current;
         _language = settings.Language;
+        _lyricsFontSize = LyricsDisplayDefaults.NormalizeFontSize(settings.LyricsFontSize);
         _experimentalFeaturesEnabled = settings.ExperimentalFeaturesEnabled;
         _onlineModeEnabled = settings.OnlineModeEnabled;
         _onlineQualityPreference = settings.OnlineQualityPreference;
@@ -95,6 +97,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     public OnlineAccountSettingsViewModel OnlineAccounts { get; }
     public LibraryFolderManagerViewModel LibraryFolders { get; }
     public SettingsText Text => SettingsText.For(Language);
+
+    public double LyricsFontSize
+    {
+        get => _lyricsFontSize;
+        set
+        {
+            if (SetProperty(ref _lyricsFontSize, LyricsDisplayDefaults.NormalizeFontSize(value))) Save();
+        }
+    }
 
     public string Language
     {
@@ -316,6 +327,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         return _settingsService.SaveAsync(current with
         {
             Language = Language,
+            LyricsFontSize = LyricsFontSize,
             ExperimentalFeaturesEnabled = ExperimentalFeaturesEnabled,
             OnlineModeEnabled = OnlineModeEnabled,
             OnlineQualityPreference = OnlineQualityPreference,

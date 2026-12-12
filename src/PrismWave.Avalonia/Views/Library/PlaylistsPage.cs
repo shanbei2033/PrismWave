@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using PrismWave.Avalonia.Infrastructure;
@@ -37,9 +38,13 @@ public sealed class PlaylistsPage : UserControl
         _playlists.ItemsSource = _store.Playlists;
         _playlists.IsEnabled = _store.LoadError is null;
         _playlists.ItemTemplate = new FuncDataTemplate<UserPlaylist>((p, _) => new TextBlock { Text = p?.Name, Margin = new Thickness(10, 12), TextTrimming = TextTrimming.CharacterEllipsis });
+        PlaybackRowSelection.SetEnabled(_tracks, true);
+        _tracks.Bind(PlaybackRowSelection.CurrentIdProperty, new Binding("CurrentTrack.Id") { Source = App.Services.Playback });
+        _tracks.Bind(PlaybackRowSelection.CurrentPathProperty, new Binding("CurrentTrack.Path") { Source = App.Services.Playback });
         _tracks.ItemTemplate = new FuncDataTemplate<TrackModel>((track, _) => {
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,120,64"), ColumnSpacing = 14, Margin = new Thickness(10, 10), Background = Brushes.Transparent };
-            row.Children.Add(new TextBlock { Text = track?.Title, TextTrimming = TextTrimming.CharacterEllipsis });
+            var title = new TextBlock { Text = track?.Title, TextTrimming = TextTrimming.CharacterEllipsis };
+            row.Children.Add(title);
             var artist = new TextBlock { Text = track?.Artist, Opacity = .65, TextTrimming = TextTrimming.CharacterEllipsis }; Grid.SetColumn(artist, 1); row.Children.Add(artist);
             var duration = new TextBlock { Text = track?.Duration, Opacity = .65 }; Grid.SetColumn(duration, 2); row.Children.Add(duration);
             return row;

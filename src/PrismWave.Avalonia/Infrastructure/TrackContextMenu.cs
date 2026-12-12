@@ -1,10 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
@@ -79,7 +76,7 @@ internal static class TrackContextMenu
             () => ViewAlbum(current), () => ViewArtist(current),
             () => { if (File.Exists(current.Path)) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{current.Path}\"") { UseShellExecute = true }); },
             () => library.RemoveTrackAsync(current, deleteSourceFile: false),
-            () => ShowPropertiesAsync(owner, current),
+            () => { services.Shell.ShowTrackProperties(current); return Task.CompletedTask; },
             services.Playlists, () => PromptPlaylistNameAsync(owner),
             favorite, inLibrary, !current.IsRemote,
             removeQueue, () => services.Shell.NavigateCommand.Execute("Playlists")));
@@ -88,12 +85,17 @@ internal static class TrackContextMenu
     internal static ContextMenu Build(Control host, TrackModel track, TrackMenuActions actions)
     {
         var menu = new ContextMenu();
+        // FluentAvalonia styles its own MenuFlyout controls, not Avalonia's
+        // ContextMenu/MenuItem. Supply their native templates locally; the app
+        // deliberately does not install the full FluentTheme globally.
+        menu.Styles.Add(new global::Avalonia.Themes.Fluent.FluentTheme());
+        var owner = TopLevel.GetTopLevel(host) as Window;
         MenuItem Item(string id, string text, Func<Task> action, bool enabled = true)
         {
             var item = new MenuItem { Name = id, Header = text, IsEnabled = enabled, Tag = track };
             item.Click += (_, _) => { menu.Close(); Dispatcher.UIThread.Post(async () => {
                 try { await action(); }
-                catch (Exception ex) { await ShowErrorAsync(TopLevel.GetTopLevel(host) as Window, ex.Message); }
+                catch (Exception ex) { await ShowErrorAsync(owner, ex.Message); }
             }); };
             return item;
         }
@@ -103,10 +105,10 @@ internal static class TrackContextMenu
         menu.Items.Add(Sync("PlayNext", "下一首播放", actions.PlayNext));
         menu.Items.Add(Sync("AddToQueue", "添加到播放队列", actions.AddToQueue));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("FavoriteTrack", actions.IsFavorite ? "从我喜欢的移除" : "添加到我喜欢的", actions.Favorite));
+        menu.Items.Add(Item("FavoriteTrack", actions.IsFavorite ? "从我最爱的移除" : "添加到我最爱的", actions.Favorite));
         menu.Items.Add(Item("AddToLibrary", actions.InLibrary || actions.IsLocal ? "已在音乐库中" : "添加到库",
             actions.AddToLibrary, !actions.InLibrary && !actions.IsLocal));
-        var playlists = new MenuItem { Name = "AddToPlaylist", Header = "添加到歌单" };
+        var playlists = new MenuItem { Name = "AddToPlaylist", Header = "我的歌单" };
         foreach (var playlist in actions.Playlists.Playlists)
         {
             var exists = playlist.Tracks.Any(t => UserPlaylistStore.SameTrack(t, track));
@@ -125,7 +127,7 @@ internal static class TrackContextMenu
         menu.Items.Add(Sync("ViewAlbum", "查看专辑", actions.ViewAlbum, !string.IsNullOrWhiteSpace(track.Album)));
         menu.Items.Add(Sync("ViewArtist", "查看艺术家", actions.ViewArtist, !string.IsNullOrWhiteSpace(track.Artist)));
         if (actions.IsLocal) menu.Items.Add(Sync("OpenLocation", "打开文件位置", actions.OpenLocation, File.Exists(track.Path)));
-        menu.Items.Add(Item("TrackProperties", "歌曲属性", actions.Properties));
+        menu.Items.Add(Item("TrackProperties", "属性", actions.Properties));
         if (actions.RemoveQueue is { } remove)
         {
             menu.Items.Add(new Separator());
@@ -227,28 +229,6 @@ internal static class TrackContextMenu
             PrimaryButtonText = "创建并添加", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
         input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(input.Text);
         return await dialog.ShowAsync(window) == ContentDialogResult.Primary ? input.Text?.Trim() : null;
-    }
-
-    internal static Control PropertiesContent(TrackModel track)
-    {
-        var panel = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 620 };
-        foreach (var (label, value) in new[] {
-            ("标题", track.Title), ("艺术家", track.Artist), ("专辑", track.Album),
-            ("时长", track.Duration), ("来源", track.Provider), ("位置", track.Path),
-            ("编码", track.Codec ?? "未知"), ("比特率", track.BitrateLabel),
-            ("采样率", track.SampleRateLabel), ("声道", track.ChannelLabel), ("文件大小", track.FileSizeLabel) })
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("78,*"), ColumnSpacing = 14 };
-            row.Children.Add(new TextBlock { Text = label, Opacity = .65 });
-            var text = new SelectableTextBlock { Text = value, TextWrapping = TextWrapping.Wrap };
-            Grid.SetColumn(text, 1); row.Children.Add(text); panel.Children.Add(row);
-        }
-        return new ScrollViewer { Content = panel, MaxHeight = 430, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    }
-
-    internal static async Task ShowPropertiesAsync(Window? window, TrackModel track)
-    {
-        if (window is not null) await new ContentDialog { Title = "歌曲属性", Content = PropertiesContent(track), CloseButtonText = "关闭" }.ShowAsync(window);
     }
 
     private static async Task ShowErrorAsync(Window? window, string message)

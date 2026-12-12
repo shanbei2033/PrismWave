@@ -32,6 +32,7 @@ public sealed class SettingsService : ISettingsService
         {
             AudioOutputMode = AudioOutputPolicy.NormalizeModeId(loaded.AudioOutputMode),
             AppearanceStyle = AppearanceStyleIds.Normalize(loaded.AppearanceStyle),
+            LyricsFontSize = LyricsDisplayDefaults.NormalizeFontSize(loaded.LyricsFontSize),
             OnlineCacheMaximumBytes = loaded.OnlineCacheMaximumBytes > 0
                 ? loaded.OnlineCacheMaximumBytes
                 : OnlineAudioCacheDefault.MaximumBytes,

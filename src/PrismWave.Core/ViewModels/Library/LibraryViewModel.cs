@@ -12,6 +12,7 @@ public sealed partial class LibraryViewModel : ObservableObject
     private readonly IPlaybackService _playbackService;
     private string _searchQuery = string.Empty;
     private string? _currentTrackId;
+    private string? _currentTrackPath;
 
     public LibraryViewModel(
         ILibraryService libraryService,
@@ -41,6 +42,12 @@ public sealed partial class LibraryViewModel : ObservableObject
 
     public ObservableCollection<TrackModel> VisibleTracks { get; } = new();
     public LibraryFolderManagerViewModel LibraryFolders { get; }
+    public string? CurrentTrackPath
+    {
+        get => _currentTrackPath;
+        private set => SetProperty(ref _currentTrackPath, value);
+    }
+
     public string? CurrentTrackId
     {
         get => _currentTrackId;
@@ -167,5 +174,9 @@ public sealed partial class LibraryViewModel : ObservableObject
         OnPropertyChanged(nameof(FavoriteCount));
     }
 
-    private void RefreshCurrentTrack() => CurrentTrackId = _playbackService.CurrentTrack?.Id;
+    private void RefreshCurrentTrack()
+    {
+        CurrentTrackId = _playbackService.CurrentTrack?.Id;
+        CurrentTrackPath = _playbackService.CurrentTrack?.Path;
+    }
 }

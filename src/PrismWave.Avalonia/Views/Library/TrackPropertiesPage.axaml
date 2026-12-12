@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
+             x:Class="PrismWave.Avalonia.Views.Library.TrackPropertiesPage">
+  <Grid Background="{StaticResource PrismBackgroundBrush}" RowDefinitions="Auto,*" Margin="24,18" RowSpacing="24">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+      <Button x:Name="PropertiesBackButton" Content="返回" Click="Back_Click" VerticalAlignment="Center" />
+      <TextBlock Grid.Column="1" Text="歌曲属性" Classes="pageTitle" VerticalAlignment="Center" />
+    </Grid>
+    <ScrollViewer x:Name="PropertiesScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="28" MaxWidth="960" HorizontalAlignment="Stretch">
+        <Grid ColumnDefinitions="136,*" ColumnSpacing="24">
+          <Border Width="136" Height="136" Background="{StaticResource PrismSurfaceStrongBrush}" CornerRadius="10">
+            <media:StableCoverImage SourcePath="{Binding CoverPath}" Stretch="UniformToFill" DecodeMaxEdge="256" CornerRadius="10" />
+          </Border>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+            <SelectableTextBlock x:Name="PropertiesTitle" Text="{Binding Title}" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <SelectableTextBlock Text="{Binding Artist}" TextWrapping="Wrap" Foreground="{StaticResource PrismTextSecondaryBrush}" />
+            <SelectableTextBlock Text="{Binding Album}" TextWrapping="Wrap" Foreground="{StaticResource PrismTextSecondaryBrush}" />
+          </StackPanel>
+        </Grid>
+        <ItemsControl ItemsSource="{Binding Values}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Grid ColumnDefinitions="100,*" ColumnSpacing="20" Margin="0,0,0,16">
+                <TextBlock Text="{Binding Label}" Foreground="{StaticResource PrismTextSecondaryBrush}" />
+                <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

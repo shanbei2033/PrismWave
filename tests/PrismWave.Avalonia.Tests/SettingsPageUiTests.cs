@@ -7,6 +7,8 @@ using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -24,6 +26,49 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class SettingsPageUiTests
 {
+    [AvaloniaFact]
+    public void NeteaseAccountCardShowsProfileAndUpdatesAfterLogin()
+    {
+        using var avatarStream = AssetLoader.Open(new Uri("avares://PrismWave.Avalonia/Assets/logo.png"));
+        var bitmap = new Bitmap(avatarStream);
+        CoverBitmapCache.Put("https://example.test/avatar.png", 96, bitmap);
+        CoverBitmapCache.Put("https://example.test/new.png", 96, bitmap);
+        var settings = new MemorySettings("zh-CN");
+        var accounts = new AccountStub();
+        var folders = Stub<IMusicFolderPicker>.Create();
+        var vm = new SettingsViewModel(settings,
+            new LibraryFolderManagerViewModel(Stub<ILibraryService>.Create(), folders, settings),
+            Stub<IPlaybackService>.Create(), Stub<IThemeService>.Create(), Stub<IDeveloperLogService>.Create(),
+            accounts, folders, Stub<IOnlineAudioCache>.Create(), new DeviceStub());
+        var page = new SettingsPage(vm, new AboutSettingsViewModel(settings, new UpdateStub(), new UiDispatcher()));
+        var window = CreateWindow(page);
+        window.Show();
+        try
+        {
+            page.FindControl<TabControl>("SettingsTabs")!.SelectedIndex = 1;
+            Render(window);
+            var avatar = page.FindControl<StableCoverImage>("NeteaseAccountAvatar")!;
+            var name = page.FindControl<TextBlock>("NeteaseAccountName")!;
+            Assert.Equal("云音乐用户", name.Text);
+            Assert.Equal("https://example.test/avatar.png", avatar.SourcePath);
+            Assert.Same(bitmap, avatar.GetVisualDescendants().OfType<Image>().First(image => image.Source is not null).Source);
+            Assert.Equal(48, avatar.Bounds.Width);
+            Assert.Equal(48, avatar.Bounds.Height);
+
+            accounts.Set(new("netease", OnlineProviderAuthState.Authenticated, "新的昵称", "https://example.test/new.png"));
+            Render(window);
+            Assert.Equal("新的昵称", name.Text);
+            Assert.Equal("https://example.test/new.png", avatar.SourcePath);
+            Save(window, "settings-netease-profile.png");
+
+            accounts.Set(new("netease", OnlineProviderAuthState.Disconnected));
+            Render(window);
+            Assert.Null(avatar.SourcePath);
+            Assert.Equal("NetEase Cloud Music", name.Text);
+        }
+        finally { window.Close(); vm.OnlineAccounts.Dispose(); }
+    }
+
     [AvaloniaTheory]
     [InlineData("zh-CN")]
     [InlineData("zh-TW")]
@@ -47,7 +92,7 @@ public sealed class SettingsPageUiTests
             await Task.Delay(30);
             Render(window);
             var tabs = page.FindControl<TabControl>("SettingsTabs")!;
-            Assert.Equal(5, tabs.ItemCount);
+            Assert.Equal(6, tabs.ItemCount);
             var toggle = page.FindControl<ToggleSwitch>("PageMotionToggle")!;
             var target = toggle.GetVisualDescendants().OfType<Control>().FirstOrDefault(control => control.Name == "PART_SwitchKnob") ?? toggle;
             Click(window, target);
@@ -80,7 +125,7 @@ public sealed class SettingsPageUiTests
             var labels = page.GetVisualDescendants().OfType<TextBlock>().Select(control => control.Text ?? "").ToArray();
             Assert.DoesNotContain(vm.Text.FadeDuration, labels);
             Assert.DoesNotContain(vm.Text.AppearanceStyle, labels);
-            tabs.SelectedIndex = 4;
+            tabs.SelectedItem = page.FindControl<TabItem>("AboutTab");
             Render(window);
             Assert.Same(about, page.FindControl<AboutSettingsPanel>("AboutPanel")!.DataContext);
             Save(window, "settings-about-" + language + ".png");
@@ -93,13 +138,13 @@ public sealed class SettingsPageUiTests
                 var expectedText = SettingsText.For(nextLanguage);
                 Assert.Equal(nextLanguage, settings.Current.Language);
                 Assert.Equal(expectedText.BasicTab, ((TabItem)tabs.Items[0]!).Header);
-                Assert.Equal(expectedText.AboutTab, ((TabItem)tabs.Items[4]!).Header);
+                Assert.Equal(expectedText.AboutTab, page.FindControl<TabItem>("AboutTab")!.Header);
                 Assert.Equal(expectedText.CheckForUpdates, about.Text.CheckForUpdates);
                 Assert.Equal(expectedText.SystemDefaultDevice, vm.AudioOutputDevices[0].DisplayName);
                 tabs.SelectedIndex = 2;
                 Render(window);
                 Assert.Equal("wasapi/headphones", Assert.IsType<AudioOutputDeviceOption>(selector.SelectedItem).Id);
-                tabs.SelectedIndex = 4;
+                tabs.SelectedItem = page.FindControl<TabItem>("AboutTab");
                 Render(window);
             }
         }
@@ -251,6 +296,20 @@ public sealed class SettingsPageUiTests
         public int Saves { get; private set; }
         public event EventHandler? SettingsChanged;
         public Task SaveAsync(SettingsSnapshot snapshot) { Saves++; Current = snapshot; SettingsChanged?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }
+    }
+    private sealed class AccountStub : IOnlineAccountService
+    {
+        private OnlineAccountSnapshot _snapshot = new("netease", OnlineProviderAuthState.Authenticated,
+            "云音乐用户", "https://example.test/avatar.png");
+        public event EventHandler<OnlineAccountSnapshot>? AccountChanged;
+        public void Set(OnlineAccountSnapshot snapshot) { _snapshot = snapshot; AccountChanged?.Invoke(this, snapshot); }
+        public OnlineAccountSnapshot GetSnapshot(string key) => key == "netease" ? _snapshot : new(key, OnlineProviderAuthState.Disconnected);
+        public Task<OnlineProviderSession?> GetSessionAsync(string key, CancellationToken token) => Task.FromResult<OnlineProviderSession?>(null);
+        public Task<OnlineProviderSession?> HandleAuthenticationFailureAsync(string key, CancellationToken token) => Task.FromResult<OnlineProviderSession?>(null);
+        public Task<OnlineLoginChallenge> CreateChallengeAsync(string key, CancellationToken token) => throw new NotSupportedException();
+        public Task<OnlineAccountSnapshot> PollAsync(string key, CancellationToken token) => Task.FromResult(GetSnapshot(key));
+        public Task SignOutAsync(string key, CancellationToken token) => Task.CompletedTask;
+        public Task InvalidateSessionAsync(string key, CancellationToken token) => Task.CompletedTask;
     }
     private sealed class DeviceStub : IAudioOutputDeviceEnumerator
     {

@@ -418,16 +418,11 @@ public sealed class OnlineProviderService : IOnlineProviderService
         CancellationToken cancellationToken)
     {
         using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var authenticatedProviders = _accountService is null
-            ? Array.Empty<string>()
-            : _providerKeys.Where(provider => provider is "netease" or "qq")
-                .Where(provider => _accountService.GetSnapshot(provider).State == OnlineProviderAuthState.Authenticated)
-                .ToArray();
-        var attemptBudget = new CandidateAttemptBudget(attemptedCandidates, authenticatedProviders);
+        var attemptBudget = new CandidateAttemptBudget(attemptedCandidates);
         var taskProviders = new Dictionary<Task<OnlinePlaybackResolution?>, string>();
         foreach (var provider in _providerKeys)
         {
-            var inner = ResolveFromProviderAsync(
+            var task = ResolveFromProviderAsync(
                 provider,
                 query,
                 track,
@@ -435,9 +430,6 @@ public sealed class OnlineProviderService : IOnlineProviderService
                 attemptBudget,
                 exclusions,
                 raceCancellation.Token);
-            var task = authenticatedProviders.Contains(provider, StringComparer.OrdinalIgnoreCase)
-                ? CompleteProviderReservationAsync(inner, provider, attemptBudget)
-                : inner;
             taskProviders[task] = provider;
         }
         var pending = taskProviders.Keys.ToList();
@@ -566,6 +558,7 @@ public sealed class OnlineProviderService : IOnlineProviderService
             .DistinctBy(
                 item => CandidateKey(item.Candidate),
                 StringComparer.OrdinalIgnoreCase)
+            .Where(item => !exclusions.ContainsCandidate(CandidateKey(item.Candidate)))
             .Take(2);
 
         foreach (var item in ranked)
@@ -628,21 +621,6 @@ public sealed class OnlineProviderService : IOnlineProviderService
             NormalizeProvider(candidate.Provider),
             candidate.ProviderTrackId,
             candidate.DirectAudioUrl ?? string.Empty);
-    }
-
-    private static async Task<OnlinePlaybackResolution?> CompleteProviderReservationAsync(
-        Task<OnlinePlaybackResolution?> task,
-        string provider,
-        CandidateAttemptBudget budget)
-    {
-        try
-        {
-            return await task;
-        }
-        finally
-        {
-            budget.CompleteAuthenticatedProvider(provider);
-        }
     }
 
     private static async Task ObserveProviderTasksAsync(
@@ -2754,74 +2732,26 @@ public sealed class OnlineProviderService : IOnlineProviderService
     {
         private readonly object _gate = new();
         private readonly HashSet<string> _attempted;
-        private readonly HashSet<string> _pendingAuthenticatedProviders;
-        private TaskCompletionSource _changed = NewSignal();
-
-        public CandidateAttemptBudget(
-            HashSet<string> attempted,
-            IEnumerable<string> authenticatedProviders)
+        public CandidateAttemptBudget(HashSet<string> attempted)
         {
             _attempted = attempted;
-            _pendingAuthenticatedProviders = new HashSet<string>(
-                authenticatedProviders,
-                StringComparer.OrdinalIgnoreCase);
         }
 
-        public async Task<bool> TryAcquireAsync(
+        public Task<bool> TryAcquireAsync(
             OnlineProviderTrackModel candidate,
             CancellationToken cancellationToken)
         {
             var key = CandidateKey(candidate);
-            while (true)
-            {
-                Task wait;
-                lock (_gate)
-                {
-                    if (_attempted.Contains(key))
-                    {
-                        return false;
-                    }
-
-                    var authenticatedCandidate = _pendingAuthenticatedProviders.Contains(
-                        NormalizeProvider(candidate.Provider));
-                    var limit = authenticatedCandidate
-                        ? 3
-                        : 3 - _pendingAuthenticatedProviders.Count;
-                    if (_attempted.Count < Math.Max(0, limit))
-                    {
-                        _attempted.Add(key);
-                        return true;
-                    }
-
-                    if (_pendingAuthenticatedProviders.Count == 0 || _attempted.Count >= 3)
-                    {
-                        return false;
-                    }
-
-                    wait = _changed.Task;
-                }
-
-                await wait.WaitAsync(cancellationToken);
-            }
-        }
-
-        public void CompleteAuthenticatedProvider(string provider)
-        {
+            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
-                if (!_pendingAuthenticatedProviders.Remove(NormalizeProvider(provider)))
-                {
-                    return;
-                }
-
-                var previous = _changed;
-                _changed = NewSignal();
-                previous.TrySetResult();
+                // Each provider already has at most two sequential candidates and a
+                // four-second timeout, inside the shared twelve-second race budget.
+                // A global three-candidate cap let fast unavailable providers consume
+                // every slot before a slower, healthy provider finished its search.
+                return Task.FromResult(_attempted.Add(key));
             }
         }
-
-        private static TaskCompletionSource NewSignal() =>
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
 }

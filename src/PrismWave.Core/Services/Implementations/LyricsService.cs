@@ -105,7 +105,7 @@ public sealed class LyricsService : ILyricsService
 
         var lrclibTask = RequestSearchAsync(normalizedQuery, cancellationToken);
         var qqTask = SearchQqLyricsAsync(track, normalizedQuery, cancellationToken);
-        var neteaseTask = SearchNeteaseWordLyricsAsync(track, normalizedQuery, cancellationToken);
+        var neteaseTask = SearchNeteaseLyricsAsync(track, normalizedQuery, cancellationToken);
         await Task.WhenAll(lrclibTask, qqTask, neteaseTask);
 
         return ScoreResults(
@@ -400,6 +400,23 @@ public sealed class LyricsService : ILyricsService
             }
         }
 
+        // Provider IDs remain valid even when playback uses a cached audio file or
+        // the displayed metadata differs from the provider's searchable metadata.
+        var directCandidate = GetNeteaseCandidate(track);
+        if (directCandidate is not null)
+        {
+            var directResult = await FetchNeteaseLyricsAsync(directCandidate, cancellationToken);
+            if (directResult?.SyncedLyrics is { } rawLyrics)
+            {
+                var directDocument = LyricsParser.Parse(rawLyrics, track.DurationSeconds, OnlineSource, directResult.Provider);
+                if (!directDocument.IsEmpty)
+                {
+                    await SaveCacheAsync(track, directDocument, cancellationToken);
+                    return directDocument;
+                }
+            }
+        }
+
         var wordSynced = await TryLoadWordSyncedLyricsDocumentAsync(track, cancellationToken);
         if (wordSynced is not null && !wordSynced.IsEmpty && wordSynced.HasTimedSegments)
         {
@@ -444,6 +461,7 @@ public sealed class LyricsService : ILyricsService
         using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pending = new List<Task<LyricsSearchResultModel?>>
         {
+            ResolveNeteaseLyricsAsync(track, wordOnly: false, raceCancellation.Token),
             RequestExactAsync(track, raceCancellation.Token),
             SearchBestOnlineResultAsync(track, query, raceCancellation.Token)
         };
@@ -498,13 +516,7 @@ public sealed class LyricsService : ILyricsService
         TrackModel track,
         CancellationToken cancellationToken)
     {
-        var results = await SearchNeteaseWordLyricsAsync(track, track.Title, cancellationToken);
-        var best = results
-            .Where(result => IsExactIdentity(track.Title, result.TrackName)
-                && IsMatchingArtist(track.Artist, result.ArtistName)
-                && result.LyricsKind == LyricsSyncKind.WordSynced)
-            .OrderByDescending(result => ScoreResult(result, track, BuildDefaultQuery(track)))
-            .FirstOrDefault();
+        var best = await ResolveNeteaseLyricsAsync(track, wordOnly: true, cancellationToken);
         if (best?.SyncedLyrics is null)
         {
             return null;
@@ -518,17 +530,50 @@ public sealed class LyricsService : ILyricsService
         return document.IsEmpty || !document.HasTimedSegments ? null : document;
     }
 
-    private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchNeteaseWordLyricsAsync(
+    private async Task<LyricsSearchResultModel?> ResolveNeteaseLyricsAsync(
+        TrackModel track, bool wordOnly, CancellationToken cancellationToken)
+    {
+        var direct = GetNeteaseCandidate(track);
+        if (direct is not null)
+        {
+            var result = await FetchNeteaseLyricsAsync(direct, cancellationToken);
+            return !wordOnly || result?.LyricsKind == LyricsSyncKind.WordSynced ? result : null;
+        }
+
+        var results = await SearchNeteaseLyricsAsync(track, BuildDefaultQuery(track), cancellationToken, exactOnly: true);
+        return ScoreResults(results.Where(result => !wordOnly || result.LyricsKind == LyricsSyncKind.WordSynced),
+            track, BuildDefaultQuery(track)).FirstOrDefault();
+    }
+
+    private static NeteaseSongCandidate? GetNeteaseCandidate(TrackModel track)
+    {
+        if (!track.Provider.Equals("netease", StringComparison.OrdinalIgnoreCase)) return null;
+        var id = track.OnlineProviderTrackId;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            foreach (var value in new[] { track.OnlineCandidateKey, track.Id, track.Path })
+            {
+                if (value is null) continue;
+                var match = Regex.Match(value, @"^(?:netease:|online://netease/)(\d+)$", RegexOptions.IgnoreCase);
+                if (match.Success) { id = match.Groups[1].Value; break; }
+            }
+        }
+        return string.IsNullOrWhiteSpace(id) || !id.All(char.IsAsciiDigit) ? null
+            : new NeteaseSongCandidate(id, track.Title, track.Artist, track.Album, track.DurationSeconds);
+    }
+
+    private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchNeteaseLyricsAsync(
         TrackModel track,
         string query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool exactOnly = false)
     {
         using var search = await RequestJsonAsync(
             "music.163.com",
-            "/api/search/get/web",
+            "/api/cloudsearch/pc",
             new Dictionary<string, string>
             {
-                ["s"] = string.IsNullOrWhiteSpace(track.Title) ? query : track.Title,
+                ["s"] = query,
                 ["type"] = "1",
                 ["limit"] = "30",
                 ["offset"] = "0"
@@ -546,8 +591,10 @@ public sealed class LyricsService : ILyricsService
             .Select(ReadNeteaseCandidate)
             .Where(candidate => candidate is not null)
             .Cast<NeteaseSongCandidate>()
-            .Where(candidate => IsExactIdentity(track.Title, candidate.Title)
-                && IsMatchingArtist(track.Artist, candidate.Artist))
+            .Where(candidate => !exactOnly || (IsExactIdentity(track.Title, candidate.Title)
+                && IsMatchingArtist(track.Artist, candidate.Artist)
+                && (track.DurationSeconds <= 0 || candidate.DurationSeconds <= 0
+                    || Math.Abs(track.DurationSeconds - candidate.DurationSeconds) <= 10)))
             .OrderByDescending(candidate =>
                 MatchScore(track.Title, candidate.Title, 50, 24)
                 + MatchScore(track.Artist, candidate.Artist, 35, 16)
@@ -560,14 +607,14 @@ public sealed class LyricsService : ILyricsService
         }
 
         var resolved = await Task.WhenAll(candidates.Select(candidate =>
-            FetchNeteaseYrcLyricsAsync(candidate, cancellationToken)));
+            FetchNeteaseLyricsAsync(candidate, cancellationToken)));
         return resolved
             .Where(item => item is not null)
             .Cast<LyricsSearchResultModel>()
             .ToList();
     }
 
-    private async Task<LyricsSearchResultModel?> FetchNeteaseYrcLyricsAsync(
+    private async Task<LyricsSearchResultModel?> FetchNeteaseLyricsAsync(
         NeteaseSongCandidate candidate,
         CancellationToken cancellationToken)
     {
@@ -587,23 +634,24 @@ public sealed class LyricsService : ILyricsService
                 ["yrv"] = "-1"
             },
             cancellationToken);
-        if (document is null
-            || document.RootElement.ValueKind != JsonValueKind.Object
-            || !document.RootElement.TryGetProperty("yrc", out var yrc)
-            || !yrc.TryGetProperty("lyric", out var lyricValue)
-            || lyricValue.ValueKind != JsonValueKind.String)
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        var lyric = lyricValue.GetString();
-        var parsed = string.IsNullOrWhiteSpace(lyric)
-            ? LyricsDocumentModel.Empty(OnlineSource)
-            : LyricsParser.Parse(lyric, candidate.DurationSeconds, OnlineSource, "netease-yrc");
+        var root = document.RootElement;
+        string? ReadLyric(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Object
+            ? ReadString(value, "lyric") : null;
+        var lyric = ReadLyric("yrc");
+        var parsed = LyricsParser.Parse(lyric ?? "", candidate.DurationSeconds, OnlineSource, "netease-yrc");
+        var provider = "netease-yrc";
         if (parsed.IsEmpty || !parsed.HasTimedSegments)
         {
-            return null;
+            lyric = ReadLyric("lrc");
+            provider = "netease";
+            parsed = LyricsParser.Parse(lyric ?? "", candidate.DurationSeconds, OnlineSource, provider);
         }
+        if (parsed.IsEmpty) return null;
 
         return new LyricsSearchResultModel(
             candidate.Id,
@@ -613,7 +661,7 @@ public sealed class LyricsService : ILyricsService
             candidate.DurationSeconds,
             lyric,
             null,
-            "netease-yrc");
+            provider);
     }
 
     private static NeteaseSongCandidate? ReadNeteaseCandidate(JsonElement item)

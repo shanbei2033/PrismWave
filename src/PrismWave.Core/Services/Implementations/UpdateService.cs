@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 
@@ -24,10 +25,48 @@ public sealed class UpdateService : IUpdateService
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
+        var result = await CheckApiAsync(cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded) return result;
+        StartupLog.Write($"update.api.failed: {result.Error}");
+        // The public release redirect is independent of the anonymous API quota.
+        // It also gives networks that block api.github.com an official fallback.
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{ReleaseRoot}/latest");
+            request.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            var uri = response.RequestMessage?.RequestUri;
+            var prefix = new Uri($"{ReleaseRoot}/tag/");
+            if (response.IsSuccessStatusCode && uri is not null && uri.Scheme == Uri.UriSchemeHttps &&
+                uri.Host.Equals(prefix.Host, StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath.StartsWith(prefix.AbsolutePath, StringComparison.Ordinal))
+            {
+                var tag = Uri.UnescapeDataString(uri.AbsolutePath[prefix.AbsolutePath.Length..]);
+                var version = NormalizeVersion(tag);
+                if (Version.TryParse(version, out _) && !tag.Contains('/'))
+                {
+                    StartupLog.Write($"update.release-fallback.ready: version={version}");
+                    return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
+                        CurrentVersion, version, ReleaseNotesUrl: uri.GetLeftPart(UriPartial.Path));
+                }
+            }
+            StartupLog.Write($"update.release-fallback.failed: HTTP {(int)response.StatusCode}, invalid-or-missing-stable-tag");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { StartupLog.Write("update.release-fallback.failed: timeout"); }
+        catch (HttpRequestException exception) { StartupLog.Write($"update.release-fallback.failed: {exception.Message}"); }
+        catch (IOException exception) { StartupLog.Write($"update.release-fallback.failed: {exception.Message}"); }
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    private async Task<UpdateCheckResult> CheckApiAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApi);
             request.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));

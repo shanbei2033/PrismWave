@@ -124,6 +124,45 @@ public sealed class UpdateServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new UpdateService(client, "2.0.0").CheckForUpdatesAsync(cts.Token));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApiFailureFallsBackToOfficialStableReleaseRedirect(bool limited)
+    {
+        using var client = new HttpClient(new Handler(request =>
+        {
+            if (request.RequestUri!.Host == "api.github.com")
+            {
+                if (!limited) throw new HttpRequestException("API host unavailable");
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
+            Assert.Equal("https://github.com/shanbei2033/PrismWave/releases/latest", request.RequestUri.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0")
+            };
+        }));
+        var result = await new UpdateService(client, "2.0.0").CheckForUpdatesAsync();
+        Assert.True(result.HasUpdate);
+        Assert.Equal("2.1.0", result.LatestVersion);
+        Assert.Equal("https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0", result.ReleaseNotesUrl);
+        Assert.Null(result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("https://example.com/shanbei2033/PrismWave/releases/tag/v9.0.0")]
+    [InlineData("http://github.com/shanbei2033/PrismWave/releases/tag/v9.0.0")]
+    [InlineData("https://github.com/another/repo/releases/tag/v9.0.0")]
+    [InlineData("https://github.com/shanbei2033/PrismWave/releases/tag/v9.0.0-beta")]
+    [InlineData("https://github.com/shanbei2033/PrismWave/releases/latest")]
+    public async Task FallbackRejectsUntrustedOrUnresolvedReleaseRedirects(string target)
+    {
+        using var client = new HttpClient(new Handler(request => request.RequestUri!.Host == "api.github.com"
+            ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+            : new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = new HttpRequestMessage(HttpMethod.Get, target) }));
+        Assert.False((await new UpdateService(client, "2.0.0").CheckForUpdatesAsync()).Succeeded);
+    }
+
     [Fact]
     public void AssemblyVersionIsTwoPointOne() => Assert.Equal("2.1.0", ApplicationVersion.Current);
 

@@ -1,10 +1,24 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-12-12（PrismWave 2.1.0 发布：启动文字采用 FullPlay 同款字体，版本与安装包同步升级）
+更新时间：2026-12-12（更新检查与网易云歌词修复，按用户要求替换 2.1.0 安装包）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+## 最新修复：更新检查与网易云歌词（2026-12-12，发布后本地改动）
+
+用户反馈检查更新失败、网易云逐字歌词搜不到。已完成代码修复与真实网络验证，详见 docs/qa/2026-12-12-update-netease-lyrics.md。用户随后明确要求同步代码并替换已有 2.1.0 setup：沿用版本号、release 和资产名，源码推送 main，v2.1.0 标签同步指向修复提交，再重建安装器并替换 setup/sha256 和发布说明。最终提交号与新资产校验结果由交付消息及本机验证记录提供。
+
+- 替换前将原安装器、校验文件、release 元数据和原 tag 提交号备份到 artifacts/release-v2.1.0-replacement-20261212/previous-release/。不将本机 artifacts 上传到代码仓库。
+- 2.1.0 同版本替换意味着已安装旧包的 2.1.0 用户仍需手动下载安装本次新 setup；数字版本检查不会将 2.1.0 判为高于 2.1.0。
+
+- 更新检查保留官方 latest release API、安装器选择及稳定版校验；API 失败后改用官方 github.com/releases/latest 重定向取得稳定版本，失败与回退记录到 StartupLog。回退仅链接实际 release 页面，不猜测安装包。API 8 秒预算，回退 10 秒预算；尊重调用者取消，不硬编码本机代理或凭据。
+- 本次生产 .NET 请求多次成功返回 2.1.0，未复现用户此前失败，故不能断言唯一根因；真实 API 响应匿名额度已用 50/60，验证了原来单点依赖和诊断缺失。强制 API 403 后，由真实公网官方 release 页面回退成功。
+- 网易云原有 /api/song/lyric/v1 接口能提供 YRC，无需新第三方服务。网易云歌曲优先按 OnlineProviderTrackId、OnlineCandidateKey、netease:id 或 online://netease/id 取原曲歌词，缓存音频不影响 ID；优先有效 YRC，无 YRC 回退 LRC，不再丢弃整首。
+- 手动歌词搜索改用 /api/cloudsearch/pc，使用实际输入关键词并展示非完全匹配候选；自动按元数据匹配仍要求歌名、歌手匹配及已知时长相差不超过 10 秒。网易云 LRC 也参与自动行级回退，与 LRCLIB 并发。
+- 真网验证 ID 185809 / 33894312 / 1824045033 分别得到 420 / 394 / 659 个逐字片段。日志中的“病懨懨”两个版本 ID 3451456590 / 3453809889 目前接口均只返回 LRC（46 行），没有 YRC；源码修复不能创造源站没有的逐字数据。
+- 顺序全量 Release 测试 Core 574/574、Avalonia 277/277；备份与真实服务探针位于 artifacts/update-lyrics-fix-20261212/，仅保留本机，不提交。
 
 ## 最新交付：PrismWave 2.1.0（2026-12-12）
 

@@ -261,6 +261,101 @@ public sealed class LyricsServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("provider-id")]
+    [InlineData("candidate-key")]
+    [InlineData("id")]
+    [InlineData("descriptor")]
+    public async Task NeteaseTrackLoadsYrcByIdWithoutSearch(string identity)
+    {
+        var track = CreateTrack("cached-audio.flac", true) with
+        {
+            OnlineProviderTrackId = identity == "provider-id" ? "185809" : null,
+            OnlineCandidateKey = identity == "candidate-key" ? "netease:185809" : null,
+            Id = identity == "id" ? "netease:185809" : "track",
+            Path = identity == "descriptor" ? "online://netease/185809" : "cached-audio.flac"
+        };
+        var requests = new List<Uri>();
+        using var client = new HttpClient(new StubHttpMessageHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            requests.Add(uri);
+            if (uri.Host != "music.163.com") return JsonResponse("{}");
+            Assert.Equal("/api/song/lyric/v1", uri.AbsolutePath);
+            Assert.Contains("id=185809", uri.Query);
+            return JsonResponse("""{"lrc":{"lyric":"[00:01]Line"},"yrc":{"lyric":"[1000,1200](1000,400,0)你(1400,800,0)好"}}""");
+        }));
+        var service = new LyricsService(new FakeSettingsService(CreateSettings()), client, Path.Combine(_tempDirectory, "id-cache"));
+        var document = await service.LoadLyricsDocumentAsync(track, forceOnline: true);
+        Assert.Equal("netease-yrc", document.Provider);
+        var line = Assert.Single(document.Lines);
+        Assert.Equal("你好", line.Text);
+        Assert.Equal(1.4, line.TimedSegments[1].StartSeconds);
+        Assert.Equal(2.2, line.TimedSegments[1].EndSeconds);
+        Assert.Single(requests);
+    }
+
+    [Fact]
+    public async Task NeteaseTrackFallsBackToItsOwnLrcWhenYrcIsAbsent()
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(request => JsonResponse(
+            request.RequestUri!.Host == "music.163.com" ? """{"yrc":null,"lrc":{"lyric":"[00:01]原版歌词"}}""" : "{}")));
+        var service = new LyricsService(new FakeSettingsService(CreateSettings()), client, Path.Combine(_tempDirectory, "lrc-cache"));
+        var document = await service.LoadLyricsDocumentAsync(CreateTrack("online://netease/3451456590", true), forceOnline: true);
+        Assert.Equal("netease", document.Provider);
+        Assert.Equal("原版歌词", Assert.Single(document.Lines).Text);
+        Assert.False(document.HasTimedSegments);
+    }
+
+    [Fact]
+    public async Task ManualNeteaseSearchUsesEditedQueryAndIncludesNonExactMatches()
+    {
+        string? searchQuery = null;
+        using var client = new HttpClient(new StubHttpMessageHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath == "/api/cloudsearch/pc")
+            {
+                searchQuery = Uri.UnescapeDataString(uri.Query);
+                return JsonResponse("""{"result":{"songs":[{"id":123,"name":"Song (Live)","ar":[{"name":"Other Artist"}],"al":{"name":"Live"},"dt":120000}]}}""");
+            }
+            return JsonResponse(uri.AbsolutePath == "/api/song/lyric/v1"
+                ? """{"yrc":{"lyric":"[1000,1000](1000,1000,0)Live"}}""" : "{}");
+        }));
+        var service = new LyricsService(new FakeSettingsService(CreateSettings()), client, Path.Combine(_tempDirectory, "search-cache"));
+        var results = await service.SearchOnlineLyricsAsync(CreateTrack("song.flac"), "Song Live Other Artist");
+        Assert.Contains("s=Song Live Other Artist", searchQuery);
+        Assert.Equal("Song (Live)", Assert.Single(results).TrackName);
+        // A manual candidate may be useful, but must not automatically replace this track's lyrics.
+        Assert.Null(await service.TryLoadWordSyncedLyricsDocumentAsync(CreateTrack("song.flac")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AutomaticNeteaseSearchChecksArtistAndDuration(bool matching)
+    {
+        using var client = new HttpClient(new StubHttpMessageHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath == "/api/cloudsearch/pc")
+                return JsonResponse(matching
+                    ? """{"result":{"songs":[{"id":123,"name":"Song","ar":[{"name":"Artist"}],"dt":120000}]}}"""
+                    : """{"result":{"songs":[{"id":123,"name":"Song","ar":[{"name":"Artist"}],"dt":240000},{"id":456,"name":"Song","ar":[{"name":"Other Artist"}],"dt":120000}]}}""");
+            return JsonResponse(uri.AbsolutePath == "/api/song/lyric/v1"
+                ? """{"yrc":{"lyric":"[1000,1000](1000,1000,0)Exact"}}""" : "{}");
+        }));
+        var service = new LyricsService(new FakeSettingsService(CreateSettings()), client, Path.Combine(_tempDirectory, "exact-cache"));
+        var result = await service.TryLoadWordSyncedLyricsDocumentAsync(CreateTrack("song.flac"));
+        if (matching) Assert.Equal("netease-yrc", result?.Provider);
+        else Assert.Null(result);
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json")
+    };
+
     private static TrackModel CreateTrack(string path, bool isRemote = false)
     {
         return new TrackModel(

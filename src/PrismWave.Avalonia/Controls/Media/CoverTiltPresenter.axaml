@@ -1,0 +1,16 @@
+<Panel xmlns="https://github.com/avaloniaui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+       xmlns:media="using:PrismWave.Avalonia.Controls.Media"
+       x:Class="PrismWave.Avalonia.Controls.Media.CoverTiltPresenter"
+       Background="Transparent">
+  <!-- Only the stationary panel participates in hit testing, even at a receding corner. -->
+  <Border x:Name="Plate" CornerRadius="16" Background="{StaticResource PrismSurfaceStrongBrush}"
+          IsHitTestVisible="False" RenderTransformOrigin="50%,50%">
+    <Panel>
+      <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="88"
+                 Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      <media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="16" DecodeMaxEdge="512" />
+      <Border x:Name="Glare" CornerRadius="16" Opacity="0" />
+    </Panel>
+  </Border>
+</Panel>

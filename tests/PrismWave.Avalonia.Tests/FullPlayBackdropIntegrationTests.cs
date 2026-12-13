@@ -11,9 +11,11 @@ using FluentAvalonia.Styling;
 using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Controls.Lyrics;
 using PrismWave.Avalonia.Views.Player;
+using PrismWave.Avalonia.Views.Shell;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Player;
+using PrismWave_WinUI.ViewModels.Shell;
 using SkiaSharp;
 using Xunit;
 
@@ -21,6 +23,134 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class FullPlayBackdropIntegrationTests
 {
+    [AvaloniaTheory]
+    [InlineData(1280)]
+    [InlineData(1440)]
+    [InlineData(1600)]
+    [InlineData(1920)]
+    public async Task FullPlayCoverTiltKeepsCenterAndPlaybackScaleInBothSidebarStates(int width)
+    {
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        var path = Path.Combine(Path.GetTempPath(), $"tilt-{Guid.NewGuid():N}.png");
+        var nextPath = Path.ChangeExtension(path, "light.png");
+        using (var bitmap = new SKBitmap(420, 420))
+        using (var canvas = new SKCanvas(bitmap))
+        using (var ink = new SKPaint { Color = SKColors.MistyRose, IsAntialias = true })
+        {
+            canvas.Clear(new SKColor(34, 30, 82));
+            canvas.DrawCircle(210, 210, 157, ink);
+            ink.Color = SKColors.Coral;
+            canvas.DrawCircle(210, 210, 108, ink);
+            ink.Color = new SKColor(34, 30, 82);
+            canvas.DrawCircle(210, 210, 36, ink);
+            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            using var file = File.Create(path);
+            data.SaveTo(file);
+            canvas.Clear(SKColors.AntiqueWhite);
+            using var light = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            using var nextFile = File.Create(nextPath);
+            light.SaveTo(nextFile);
+        }
+        var playback = new PlaybackStub(path);
+        var vm = new PlaybackViewModel(playback, new LyricsStub());
+        var shellVm = new ShellViewModel(new MemorySettings(), SettingsPageUiTests.Stub<ILibraryService>.Create(), vm);
+        var shell = new ShellPage(shellVm, route => route == "FullPlay" ? new FullPlayPage(vm) : new Panel());
+        var window = CreateWindow(shell, width);
+        try
+        {
+            Render(window);
+            shellVm.Navigate("FullPlay");
+            Render(window);
+            var cover = shell.GetVisualDescendants().OfType<CoverTiltPresenter>().Single();
+            var image = cover.GetVisualDescendants().OfType<StableCoverImage>().Single();
+            var scale = Assert.IsType<ScaleTransform>(Assert.IsType<Border>(cover.Parent).RenderTransform);
+            var plate = cover.FindControl<Border>("Plate")!;
+            var transform = Assert.IsType<MatrixTransform>(plate.RenderTransform);
+            Assert.Equal(path, image.SourcePath);
+            for (var i = 0; i < 100 && !image.Children.OfType<Image>().Any(c => c.Source != null); i++)
+            {
+                await Task.Delay(10);
+                Render(window);
+            }
+            Assert.Contains(image.Children.OfType<Image>(), c => c.Source != null);
+            Assert.Equal(0.93, scale.ScaleX, 4);
+            MotionPreferences.AnimationsEnabled = true;
+            foreach (var expanded in new[] { true, false })
+            {
+                shell.FindControl<SplitView>("Nav")!.IsPaneOpen = expanded;
+                Render(window);
+                // The pause transition retracts the edge by 14.7 DIP under a stationary mouse.
+                var p = expanded ? new Point(9, 9) : new Point(398, 398);
+                window.MouseMove(cover.TranslatePoint(p, window)!.Value);
+                playback.TogglePlayPause();
+                var sign = expanded ? -1 : 1;
+                for (var i = 0; i < 50; i++)
+                {
+                    await Task.Delay(10);
+                    Render(window);
+                    if (sign * transform.Matrix.M13 > 0.000075 && scale.ScaleX == (expanded ? 1 : 0.93)) break;
+                }
+                Assert.Equal(expanded ? 1 : 0.93, scale.ScaleX, 4);
+                Assert.Equal(sign, Math.Sign(transform.Matrix.M13));
+                Assert.Equal(sign, Math.Sign(transform.Matrix.M23));
+                var center = new Point(210, 210);
+                var delta = plate.TranslatePoint(center, window)!.Value - cover.TranslatePoint(center, window)!.Value;
+                Assert.InRange(((Vector)delta).Length, 0, 0.01);
+                Assert.True(cover.IsPointerOver);
+                if (Environment.GetEnvironmentVariable("PRISMWAVE_UI_EVIDENCE") is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    using var frame = window.CaptureRenderedFrame()!;
+                    frame.Save(Path.Combine(folder, $"cover-tilt-{width}-{expanded}.png"));
+                }
+                if (expanded)
+                {
+                    var oldBitmap = image.Children.OfType<Image>().Single().Source;
+                    playback.Play(playback.CurrentTrack! with { Id = "light", Path = "light.flac", CoverPath = nextPath });
+                    for (var i = 0; i < 80 && (image.Children.Count != 1 || ReferenceEquals(((Image)image.Children[0]).Source, oldBitmap)); i++)
+                    {
+                        await Task.Delay(10);
+                        Render(window);
+                    }
+                    Assert.Equal(nextPath, image.SourcePath);
+                    var newBitmap = Assert.Single(image.Children.OfType<Image>()).Source;
+                    Assert.NotNull(newBitmap);
+                    Assert.NotSame(oldBitmap, newBitmap);
+                    Assert.True(transform.Matrix.M13 < 0 && transform.Matrix.M23 < 0);
+                }
+            }
+        }
+        finally
+        {
+            window.Close();
+            File.Delete(path);
+            File.Delete(nextPath);
+        }
+    }
+
+    private sealed class MemorySettings : ISettingsService
+    {
+        public SettingsSnapshot Current { get; private set; } = new("zh-CN", false, true, "wasapi_shared", "auto", true, 220,
+            [], [], [], [], [], [], new FlutterPreferencesMigrationResult("", false, 0, DateTimeOffset.UtcNow, new Dictionary<string, object?>()));
+        public event EventHandler? SettingsChanged;
+        public Task SaveAsync(SettingsSnapshot snapshot) { Current = snapshot; SettingsChanged?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }
+    }
+
+    private static Window CreateWindow(Control content, int width)
+    {
+        var root = new Uri("avares://PrismWave.Avalonia/");
+        if (!Application.Current!.Resources.ContainsKey("PrismTextPrimaryBrush"))
+            Application.Current.Resources.MergedDictionaries.Add(new ResourceInclude(root)
+                { Source = new Uri(root, "Themes/PrismTokens.axaml") });
+        var window = new Window { Width = width, Height = 900, Content = content,
+            Background = Brushes.Black, RequestedThemeVariant = ThemeVariant.Dark };
+        window.Styles.Add(new FluentAvaloniaTheme { PreferSystemTheme = false });
+        window.Styles.Add(new StyleInclude(root) { Source = new Uri(root, "Themes/MacControls.axaml") });
+        window.Show();
+        return window;
+    }
+
     [AvaloniaTheory]
     [InlineData(1280)]
     [InlineData(1440)]
@@ -42,15 +172,7 @@ public sealed class FullPlayBackdropIntegrationTests
         }
         var vm = new PlaybackViewModel(new PlaybackStub(coverPath), new LyricsStub());
         var page = new FullPlayPage(vm);
-        var root = new Uri("avares://PrismWave.Avalonia/");
-        if (!Application.Current!.Resources.ContainsKey("PrismTextPrimaryBrush"))
-            Application.Current.Resources.MergedDictionaries.Add(new ResourceInclude(root)
-                { Source = new Uri(root, "Themes/PrismTokens.axaml") });
-        var window = new Window { Width = width, Height = 900, Content = page,
-            Background = Brushes.Black, RequestedThemeVariant = ThemeVariant.Dark };
-        window.Styles.Add(new FluentAvaloniaTheme { PreferSystemTheme = false });
-        window.Styles.Add(new StyleInclude(root) { Source = new Uri(root, "Themes/MacControls.axaml") });
-        window.Show();
+        var window = CreateWindow(page, width);
         try
         {
             Render(window);
@@ -115,15 +237,7 @@ public sealed class FullPlayBackdropIntegrationTests
         var callbacks = new Queue<Action<TimeSpan>>();
         var overlay = new AnimatedReveal { Child = host, ExitDuration = TimeSpan.FromMilliseconds(280),
             AnimationsEnabledOverride = false, AnimationFrameSchedulerOverride = callbacks.Enqueue };
-        var root = new Uri("avares://PrismWave.Avalonia/");
-        if (!Application.Current!.Resources.ContainsKey("PrismTextPrimaryBrush"))
-            Application.Current.Resources.MergedDictionaries.Add(new ResourceInclude(root)
-                { Source = new Uri(root, "Themes/PrismTokens.axaml") });
-        var window = new Window { Width = width, Height = 900, Content = overlay,
-            Background = Brushes.Black, RequestedThemeVariant = ThemeVariant.Dark };
-        window.Styles.Add(new FluentAvaloniaTheme { PreferSystemTheme = false });
-        window.Styles.Add(new StyleInclude(root) { Source = new Uri(root, "Themes/MacControls.axaml") });
-        window.Show();
+        var window = CreateWindow(overlay, width);
         try
         {
             PrismWave.Avalonia.Views.Shell.ShellPage.ShowImmersive(overlay, host, page);
@@ -201,7 +315,7 @@ public sealed class FullPlayBackdropIntegrationTests
     }
     private sealed class PlaybackStub(string coverPath) : IPlaybackService
     {
-        public TrackModel? CurrentTrack { get; } = new("controls-test", "test.flac", "测试歌曲", "歌手", "专辑", "04:00", coverPath, DurationSeconds: 240);
+        public TrackModel? CurrentTrack { get; private set; } = new("controls-test", "test.flac", "测试歌曲", "歌手", "专辑", "04:00", coverPath, DurationSeconds: 240);
         public IReadOnlyList<TrackModel> Queue => [];
         public PlaybackMode Mode => PlaybackMode.Loop;
         public PlaybackStatus Status => PlaybackStatus.Paused;
@@ -216,7 +330,7 @@ public sealed class FullPlayBackdropIntegrationTests
         public void SetVolume(double volume) { VolumeCalls++; Volume = volume; StateChanged?.Invoke(this, EventArgs.Empty); }
         public void SetLoading(bool loading) { IsLoading = loading; StateChanged?.Invoke(this, EventArgs.Empty); }
         public void Seek(double seconds) { }
-        public void Play(TrackModel track, IReadOnlyList<TrackModel>? queue = null) { }
+        public void Play(TrackModel track, IReadOnlyList<TrackModel>? queue = null) { CurrentTrack = track; StateChanged?.Invoke(this, EventArgs.Empty); }
         public void Stop() { }
         public void TogglePlayPause() { IsPlaying = !IsPlaying; StateChanged?.Invoke(this, EventArgs.Empty); }
         public void Next() { }

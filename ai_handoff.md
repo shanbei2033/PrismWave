@@ -1,12 +1,22 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-13（首页推荐、每日专辑与 FullPlay 歌词柔和模糊）
+更新于 2026-12-13（FullPlay 封面悬停倾斜、动态光影和回弹）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
 
-## 2026-12-13 本次交接（本地改动，未发布）
+## 2026-12-13 最新交接（FullPlay 封面悬停，main 开发版）
+
+鼠标悬停在 FullPlay 封面上即可倾斜。以封面中心为支点，鼠标所在一侧下沉，对侧翘起。移到中心会放平，移出后约 320 ms 回正，期间轻弹一次。柔和投影和反光随倾角变化，回正后消失。关闭页面动效会立即复位。
+
+- `FullPlayPage.axaml` 保留外层 `FullPlayCover` 的双击换封面和播放/暂停缩放（1.0 ↔ 0.93）。`CoverTiltPresenter` 在固定感应区读取鼠标坐标，只变换内层 `Plate`，避免边角下沉后反复触发移入和移出。保留 `Viewbox.ClipToBounds=False`，让翘起的边缘和阴影完整显示。
+- `CoverTiltMotion.cs` 按距中心的距离计算力度，四角最大倾角 10°，透视距离为边长的 3.2 倍。跟随采用临界阻尼，移出时回弹约 5%。`RequestAnimationFrame` 在姿态稳定后停止调度，控件卸载时取消旧回调。封面图继续由 `StableCoverImage` 加载及淡入。
+- Release 构建 0 警告、0 错误。Avalonia 全量 310/310 通过，含封面相关定向测试 10/10。本轮未改动 Core，未重跑 Core/WinUI。测试覆盖四角与边缘、中心固定、60/120/144 Hz 模拟帧间隔、快速反向、双击事件、暂停缩放、切歌换图、关闭动效及卸载。
+- Headless/Skia 已验证 1280、1440、1600、1920 四种宽度与侧栏展开、折叠共八种布局。本机 `artifacts/fullplay-cover-tilt/` 中的 `avalonia.trx`、`tilt.trx`、`matrix.jpg` 和 `FullPlay-cover-tilt.gif` 仅作验证留档。动图取自页面渲染帧，鼠标位置为后期标注。
+- **待实机验证** 在 Windows 200% DPI 下播放歌曲，沿封面四角移动鼠标并快速移出、移回，检查 GPU 渲染下的跟随手感、边缘投影和双击换封面。本次仅同步源码、测试与交接文档，未更新 v2.1.0 安装包或标签。
+
+## 2026-12-13 首页与歌词改动（已提交至 main，`8f7bb8c`）
 
 ### FullPlay 只让正在唱的歌词清晰
 
@@ -23,9 +33,9 @@
 - `OnlineHomeService.DailyAlbum.cs` 按北京时间选取当日专辑，优先使用 schema 8 首页专辑数据，候选不足时查询网易云新碟。只缓存曲目完整、至少三首且无重复的专辑。离线或请求失败时回退到 `daily-album.json` 中的有效缓存，无可用数据时隐藏板块。`HomeViewModel.DailyAlbum.cs` 处理加载与播放。
 - 首页改动完成时 Core/WinUI 629/629、Avalonia 300/300 通过。`artifacts/daily-album-20261213/matrix/matrix.json` 记录了 1280、1440、1600、1920 四种宽度下侧栏展开和折叠共八种布局，均显示封面和三首预览，推荐副标题均已隐藏。
 
-本次未提交、推送或更新安装包。上述测试报告、截图和备份保存在本机 `artifacts/` 下。
+上述改动已随 `8f7bb8c` 推送至 main，未更新安装包。测试报告、截图和备份保存在本机 `artifacts/` 下。
 
-## 首页「为你推荐」（2026-12-13，本地实现，未发布）
+## 首页「为你推荐」（2026-12-13，已合入 main，未发布）
 
 Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两列共十首歌，保留「换一批」，隐藏推荐理由。首次显示「发现好歌」，有收藏、自建歌单曲目或最近 90 天内有效收听三首不同歌曲后显示「为你推荐」。进入首页、换批或刷新时读取当前偏好。单击和右键「立即播放」使用当前批次建立队列，后续换批不会改写正在播放的队列。
 
@@ -33,7 +43,7 @@ Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两�
 - `MusicPreferenceService` 从当前收藏和自建歌单分别加 10 分和 6 分。`MusicRecommendationService` 先返回可用的本地批次，按在线开关查询网易云相似歌曲、网易云或咪咕歌手作品，并发上限 3，联网预算 5 秒。支持跨日更新、请求失效、预生成下一批及网络失败时使用本地曲风候选。`RecommendationMixer` 默认按相似歌曲 5 首、歌手作品 3 首、曲风作品 2 首混合，候选不足时补位。按歌曲名与主歌手、同平台曲目 ID 去重，排除 Top 100，每位歌手最多两首，优先避开已收藏、已加歌单、近七天听过和前三批出现的歌。
 - 推荐数据在 `%LOCALAPPDATA%\PrismWave\recommendations\` 下的 `listening.json` 和 `home.json`。设置 → 在线 → 为你推荐 → 清除听歌记录与推荐缓存，保留收藏和歌单。听歌记录留在本机，联网查询会使用选中的曲目 ID、歌名和歌手名。推荐不保存试听链接，沿用普通播放解析。保留 WinUI 旧页面绑定及前序搜索、Audius 封面和曲库高亮改动。
 - Release 构建 0 警告、0 错误，Core 624/624、Avalonia 300/300，0 跳过。Headless/Skia 下 1280、1440、1600、1920 × 侧栏展开与折叠，滚动后各显示十首和十张封面，换批、队列和设置入口通过。五份真实首页缓存和内置数据分别连换四批，每份 40 首不同歌曲，与相应 Top 100 零重合。联网探针获取五首带封面的相似歌曲和十首歌手作品。本机 Release 原生窗口已启动，日志确认 Home，进程响应正常。截图来自 Headless，未评估长期推荐偏好命中率。
-- 测试结果、探针、截图及备份在 `artifacts/home-recommendations-20261213/`，仅保留本机。本轮未提交、推送或更新安装包。
+- 测试结果、探针、截图及备份在 `artifacts/home-recommendations-20261213/`，仅保留本机。推荐功能已随 `8f7bb8c` 推送至 main，未更新安装包。
 
 ## 最新修复：曲库末尾当前播放高亮错行（2026-12-12，未发布）
 
@@ -200,13 +210,13 @@ Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两�
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | 2026-12-13 回归通过 `tests/PrismWave.WinUI.Tests/` 629 项、`tests/PrismWave.Avalonia.Tests/` 301 项，合计 930/930 |
+| 测试工程 | 2026-12-13 封面悬停改动后 Avalonia 310/310 通过。Core/WinUI 最近一次结果为上一批次的 629/629 |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
 | 重写方案文档 | `docs/superpowers/specs/2026-10-09-avalonia-crossplatform-ui-rewrite.md` |
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
-| GitHub Release | [`v2.0.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)（安装器资产已更新） |
+| GitHub Release | [`v2.1.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0)（标签指向 `793b870`，未包含 12 月 13 日的首页、歌词与封面改动） |
 
 Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。最新回归结果见上表。下文各轮测试数量仅代表对应日期的结果。
 
@@ -308,7 +318,7 @@ src/PrismWave.WinUI/           旧版 WinUI 3（对照基线，不新增功能�
 - MVVM：ViewModel 在 Core（CommunityToolkit.Mvvm），Avalonia View 仅 XAML + 少量 code-behind。
 - `AppServices` 是手工组合根——不要把 mpv/文件系统/网络请求塞进页面 code-behind。
 - 歌词舞台由 `LyricsStage` 通过 `TopLevel.RequestAnimationFrame` 逐帧更新各行 `LyricsLinePresenter`。Core 的 `LyricsSceneController` 管理滚动动画（0.32 秒 EaseInOutCubic）、卡拉 OK 进度和手动浏览。FullPlay 启用非当前行模糊，稳态只绘制缓存的高斯模糊位图，当前行直接绘制清晰文字。
-- 封面统一走 `StableCoverImage`（自带 CornerRadius 圆角裁剪、DecodeMaxEdge 降采样、位图生命周期管理），解码结果进 `CoverBitmapCache`（进程级 LRU，128MB，key=maxEdge|source）——列表滚动/页面重建不再重复下载解码。
+- 封面统一走 `StableCoverImage`（自带 CornerRadius 圆角裁剪、DecodeMaxEdge 降采样、位图生命周期管理），解码结果进 `CoverBitmapCache`（进程级 LRU，32 MiB，最多 512 条，key=maxEdge|source）——列表滚动/页面重建不再重复下载解码。
 - Shell 主路由页面实例缓存在 `ShellPage.axaml.cs`（Home/Search/Library/Albums/Artists/Favorites/Settings 七路由复用）；嵌套路由详情页与沉浸式路由不缓存。
 - 专辑页/搜索结果用 `fa:ItemsRepeater` + `fa:UniformGridLayout`/`fa:StackLayout` 虚拟化（Avalonia 本体无 ItemsRepeater，由 FluentAvalonia 提供）。
 - 动效原则：**从简，仅保留功能性过渡**（页面转场、覆盖层、悬停），不做装饰性动画。

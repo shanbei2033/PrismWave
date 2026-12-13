@@ -173,6 +173,34 @@ public sealed class OnlineProviderServiceTests
     }
 
     [Fact]
+    public async Task MiguSearchResolvesArtworkOnTheImageHostAndSkipsUnusableFields()
+    {
+        const string response = """
+            [
+              {"copyrightId":"1","songName":"晴天","img1":"/data/oss/small.webp","img2":"/data/oss/medium.webp","img3":"/data/oss/large.webp"},
+              {"copyrightId":"2","songName":"B","cover":" ","picUrl":"null","img3":"bad","img2":"/data/resource-service/file-down/00/0p/re/9c"},
+              {"copyrightId":"3","songName":"C","img1":"data/oss/small.jpg?size=200"},
+              {"copyrightId":"4","songName":"D","picUrl":"//img.test/cover.png","img1":"/data/small.jpg"},
+              {"copyrightId":"5","songName":"E","cover":"http://img.test/cover.jpg"},
+              {"copyrightId":"6","songName":"F","cover":"file:///c:/invalid.jpg","img1":"null"}
+            ]
+            """;
+        var service = new OnlineProviderService(new HttpClient(new ProviderStubHandler(miguResponse: response)));
+
+        var songs = await service.SearchProviderAsync("晴天", "migu");
+
+        Assert.Equal(new string?[]
+        {
+            "https://d.musicapp.migu.cn/data/oss/large.webp",
+            "https://d.musicapp.migu.cn/data/resource-service/file-down/00/0p/re/9c",
+            "https://d.musicapp.migu.cn/data/oss/small.jpg?size=200",
+            "https://img.test/cover.png",
+            "https://img.test/cover.jpg",
+            null
+        }, songs.Select(song => song.CoverUrl));
+    }
+
+    [Fact]
     public async Task SearchAsync_IgnoresMiguHtmlWithoutBlockingOtherProviders()
     {
         var service = new OnlineProviderService(new HttpClient(new MiguHtmlHandler()));
@@ -568,7 +596,8 @@ public sealed class OnlineProviderServiceTests
 
     private sealed class ProviderStubHandler(
         bool qqPlayable = true,
-        bool onlyAudiusSearch = false) : HttpMessageHandler
+        bool onlyAudiusSearch = false,
+        string? miguResponse = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
         private readonly List<RequestedEndpoint> _requests = new();
@@ -648,7 +677,7 @@ public sealed class OnlineProviderServiceTests
 
             if (uri.Host == "app.u.nf.migu.cn" && uri.AbsolutePath.Contains("song/item/search", StringComparison.Ordinal))
             {
-                return Json("""
+                return Json(miguResponse ?? """
                     [{"copyrightId":"mg-1","contentId":"content-1","songName":"Song","singerList":[{"name":"Artist"}],"album":"Album","duration":120,"img1":"https://cover.test/migu.jpg"}]
                     """);
             }

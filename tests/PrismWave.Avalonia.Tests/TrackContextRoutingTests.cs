@@ -222,20 +222,29 @@ public sealed class TrackContextRoutingTests
     }
 
     [AvaloniaTheory]
-    [InlineData(1280, true)]
     [InlineData(860, false)]
-    public async Task RecommendationMenuAndClickUseTheVisibleQueueAndRefreshKeepsPlayback(int width, bool wide)
+    [InlineData(1280, true)] [InlineData(1280, false)]
+    [InlineData(1440, true)] [InlineData(1440, false)]
+    [InlineData(1600, true)] [InlineData(1600, false)]
+    [InlineData(1920, true)] [InlineData(1920, false)]
+    public async Task RecommendationMenuAndClickUseTheVisibleQueueAndRefreshKeepsPlayback(int width, bool expanded)
     {
         using var data = new ServicesFixture(10);
         var home = new HomeViewModel(new HomeStub(data.HomeSongs), data.Playback, null,
             new DemoBatches(), () => [], () => [], data.Services.SettingsService);
         typeof(AppServices).GetProperty(nameof(AppServices.Home))!.SetValue(data.Services, home);
-        await home.EnterHomeAsync();
-        var page = new HomePage();
-        var window = WindowFor(page, width);
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        data.Services.Shell.Navigate("Home");
+        var shell = new ShellPage();
+        var window = WindowFor(shell, width);
         try
         {
+            shell.FindControl<SplitView>("Nav")!.IsPaneOpen = expanded;
+            Render(window);
+            var page = Assert.IsType<HomePage>(shell.FindControl<PageTransitionHost>("ContentHost")!.Content);
             var list = page.GetVisualDescendants().OfType<TrendingSongList>().Single();
+            var wide = width >= 1280;
             Assert.Equal("发现好歌", list.FindControl<TextBlock>("RecommendationHeading")!.Text);
             Assert.Equal(5, list.LeftTracks.Count);
             Assert.Equal(5, list.RightTracks.Count);
@@ -247,18 +256,63 @@ public sealed class TrackContextRoutingTests
             RightClick(window, (Control)left.ContainerFromIndex(1)!);
             var menu = Assert.IsType<ContextMenu>(input.OpenMenu);
             Assert.Equal(0, data.Playback.PlayCalls);
+            Assert.Equal((-1, -1), (left.SelectedIndex, right.SelectedIndex));
             Click(Item(menu, "PlayTrack"));
             await Until(window, () => data.Playback.PlayCalls == 1);
             Assert.Equal(home.RecommendedTracks.Select(t => t.Title), data.Playback.Queue.Select(t => t.Title));
             Assert.Same(data.Playback.Queue[1], data.Playback.CurrentTrack);
+            Assert.Equal((1, -1), (left.SelectedIndex, right.SelectedIndex));
             Click((Control)left.ContainerFromIndex(0)!);
             await Until(window, () => data.Playback.PlayCalls == 2);
+            Assert.Equal(0, left.SelectedIndex);
+            right.BringIntoView();
+            Render(window);
+            var second = (Control)right.ContainerFromIndex(1)!;
+            second.BringIntoView();
+            Render(window);
+            Click(second);
+            await Until(window, () => data.Playback.PlayCalls == 3);
+            Assert.Same(data.Playback.Queue[6], data.Playback.CurrentTrack);
+            Save(window, $"recommendation-right-{width}-{expanded}.png");
+            Assert.Equal((-1, 1), (left.SelectedIndex, right.SelectedIndex));
+
+            left.BringIntoView();
+            Render(window);
+            var first = (Control)left.ContainerFromIndex(0)!;
+            first.BringIntoView();
+            Render(window);
+            Click(first);
+            await Until(window, () => data.Playback.PlayCalls == 4);
+            Assert.Equal((0, -1), (left.SelectedIndex, right.SelectedIndex));
             var old = data.Playback.Queue;
-            Assert.Same(old[0], data.Playback.CurrentTrack);
-            Click(list.FindControl<Button>("NextRecommendationsButton")!);
+            // A resolved queue entry can have a different ID. Prefer its path across both columns.
+            data.Playback.Play(old[7] with { Id = old[0].Id }, old);
+            Render(window);
+            Assert.Equal((-1, 2), (left.SelectedIndex, right.SelectedIndex));
+            Assert.True(first.Focus());
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            Render(window);
+            Assert.Equal((-1, 2), (left.SelectedIndex, right.SelectedIndex));
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Render(window);
+            Assert.Same(data.Playback.Queue[1], data.Playback.CurrentTrack);
+            Assert.Equal((1, -1), (left.SelectedIndex, right.SelectedIndex));
+            data.Playback.Stop();
+            Render(window);
+            Assert.Equal((-1, -1), (left.SelectedIndex, right.SelectedIndex));
+            data.Playback.Play(old[0], old);
+            Render(window);
+            Assert.Equal((0, -1), (left.SelectedIndex, right.SelectedIndex));
+            var next = list.FindControl<Button>("NextRecommendationsButton")!;
+            next.BringIntoView();
+            Render(window);
+            Click(next);
             await Until(window, () => home.RecommendedTracks[0].Title == "推荐 2-0");
             Assert.Same(old, data.Playback.Queue);
             Assert.Same(old[0], data.Playback.CurrentTrack);
+            Assert.Equal((-1, -1), (left.SelectedIndex, right.SelectedIndex));
             Assert.Equal("为你推荐", list.FindControl<TextBlock>("RecommendationHeading")!.Text);
         }
         finally { window.Close(); }
@@ -365,6 +419,8 @@ public sealed class TrackContextRoutingTests
             var page = Assert.IsType<SearchPage>(shell.FindControl<PageTransitionHost>("ContentHost")!.Content);
             Grid Row(string provider) => page.GetVisualDescendants().OfType<Grid>()
                 .Single(row => row.Tag is SearchResultModel result && result.ProviderKey == provider && row.IsEffectivelyVisible);
+            var wave = Assert.Single(page.GetVisualDescendants().OfType<SearchWave>());
+            Assert.False(wave.IsEffectivelyVisible);
             var vm = data.Services.Search;
             vm.Query = "夏天";
             var search = vm.RunSearchCommand.ExecuteAsync(null);
@@ -374,15 +430,89 @@ public sealed class TrackContextRoutingTests
             Save(window, $"early-{width}-{expanded}.png");
             Assert.True(vm.IsSearching);
             Assert.True(Row("audius").Bounds.Height > 0);
+            Assert.Empty(page.GetVisualDescendants().OfType<ProgressBar>());
+            Assert.True(wave.IsEffectivelyVisible);
+            Assert.Single(page.GetVisualDescendants().OfType<TextBlock>(),
+                label => label.IsEffectivelyVisible && label.Text == "正在搜索…");
+            var row = Row("audius");
+            var waveY = wave.TranslatePoint(default, page)!.Value.Y;
+            Assert.InRange(waveY, row.TranslatePoint(default, page)!.Value.Y + row.Bounds.Height,
+                page.Bounds.Height - wave.Bounds.Height);
             pending.SetResult();
             await search;
             Render(window);
             Assert.False(vm.IsSearching);
+            Assert.False(wave.IsEffectivelyVisible);
+            Assert.DoesNotContain(page.GetVisualDescendants().OfType<TextBlock>(),
+                label => label.IsEffectivelyVisible && label.Text == "正在搜索…");
             var domestic = Row("netease");
             var foreign = Row("audius");
             Assert.True(domestic.Bounds.Width > 0);
             Assert.True(domestic.TranslatePoint(default, page)!.Value.Y < foreign.TranslatePoint(default, page)!.Value.Y);
             Save(window, $"search-batch-{width}-{expanded}.png");
+        }
+        finally { pending.TrySetResult(); window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task SearchWaveAnimatesBelowTheScrollableResultsAndStopsWhenDisabledOrFinished()
+    {
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var data = new ServicesFixture(30, new OnlineProviderService(adapters:
+            [new SearchAdapter("migu", pending.Task)]));
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = true;
+        var page = new SearchPage();
+        var frames = new Queue<Action<TimeSpan>>();
+        var window = WindowFor(page);
+        try
+        {
+            var wave = Assert.Single(page.GetVisualDescendants().OfType<SearchWave>());
+            wave.AnimationFrameSchedulerOverride = frames.Enqueue;
+            var vm = data.Services.Search;
+            vm.Query = "歌曲";
+            var running = vm.RunSearchCommand.ExecuteAsync(null);
+            Render(window);
+            var scroll = page.FindControl<FluentAvalonia.UI.Controls.ItemsRepeater>("ResultsList")!
+                .GetVisualAncestors().OfType<ScrollViewer>().First();
+            Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+            var position = wave.TranslatePoint(default, page)!.Value;
+            Assert.True(position.Y >= scroll.TranslatePoint(default, page)!.Value.Y + scroll.Bounds.Height);
+
+            byte[] Frame(int ms)
+            {
+                Assert.Single(frames);
+                frames.Dequeue()(TimeSpan.FromMilliseconds(ms));
+                Render(window);
+                Save(window, $"wave-{ms:D4}.png");
+                using var image = window.CaptureRenderedFrame()!;
+                using var output = new MemoryStream();
+                image.Save(output);
+                return output.ToArray();
+            }
+
+            var initial = Frame(0);
+            Assert.False(initial.SequenceEqual(Frame(275)));
+            scroll.Offset = new Vector(0, 420);
+            Render(window);
+            Assert.Equal(position, wave.TranslatePoint(default, page)!.Value);
+            MotionPreferences.AnimationsEnabled = false;
+            Render(window);
+            frames.Dequeue()(TimeSpan.FromMilliseconds(550));
+            Render(window);
+            Assert.Empty(frames);
+            Assert.True(wave.IsEffectivelyVisible);
+            Save(window, "wave-reduced.png");
+            MotionPreferences.AnimationsEnabled = true;
+            Render(window);
+            Assert.Single(frames);
+            pending.SetResult();
+            await running;
+            Render(window);
+            frames.Dequeue()(TimeSpan.FromMilliseconds(825));
+            Render(window);
+            Assert.False(wave.IsEffectivelyVisible);
+            Assert.Empty(frames);
         }
         finally { pending.TrySetResult(); window.Close(); }
     }

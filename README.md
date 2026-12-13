@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.1.0-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.2.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -78,15 +78,16 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## Latest release: v2.1.0 (Avalonia edition)
+## Latest release: v2.2.0 (Avalonia edition)
 
-Version 2.1.0 adds a brand startup animation, a dedicated track properties page, adjustable full-screen lyric sizes,
-and single-line lyrics that scroll horizontally with playback. It also improves track menus, playback highlighting,
-online source recovery, account profiles, persistence, and memory use.
+Version 2.2.0 adds personalized song recommendations and a daily album on the home page.
+Full-screen playback keeps the current lyric in focus and tilts the cover as you move the pointer.
+Search now shows results as they arrive, with a single loading animation and improved Migu and Audius artwork.
+This release also fixes duplicate playback highlights in recommendations and the library.
 
-Download the Windows x64 installer from the [v2.1.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0).
+Download the Windows x64 installer from the [v2.2.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.2.0).
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
-See the [release notes](docs/releases/v2.1.0.md) for the full list of changes.
+See the [release notes](docs/releases/v2.2.0.md) for the full list of changes.
 
 To build the installer locally, install .NET 10 SDK and Inno Setup 6, then run:
 
@@ -94,7 +95,7 @@ To build the installer locally, install .NET 10 SDK and Inno Setup 6, then run:
 .\tools\build_installer.ps1
 ```
 
-The installer and SHA-256 checksum are written to `artifacts/release-v2.1.0/`.
+The installer and SHA-256 checksum are written to `artifacts/release-v2.2.0/`.
 
 ## Audio notes
 

@@ -78,10 +78,12 @@
       </Grid.ColumnDefinitions>
       <ListBox x:Name="LeftList" ItemsSource="{Binding #TrendingRoot.LeftTracks}"
                ItemTemplate="{StaticResource RecommendationRow}" SelectionMode="Single"
+               infra:PlaybackRowSelection.PlaybackOnly="True" AutoScrollToSelectedItem="False"
                Background="Transparent" BorderThickness="0"
                ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
       <ListBox x:Name="RightList" Grid.Column="1" ItemsSource="{Binding #TrendingRoot.RightTracks}"
                ItemTemplate="{StaticResource RecommendationRow}" SelectionMode="Single"
+               infra:PlaybackRowSelection.PlaybackOnly="True" AutoScrollToSelectedItem="False"
                Background="Transparent" BorderThickness="0"
                ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
     </Grid>

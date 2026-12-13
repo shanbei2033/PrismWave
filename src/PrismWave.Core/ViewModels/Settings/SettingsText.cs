@@ -106,6 +106,7 @@ public sealed partial class SettingsText
     public string SearchTitle => T("搜索", "搜尋", "Search");
     public string SearchOnlineLocalPlaceholder => T("搜索在线和本地音乐", "搜尋線上與本機音樂", "Search online and local music");
     public string SearchHistoryTitle => T("搜索历史", "搜尋記錄", "Search history");
+    public string SearchInProgress => T("正在搜索…", "正在搜尋…", "Searching…");
     public string DeleteHistoryEntry => T("删除此记录", "刪除此筆記錄", "Delete this entry");
     public string NoSearchHistory => T("暂无搜索历史", "目前沒有搜尋記錄", "No search history yet");
     public string NoSearchResults => T("未找到相关歌曲、专辑或艺术家", "找不到相關歌曲、專輯或藝人", "No matching songs, albums, or artists found");

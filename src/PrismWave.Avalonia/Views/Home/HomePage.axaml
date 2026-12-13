@@ -1,6 +1,7 @@
 <UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:app="using:PrismWave.Avalonia"
              xmlns:home="using:PrismWave.Avalonia.Controls.Home"
              x:Class="PrismWave.Avalonia.Views.Home.HomePage">
   <Grid Margin="32,22,32,0" RowDefinitions="Auto,*">
@@ -39,6 +40,7 @@
         <home:TrendingSongList
             Margin="0,20,16,16"
             ItemsSource="{Binding RecommendedTracks}"
+            CurrentTrack="{Binding Source={x:Static app:App.Services}, Path=Playback.CurrentTrack}"
             PlayCommand="{Binding PlayRecommendationCommand}" />
 
         <home:EditorialFeature

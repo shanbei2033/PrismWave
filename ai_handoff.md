@@ -1,12 +1,19 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-13（FullPlay 封面悬停倾斜、动态光影和回弹）
+更新于 2026-12-14（PrismWave 2.2.0）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
 
-## 2026-12-13 最新交接（FullPlay 封面悬停，main 开发版）
+## 2026-12-14 PrismWave 2.2.0
+
+- 本版包含下方首页推荐、每日专辑、歌词焦点、封面悬停、搜索分批返回及曲库高亮改动。下文的未发布状态为各开发阶段记录。完整版本说明见 [v2.2.0](docs/releases/v2.2.0.md)。
+- 首页推荐两列共享 `Playback.CurrentTrack`。在 `TrendingSongList` 中通过 `HomeViewModel.RecommendationTrack` 生成与播放队列相同的身份信息，先匹配整个批次中的来源路径，再按 ID 匹配。换批只更新显示，不改队列。
+- 咪咕封面补齐相对路径，缺图时在同次搜索的其他来源中匹配。搜索框及分组内移除加载动画，结果区底部只显示一组 `SearchWave`。详见 [UI 验证记录](docs/qa/2026-10-10-avalonia-ui-test-findings.md)。
+- Release 构建 0 警告、0 错误。Core/WinUI 631/631、Avalonia 318/318 通过。安装器由 `tools/build_installer.ps1 -Version 2.2.0` 生成，安装包、校验文件和本机验证结果在 `artifacts/release-v2.2.0/`。GitHub 发布正文沿用中文条目，末尾追加最终安装包的 SHA-256。
+
+## 2026-12-13 FullPlay 封面悬停（main 开发版）
 
 鼠标悬停在 FullPlay 封面上即可倾斜。以封面中心为支点，鼠标所在一侧下沉，对侧翘起。移到中心会放平，移出后约 320 ms 回正，期间轻弹一次。柔和投影和反光随倾角变化，回正后消失。关闭页面动效会立即复位。
 

@@ -1863,10 +1863,24 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             CleanText(artist),
             CleanText(ReadString(item, "albumName") ?? ReadString(item, "album") ?? string.Empty),
             ParseDuration(ReadString(item, "duration")),
-            NormalizeUrl(ReadString(item, "cover")
-                ?? ReadString(item, "picUrl")
-                ?? ReadString(item, "img1")
-                ?? ReadString(item, "img2")));
+            ReadMiguCover(item));
+    }
+
+    private static string? ReadMiguCover(JsonElement item)
+    {
+        // The PC API serves img3/2/1 at decreasing sizes on a separate image host.
+        // Retain the large source for the player. Search rows downsample it on decode.
+        foreach (var field in new[] { "cover", "picUrl", "img3", "img2", "img1" })
+        {
+            var url = NormalizeUrl(ReadString(item, field));
+            if (url is null) continue;
+            if (url.StartsWith("/data/", StringComparison.Ordinal) || url.StartsWith("data/", StringComparison.Ordinal))
+                url = "https://d.musicapp.migu.cn/" + url.TrimStart('/');
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+                return uri.AbsoluteUri;
+        }
+
+        return null;
     }
 
     private static OnlineProviderTrackModel? ParseQqSmartboxTrack(JsonElement item)

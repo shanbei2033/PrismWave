@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using PrismWave_WinUI.Models;
+using PrismWave_WinUI.ViewModels.Home;
 
 namespace PrismWave.Avalonia.Controls.Home;
 
@@ -19,6 +20,7 @@ public sealed partial class TrendingSongList : UserControl
     private INotifyCollectionChanged? _observableItems;
 
     private double _lastResponsiveWidth = -1;
+    private bool _syncingSelection;
 
     public TrendingSongList()
     {
@@ -30,6 +32,8 @@ public sealed partial class TrendingSongList : UserControl
         }
         TrackListInteraction.Attach(LeftList, Play);
         TrackListInteraction.Attach(RightList, Play);
+        LeftList.SelectionChanged += (_, _) => SyncPlaybackSelection();
+        RightList.SelectionChanged += (_, _) => SyncPlaybackSelection();
         LayoutUpdated += OnSelfLayoutUpdated;
     }
 
@@ -57,6 +61,15 @@ public sealed partial class TrendingSongList : UserControl
     public static readonly StyledProperty<ICommand?> PlayCommandProperty = StyledProperty<ICommand?>.Register<
         TrendingSongList, ICommand?>(nameof(PlayCommand));
 
+    public static readonly StyledProperty<TrackModel?> CurrentTrackProperty =
+        AvaloniaProperty.Register<TrendingSongList, TrackModel?>(nameof(CurrentTrack));
+
+    public TrackModel? CurrentTrack
+    {
+        get => GetValue(CurrentTrackProperty);
+        set => SetValue(CurrentTrackProperty, value);
+    }
+
     public IEnumerable? ItemsSource
     {
         get => GetValue(ItemsSourceProperty);
@@ -79,6 +92,10 @@ public sealed partial class TrendingSongList : UserControl
         if (change.Property == ItemsSourceProperty)
         {
             AttachItems(change.OldValue as IEnumerable, change.NewValue as IEnumerable);
+        }
+        else if (change.Property == CurrentTrackProperty)
+        {
+            SyncPlaybackSelection();
         }
     }
 
@@ -113,6 +130,28 @@ public sealed partial class TrendingSongList : UserControl
 
         Replace(LeftTracks, items.Take(5));
         Replace(RightTracks, items.Skip(5).Take(5));
+        SyncPlaybackSelection();
+    }
+
+    private void SyncPlaybackSelection()
+    {
+        if (_syncingSelection) return;
+        _syncingSelection = true;
+        try
+        {
+            // Both columns represent one queue. Resolve the path across the whole batch before falling back to ID.
+            RecommendationItem? match = null;
+            if (CurrentTrack is { } current)
+            {
+                var rows = LeftTracks.Concat(RightTracks);
+                match = rows.FirstOrDefault(row => string.Equals(row.PlaybackTrack.Path, current.Path, StringComparison.OrdinalIgnoreCase))
+                    ?? rows.FirstOrDefault(row => row.PlaybackTrack.Id == current.Id);
+            }
+
+            LeftList.SelectedItem = LeftTracks.FirstOrDefault(row => ReferenceEquals(row, match));
+            RightList.SelectedItem = RightTracks.FirstOrDefault(row => ReferenceEquals(row, match));
+        }
+        finally { _syncingSelection = false; }
     }
 
     private static void Replace(
@@ -126,5 +165,8 @@ public sealed partial class TrendingSongList : UserControl
         }
     }
 
-    public sealed record RecommendationItem(HomeTrackModel Track);
+    public sealed record RecommendationItem(HomeTrackModel Track)
+    {
+        internal TrackModel PlaybackTrack { get; } = HomeViewModel.RecommendationTrack(Track);
+    }
 }

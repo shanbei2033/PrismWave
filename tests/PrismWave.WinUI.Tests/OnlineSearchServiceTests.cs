@@ -148,6 +148,51 @@ public sealed class OnlineSearchServiceTests
     }
 
     [Fact]
+    public async Task MissingMiguCoverUsesOnlyMatchingArtworkAsOtherProvidersArrive()
+    {
+        var missing = new OnlineProviderTrackModel("migu", "mg", "晴天", "周杰伦", "叶惠美", 270,
+            DirectAudioUrl: "https://audio.test/mg");
+        var original = missing with { ProviderTrackId = "mg2", CoverUrl = "https://img.test/original.jpg" };
+        var match = missing with { Provider = "netease", CoverUrl = "https://img.test/match.jpg", DurationSeconds = 271,
+            DirectAudioUrl = null };
+        OnlineProviderTrackModel[] other =
+        [
+            match with { ProviderTrackId = "a", Artist = "另一位歌手", CoverUrl = "https://img.test/other.jpg" },
+            match with { ProviderTrackId = "b", Title = "晴天 (Live)", CoverUrl = "https://img.test/live.jpg" },
+            match with { ProviderTrackId = "c", Album = "演唱会", CoverUrl = "https://img.test/album.jpg" },
+            match with { ProviderTrackId = "d", DurationSeconds = 310, CoverUrl = "https://img.test/long.jpg" },
+            match with { ProviderTrackId = "e", CoverUrl = "/not-an-online-cover" }
+        ];
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var providers = new FakeProviderService([missing, original, .. other, match])
+        {
+            SearchProviders = ["migu", "netease"],
+            OnSearch = async (provider, token) =>
+            {
+                if (provider == "migu") return [missing, original];
+                await ready.Task.WaitAsync(token);
+                return [.. other, match];
+            }
+        };
+        var service = new OnlineSearchService(new FakeLibraryService([]), providers);
+        await using var batches = service.SearchOnlineBatchesAsync("晴天").GetAsyncEnumerator();
+        Assert.True(await batches.MoveNextAsync());
+        var first = batches.Current.Single(result => result.Source == missing.Descriptor);
+        Assert.Null(first.CoverPath);
+        ready.SetResult();
+        Assert.True(await batches.MoveNextAsync());
+        var final = batches.Current;
+        Assert.Equal(first with { CoverPath = match.CoverUrl }, final.Single(result => result.Source == missing.Descriptor));
+        Assert.Equal(original.CoverUrl, final.Single(result => result.Source == original.Descriptor).CoverPath);
+        Assert.Null(first.CoverPath);
+        Assert.Equal(new[] { "migu", "netease" }, providers.DirectRequests);
+        Assert.Equal(final, await service.SearchAsync("晴天"));
+
+        var noMatch = new OnlineSearchService(new FakeLibraryService([]), new FakeProviderService([missing, .. other]));
+        Assert.Null((await noMatch.SearchAsync("晴天")).Single(result => result.Source == missing.Descriptor).CoverPath);
+    }
+
+    [Fact]
     public async Task SearchOnlineBatchesAsync_AllSixDomesticProvidersOutrankAudiusEvenForWeakerMatches()
     {
         string[] domestic = ["netease", "kuwo", "migu", "qq", "kugou", "taihe"];

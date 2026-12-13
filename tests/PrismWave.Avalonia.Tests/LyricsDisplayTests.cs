@@ -37,6 +37,65 @@ public sealed class LyricsDisplayTests
         new(30, "00:30", "尾声")];
 
     [AvaloniaFact]
+    public void OnlyTheCurrentLyricKeepsSharpEdgesBeforeAndAfterALineChange()
+    {
+        var stage = new LyricsStage { SingleLine = true, LyricFontSize = 48 };
+        var window = Window(stage, 680, 660);
+        try
+        {
+            stage.SetLyrics([new(0, "00:00", "月亮落在窗台"), new(10, "00:10", "风吹过长长的街"),
+                new(20, "00:20", "听见远方的海"), new(30, "00:30", "听见远方的海"),
+                new(40, "00:40", "听见远方的海"), new(50, "00:50", "云在天边慢慢散开"),
+                new(60, "01:00", "清晨醒过来")], 1);
+            var scene = Field<LyricsSceneController>(stage, "_scene");
+            scene.UpdatePlaybackSample(36, true, LyricsPositionUpdateKind.TrackChanged, 0, stage.Bounds.Height);
+            void Check(int active)
+            {
+                // Compare each row to itself with blur disabled, keeping its opacity and scale unchanged.
+                stage.InactiveLineBlurEnabled = false;
+                var sharp = EdgeStrengths();
+                stage.InactiveLineBlurEnabled = true;
+                var actual = EdgeStrengths();
+                Assert.Equal(active, scene.ActiveIndex);
+                for (var i = 0; i < actual.Length; i++)
+                {
+                    Assert.True(actual[i] > 0);
+                    if (i == active) Assert.Equal(sharp[i], actual[i]);
+                    else Assert.True(actual[i] < sharp[i] * 0.65, $"Row {i} edge strength {actual[i]} vs {sharp[i]}");
+                }
+            }
+            int[] EdgeStrengths()
+            {
+                Render(window);
+                using var image = window.CaptureRenderedFrame()!;
+                using var frame = image.Lock();
+                var pixels = new byte[frame.RowBytes * frame.Size.Height];
+                System.Runtime.InteropServices.Marshal.Copy(frame.Address, pixels, 0, pixels.Length);
+                var peaks = new int[scene.LineCount];
+                for (var i = 0; i < peaks.Length; i++)
+                {
+                    var center = (int)(stage.Bounds.Height / 2 + scene.GetLineCenter(i) - scene.ScrollOffset);
+                    for (var y = center - 15; y <= center + 15; y++)
+                    for (var x = 1; x < frame.Size.Width; x++)
+                    {
+                        var p = y * frame.RowBytes + x * 4;
+                        peaks[i] = Math.Max(peaks[i], Math.Abs(pixels[p] - pixels[p - 4]));
+                    }
+                }
+                return peaks;
+            }
+            Check(3);
+            Save(window, "soft-focus.png");
+            scene.Advance(4.01, stage.Bounds.Height);
+            scene.Advance(4.40, stage.Bounds.Height);
+            Check(4);
+            stage.SetManualBrowsing(true);
+            Check(4);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void LongLyricsStaySingleLineScrollRevealTailAndResetOnSeek()
     {
         var stage = new LyricsStage { SingleLine = true, LyricFontSize = 48, ActiveLineVerticalOffset = 56, InactiveLineBlurEnabled = false };

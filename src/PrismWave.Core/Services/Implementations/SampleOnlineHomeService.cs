@@ -5,7 +5,7 @@ using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.Services.Implementations;
 
-public sealed class OnlineHomeService : IOnlineHomeService
+public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumSource
 {
     private static readonly HttpClient Http = new()
     {
@@ -165,6 +165,9 @@ public sealed class OnlineHomeService : IOnlineHomeService
                 .Where(track => track is not null)
                 .Select(track => track!)
                 .ToList();
+            if (tracks.Count != songs.GetArrayLength() ||
+                (document.RootElement.TryGetProperty("album", out var metadata) && ReadNumber(metadata, "size") > tracks.Count))
+                return [];
             StartupLog.Write($"online.album.loaded: albumId={id}, tracks={tracks.Count}");
             return tracks;
         }
@@ -420,7 +423,9 @@ public sealed class OnlineHomeService : IOnlineHomeService
                 var parsed = ParseTrack(track);
                 if (parsed is not null)
                 {
-                    tracks.Add(parsed);
+                    tracks.Add(id.StartsWith("style-", StringComparison.OrdinalIgnoreCase)
+                        ? parsed with { Genre = id[6..] }
+                        : parsed);
                 }
             }
         }
@@ -452,7 +457,8 @@ public sealed class OnlineHomeService : IOnlineHomeService
             provider,
             ReadString(track, "coverUrl"),
             ReadString(track, "audioUrl"),
-            ReadString(track, "providerTrackId"));
+            ReadString(track, "providerTrackId"),
+            ReadString(track, "genre"));
     }
 
     private static IReadOnlyList<AlbumModel> ParseAlbums(JsonElement root)
@@ -471,8 +477,8 @@ public sealed class OnlineHomeService : IOnlineHomeService
                     id,
                     ReadString(album, "name") ?? "Unknown Album",
                     ReadString(album, "artist") ?? "Unknown Artist",
-                    0,
-                    ReadString(album, "coverUrl"));
+                    ReadNumber(album, "size"),
+                    UpgradeCoverUrl(ReadString(album, "coverUrl")));
             })
             .ToList();
     }

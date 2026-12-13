@@ -135,6 +135,19 @@ public sealed partial class SettingsText
     public string PlayAll => T("播放全部", "播放全部", "Play all");
     public string ViewChart => T("查看榜单", "查看排行榜", "View chart");
     public string GlobalPopular => T("全球热门", "全球熱門", "Global hits");
+    public string DiscoverSongs => T("发现好歌", "發現好歌", "Discover music");
+    public string ForYou => T("为你推荐", "為你推薦", "For you");
+    public string NextRecommendations => T("换一批", "換一批", "Show more");
+    public string RecommendationLoading => T("正在挑选歌曲…", "正在挑選歌曲…", "Picking tracks…");
+    public string RecommendationEmpty => T("暂时没有更多歌曲，请稍后刷新", "暫時沒有更多歌曲，請稍後重新整理", "No more tracks available. Try again later.");
+    public string DailyAlbum => T("每日专辑", "每日專輯", "Album of the day");
+    public string ViewAlbum => T("查看专辑", "查看專輯", "View album");
+    public string RecommendationPrivacy => T("收听记录仅保存在本机。推荐时会用曲目 ID、歌名和歌手名在线查找相似歌曲。清除记录会保留收藏和歌单。",
+        "收聽記錄僅保存在本機。推薦時會用曲目 ID、歌名和歌手名線上查找相似歌曲。清除記錄會保留收藏和歌單。",
+        "Listening history stays on this device. Track IDs, song titles and artist names are used to find similar tracks online. Clearing history keeps favorites and playlists.");
+    public string ClearRecommendations => T("清除听歌记录与推荐缓存", "清除聽歌記錄與推薦快取", "Clear listening history and recommendations");
+    public string RecommendationsCleared => T("已清除听歌记录和推荐缓存", "已清除聽歌記錄和推薦快取", "History and recommendations cleared");
+    public string RecommendationClearFailed => T("未能完全清除，请重试", "未能完全清除，請重試", "Could not clear all data. Try again.");
     public string PlayNow => T("立即播放", "立即播放", "Play now");
     public string Channels => T("频道", "頻道", "Channels");
     public string ExploreGenres => T("流派探索", "曲風探索", "Explore genres");

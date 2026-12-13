@@ -8,7 +8,8 @@ public sealed record HomeTrackModel(
     string Provider,
     string? CoverUrl,
     string? AudioUrl = null,
-    string? ProviderTrackId = null);
+    string? ProviderTrackId = null,
+    string? Genre = null);
 
 public sealed record HomeSectionModel(
     string Id,
@@ -22,6 +23,8 @@ public sealed record AlbumModel(
     string Artist,
     int TrackCount,
     string? CoverUrl);
+
+public sealed record DailyAlbumModel(DateOnly Day, AlbumModel Album, IReadOnlyList<HomeTrackModel> Tracks);
 
 public sealed record ArtistModel(
     string Name,
@@ -40,7 +43,8 @@ public sealed record SearchResultModel(
     string? ProviderKey = null,
     string? ProviderTrackId = null,
     string? PlaybackUrl = null,
-    bool IsFavorite = false)
+    bool IsFavorite = false,
+    string? Genre = null)
 {
     public string FavoriteGlyph => IsFavorite ? "\uEB52" : "\uEB51";
 }

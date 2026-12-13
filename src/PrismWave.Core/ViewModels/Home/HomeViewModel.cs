@@ -32,7 +32,12 @@ public sealed partial class HomeViewModel : ObservableObject
         _homeService = homeService;
         _playbackService = playbackService;
         _coverService = coverService;
-        _homeService.HomeChanged += (_, _) => RefreshFromService();
+        _homeService.HomeChanged += (_, _) =>
+        {
+            RefreshFromService();
+            if (_homeVisible && !_homeService.IsRefreshing && !_refreshingCatalog)
+                _ = LoadRecommendationsAsync();
+        };
         _playbackService.StateChanged += (_, _) => SynchronizeCurrentTrackCover();
         if (_coverService is not null)
         {
@@ -191,7 +196,10 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshHomeAsync()
     {
-        await _homeService.RefreshAsync(force: true);
+        _refreshingCatalog = true;
+        try { await _homeService.RefreshAsync(force: true); }
+        finally { _refreshingCatalog = false; }
+        if (_homeVisible) await Task.WhenAll(LoadRecommendationsAsync(refresh: true), LoadDailyAlbumAsync());
     }
 
     [RelayCommand]
@@ -204,7 +212,8 @@ public sealed partial class HomeViewModel : ObservableObject
         AlbumError = null;
         try
         {
-            var tracks = await _homeService.LoadAlbumTracksAsync(album.Id);
+            var tracks = DailyAlbum is { } edition && edition.Album.Id == album.Id
+                ? edition.Tracks : await _homeService.LoadAlbumTracksAsync(album.Id);
             if (revision != _albumLoadRevision) return;
             foreach (var track in tracks) SelectedAlbumTracks.Add(ApplyCoverOverride(track));
             if (tracks.Count == 0) AlbumError = "No album tracks are currently available.";
@@ -222,24 +231,23 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private void PlaySelectedAlbumTrack(HomeTrackModel track)
     {
-        var queue = SelectedAlbumTracks
-            .Select((item, index) => ToTrack(item, $"album-{SelectedAlbum?.Id}-{index}"))
-            .ToList();
         var index = SelectedAlbumTracks.IndexOf(track);
-        if (index >= 0 && index < queue.Count)
-            _playbackService.Play(queue[index], queue);
+        if (index >= 0) PlayAlbumTracks(SelectedAlbum?.Id, SelectedAlbumTracks, index);
     }
 
     [RelayCommand]
     private void PlaySelectedAlbum()
     {
-        var queue = SelectedAlbumTracks
-            .Select((track, index) => ToTrack(track, $"album-{SelectedAlbum?.Id}-{index}"))
+        PlayAlbumTracks(SelectedAlbum?.Id, SelectedAlbumTracks);
+    }
+
+    private void PlayAlbumTracks(string? albumId, IEnumerable<HomeTrackModel> tracks, int startIndex = 0)
+    {
+        var queue = tracks
+            .Select((track, index) => ToTrack(ApplyCoverOverride(track), $"album-{albumId}-{index}"))
             .ToList();
-        if (queue.Count > 0)
-        {
-            _playbackService.Play(queue[0], queue);
-        }
+        if (startIndex >= 0 && startIndex < queue.Count)
+            _playbackService.Play(queue[startIndex], queue);
     }
 
     private void RefreshFromService()
@@ -271,6 +279,12 @@ public sealed partial class HomeViewModel : ObservableObject
         }
 
         RefreshDerivedCollections();
+        if (_batch.Tracks.Count != 0)
+        {
+            var blocked = TopPlaylist.Tracks.SelectMany(Infrastructure.RecommendationIdentity.Keys).ToHashSet();
+            var remaining = _batch.Tracks.Where(t => !Infrastructure.RecommendationIdentity.Keys(t).Any(blocked.Contains)).ToArray();
+            if (remaining.Length != _batch.Tracks.Count) PublishBatch(_batch with { Tracks = remaining });
+        }
     }
 
     private void RefreshDerivedCollections()
@@ -286,8 +300,9 @@ public sealed partial class HomeViewModel : ObservableObject
             ?? EmptyEditorialSection();
         EditorialSection = editorial;
 
+        // The legacy WinUI page still binds to the original projection.
         GlobalTrendingTracks.Clear();
-        if (globalTrending is not null)
+        if (_recommendations is null && globalTrending is not null)
         {
             foreach (var track in globalTrending.Tracks.Take(10))
             {
@@ -365,6 +380,7 @@ public sealed partial class HomeViewModel : ObservableObject
         }
 
         RefreshDerivedCollections();
+        if (_batch.Tracks.Any(t => ApplyCoverOverride(t) != t)) PublishBatch(_batch);
     }
 
     private HomeSectionModel ApplyCoverOverrides(HomeSectionModel section)
@@ -447,6 +463,9 @@ public sealed partial class HomeViewModel : ObservableObject
             track.CoverUrl,
             true,
             track.Provider,
-            track.AudioUrl);
+            track.AudioUrl,
+            DurationSeconds: Infrastructure.TrackDuration.ParseSeconds(track.Duration),
+            OnlineProviderTrackId: track.ProviderTrackId,
+            Genre: track.Genre);
     }
 }

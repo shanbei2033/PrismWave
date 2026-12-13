@@ -2,6 +2,11 @@ using PrismWave_WinUI.Models;
 
 namespace PrismWave_WinUI.Services.Contracts;
 
+public interface IDailyAlbumSource
+{
+    Task<DailyAlbumModel?> LoadDailyAlbumAsync(bool online, CancellationToken cancellationToken);
+}
+
 public interface IOnlineHomeService
 {
     HomeSectionModel TopPlaylist { get; }

@@ -81,9 +81,169 @@ public sealed class OnlineSearchServiceTests
         Assert.Empty(online.LastRequestedProviders);
     }
 
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_DefaultImplementationOnlyYieldsOnlineResults()
+    {
+        var local = new SearchResultModel("Song", "Artist", "Album", "Local", "02:00", true);
+        var online = new SearchResultModel("Song", "Artist", "Album", "NetEase", "02:00", false);
+        IOnlineSearchService mixed = new AggregateSearchService([local, online]);
+        IOnlineSearchService localOnly = new AggregateSearchService([local]);
+
+        var batches = await mixed.SearchOnlineBatchesAsync("Song").ToListAsync();
+
+        Assert.Equal(online, Assert.Single(Assert.Single(batches)));
+        Assert.Empty(await localOnly.SearchOnlineBatchesAsync("Song").ToListAsync());
+    }
+
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_StreamsCumulativeSnapshotsInCompletionOrderWithoutScanningLocal()
+    {
+        var netease = new OnlineProviderTrackModel("netease", "1", "Song", "Artist", "Album", 120);
+        var qq = netease with { Provider = "qq" };
+        var audius = netease with { Provider = "audius", DirectAudioUrl = "https://audio.test/song" };
+        var prefix = qq with { ProviderTrackId = "2", Title = "Song Live" };
+        var gates = new[] { "netease", "qq", "audius" }.ToDictionary(
+            key => key,
+            _ => new TaskCompletionSource<IReadOnlyList<OnlineProviderTrackModel>>(
+                TaskCreationOptions.RunContinuationsAsynchronously));
+        var online = new FakeProviderService([netease, prefix, qq, audius])
+        {
+            SearchProviders = ["netease", "qq", "audius", "QQ"],
+            OnSearch = (provider, token) => gates[provider].Task.WaitAsync(token)
+        };
+        var local = new TrackModel("local", @"C:\Music\A.flac", "A", "Artist", "Song", "02:00", null);
+        var library = new FakeLibraryService([local]);
+        var service = new OnlineSearchService(library, online);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var batches = service.SearchOnlineBatchesAsync("  Song  ", timeout.Token).GetAsyncEnumerator();
+
+        var firstMove = batches.MoveNextAsync().AsTask();
+        Assert.Equal(new[] { "netease", "qq", "audius" }, online.DirectRequests);
+        Assert.Equal("Song", online.LastQuery);
+        gates["audius"].SetResult([audius]);
+        Assert.True(await firstMove);
+        var first = batches.Current;
+        Assert.Equal("audius", Assert.Single(first).ProviderKey);
+
+        gates["qq"].SetResult([prefix, qq]);
+        Assert.True(await batches.MoveNextAsync());
+        var second = batches.Current;
+        Assert.Equal(new[] { qq.Descriptor, prefix.Descriptor, audius.Descriptor }, second.Select(r => r.Source));
+
+        gates["netease"].SetResult([netease]);
+        Assert.True(await batches.MoveNextAsync());
+        var final = batches.Current;
+        Assert.Equal(new[] { netease.Descriptor, qq.Descriptor, prefix.Descriptor, audius.Descriptor },
+            final.Select(r => r.Source));
+        Assert.False(await batches.MoveNextAsync());
+        Assert.Single(first);
+        Assert.Equal(3, second.Count);
+        Assert.Equal(0, library.TrackReads);
+        Assert.Equal(0, online.AggregateCalls);
+        Assert.Empty(online.LastRequestedProviders);
+
+        var merged = await service.SearchAsync("Song");
+        Assert.True(merged[0].IsLocal);
+        Assert.Equal(final, merged.Skip(1));
+    }
+
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_AllSixDomesticProvidersOutrankAudiusEvenForWeakerMatches()
+    {
+        string[] domestic = ["netease", "kuwo", "migu", "qq", "kugou", "taihe"];
+        var audius = new OnlineProviderTrackModel("Audius", "1", "Song", "Artist", "Album", 120);
+        var tracks = domestic.Select(provider => audius with { Provider = provider, Title = "Other" })
+            .Prepend(audius).ToArray();
+        var online = new FakeProviderService(tracks) { SearchProviders = ["audius", .. domestic] };
+        var service = new OnlineSearchService(new FakeLibraryService([]), online);
+
+        var snapshots = await service.SearchOnlineBatchesAsync("Song").ToListAsync();
+
+        Assert.Equal(domestic.Append("Audius"), snapshots[^1].Select(result => result.ProviderKey));
+        Assert.Equal(snapshots[^1], await service.SearchAsync("Song"));
+    }
+
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_IsolatesFailuresAndSkipsEmptyAndDuplicateResults()
+    {
+        var track = new OnlineProviderTrackModel("qq", "abc", "Song", "Artist", "Album", 120);
+        var online = new FakeProviderService([])
+        {
+            SearchProviders = ["netease", "kuwo", "migu", "qq", "taihe"],
+            OnSearch = (provider, _) => provider switch
+            {
+                "netease" => throw new InvalidOperationException("Unavailable"),
+                "kuwo" => Task.FromCanceled<IReadOnlyList<OnlineProviderTrackModel>>(new CancellationToken(true)),
+                "migu" => Task.FromResult<IReadOnlyList<OnlineProviderTrackModel>>([]),
+                "qq" => Task.FromResult<IReadOnlyList<OnlineProviderTrackModel>>(
+                    [track, track with { ProviderTrackId = "ABC" }, track with { ProviderTrackId = " " }]),
+                _ => Task.FromResult<IReadOnlyList<OnlineProviderTrackModel>>([track])
+            }
+        };
+        var service = new OnlineSearchService(new FakeLibraryService([]), online);
+
+        var snapshots = await service.SearchOnlineBatchesAsync("Song").ToListAsync();
+
+        Assert.Equal(track.Descriptor, Assert.Single(Assert.Single(snapshots)).Source);
+    }
+
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_CancelsPendingSearchThroughEnumeratorToken()
+    {
+        var pending = new TaskCompletionSource<IReadOnlyList<OnlineProviderTrackModel>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken providerToken = default;
+        var online = new FakeProviderService([])
+        {
+            SearchProviders = ["qq"],
+            OnSearch = (_, token) =>
+            {
+                providerToken = token;
+                return pending.Task.WaitAsync(token);
+            }
+        };
+        var service = new OnlineSearchService(new FakeLibraryService([]), online);
+        using var cancellation = new CancellationTokenSource();
+        await using var batches = service.SearchOnlineBatchesAsync("Song").GetAsyncEnumerator(cancellation.Token);
+
+        var move = batches.MoveNextAsync().AsTask();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => move.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(providerToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task SearchOnlineBatchesAsync_SkipsBlankQueriesAndLimitsResultsAfterRanking()
+    {
+        var tracks = Enumerable.Range(0, 81)
+            .Select(i => new OnlineProviderTrackModel("qq", i.ToString(), i == 80 ? "Song" : "Other", "A", "B", 120))
+            .ToList();
+        var online = new FakeProviderService(tracks) { SearchProviders = ["qq"] };
+        var service = new OnlineSearchService(new FakeLibraryService([]), online);
+
+        Assert.Empty(await service.SearchOnlineBatchesAsync("   ").ToListAsync());
+        Assert.Empty(online.DirectRequests);
+        var snapshot = Assert.Single(await service.SearchOnlineBatchesAsync("Song").ToListAsync());
+
+        Assert.Equal(80, snapshot.Count);
+        Assert.Equal("Song", snapshot[0].Title);
+        Assert.Equal(snapshot, await service.SearchAsync("Song"));
+    }
+
+    private sealed class AggregateSearchService(IReadOnlyList<SearchResultModel> results) : IOnlineSearchService
+    {
+        public Task<IReadOnlyList<SearchResultModel>> SearchAsync(
+            string query, CancellationToken cancellationToken = default) => Task.FromResult(results);
+    }
+
     private sealed class FakeProviderService(IReadOnlyList<OnlineProviderTrackModel> results) : IOnlineProviderService
     {
-        public IReadOnlyList<string> SearchProviders { get; } = Array.Empty<string>();
+        public IReadOnlyList<string> SearchProviders { get; init; } = [];
+        public Func<string, CancellationToken, Task<IReadOnlyList<OnlineProviderTrackModel>>>? OnSearch { get; init; }
+        public List<string> DirectRequests { get; } = [];
+        public int AggregateCalls { get; private set; }
+        public string? LastQuery { get; private set; }
         public IReadOnlyList<string> LastRequestedProviders { get; private set; } = Array.Empty<string>();
         public string? LastDirectProvider { get; private set; }
 
@@ -91,6 +251,7 @@ public sealed class OnlineSearchServiceTests
             string query,
             CancellationToken cancellationToken = default)
         {
+            AggregateCalls++;
             return Task.FromResult(results);
         }
 
@@ -110,6 +271,13 @@ public sealed class OnlineSearchServiceTests
             CancellationToken cancellationToken = default)
         {
             LastDirectProvider = provider;
+            DirectRequests.Add(provider);
+            LastQuery = query;
+            if (OnSearch is not null)
+            {
+                return OnSearch(provider, cancellationToken);
+            }
+
             return Task.FromResult<IReadOnlyList<OnlineProviderTrackModel>>(
                 results.Where(result => string.Equals(
                     result.Provider,
@@ -142,7 +310,16 @@ public sealed class OnlineSearchServiceTests
 
     private sealed class FakeLibraryService(IReadOnlyList<TrackModel> tracks) : ILibraryService
     {
-        public IReadOnlyList<TrackModel> Tracks { get; } = tracks;
+        public int TrackReads { get; private set; }
+        public IReadOnlyList<TrackModel> Tracks
+        {
+            get
+            {
+                TrackReads++;
+                return tracks;
+            }
+        }
+
         public IReadOnlyList<string> Folders { get; } = Array.Empty<string>();
         public IReadOnlyList<AlbumModel> Albums { get; } = Array.Empty<AlbumModel>();
         public IReadOnlyList<ArtistModel> Artists { get; } = Array.Empty<ArtistModel>();

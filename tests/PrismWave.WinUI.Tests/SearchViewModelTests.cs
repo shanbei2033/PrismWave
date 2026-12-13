@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.ViewModels.Search;
@@ -23,7 +24,7 @@ public sealed class SearchViewModelTests
     }
 
     [Fact]
-    public async Task SubmitSearch_UsesLocalThenAllOnlineSources()
+    public async Task SubmitSearch_StartsOnlineBeforeLocalButDisplaysLocalFirst()
     {
         var search = new FakeSearchService();
         var accounts = new FakeAccountService(
@@ -35,11 +36,167 @@ public sealed class SearchViewModelTests
 
         await viewModel.RunSearchCommand.ExecuteAsync(null);
 
-        Assert.Equal(new[] { "local:Song", "online:Song" }, search.Calls.OrderBy(value => value).ToArray());
+        Assert.Equal(new[] { "online:Song", "local:Song" }, search.Calls);
+        Assert.Equal(new[] { "local", "online" }, viewModel.DisplayItems.Where(item => item.IsHeader).Select(item => item.SourceKey));
         Assert.Equal("Song", viewModel.History[0]);
         Assert.True(viewModel.HasSubmittedSearch);
         Assert.Contains(viewModel.DisplayItems, item => item.Header == "本地音乐");
         Assert.Contains(viewModel.DisplayItems, item => item.Header == "在线音乐");
+    }
+
+    [Fact]
+    public async Task CumulativeBatches_KeepRowsAndLoadingStatusAndUpdatePlaybackOrder()
+    {
+        var first = OnlineResult("First");
+        var second = OnlineResult("Second");
+        var nextBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<IReadOnlyList<SearchResultModel>> Batches(string query)
+        {
+            yield return [first, second, OnlineResult("Evicted")];
+            await nextBatch.Task;
+            yield return [second with { }, OnlineResult("New"), first with { }];
+        }
+
+        var search = new StreamingSearchService(Batches)
+        {
+            LocalResults = Task.FromResult<IReadOnlyList<SearchResultModel>>(
+                [new SearchResultModel("Local", "Artist", "Album", "Local", "03:00", true, "song.mp3")])
+        };
+        var playback = new FakePlaybackService();
+        var vm = new SearchViewModel(search, playback, new FakeSettingsService(CreateSettings()), new FakeAccountService());
+        vm.Query = "Song";
+        var running = vm.RunSearchCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsSearching);
+        Assert.True(vm.HasResults);
+        Assert.False(vm.ShowNoResults);
+        var initial = vm.DisplayItems.ToArray();
+        Assert.Equal("正在搜索…", Assert.Single(initial, item => item.IsLoadingStatus).StatusMessage);
+        Assert.True(initial[^1].IsLoadingStatus);
+        Assert.Equal("online", initial[^1].SourceKey);
+        vm.PlaySearchResultCommand.Execute(first);
+        Assert.Equal(new[] { "Local", "First", "Second", "Evicted" }, playback.LastQueue.Select(track => track.Title));
+        var changes = new List<NotifyCollectionChangedAction>();
+        vm.DisplayItems.CollectionChanged += (_, args) => changes.Add(args.Action);
+
+        nextBatch.SetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.DoesNotContain(NotifyCollectionChangedAction.Reset, changes);
+        Assert.False(vm.IsSearching);
+        Assert.DoesNotContain(vm.DisplayItems, item => item.IsStatus);
+        Assert.Same(initial[0], vm.DisplayItems[0]); // Local header and result
+        Assert.Same(initial[1], vm.DisplayItems[1]);
+        Assert.Same(initial[2], vm.DisplayItems[2]); // Online header
+        Assert.Same(initial[4], vm.DisplayItems[3]); // Second moved ahead of First
+        Assert.Same(initial[3], vm.DisplayItems[5]);
+        Assert.True(vm.DisplayItems[5].IsCurrent);
+        vm.PlaySearchResultCommand.Execute(second);
+        Assert.Equal(new[] { "Local", "Second", "New", "First" }, playback.LastQueue.Select(track => track.Title));
+    }
+
+    [Fact]
+    public async Task OnlineResult_IsVisibleBeforeLocalFinishesAndSurvivesLateStreamFailure()
+    {
+        var local = new TaskCompletionSource<IReadOnlyList<SearchResultModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var localDisplayed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<IReadOnlyList<SearchResultModel>> Batches(string query)
+        {
+            yield return [OnlineResult(query)];
+            await localDisplayed.Task;
+            throw new HttpRequestException("offline");
+        }
+
+        var search = new StreamingSearchService(Batches) { LocalResults = local.Task };
+        var vm = CreateViewModel(search, new FakeSettingsService(CreateSettings()));
+        vm.Query = "Song";
+        var running = vm.RunSearchCommand.ExecuteAsync(null);
+        var early = Assert.Single(vm.DisplayItems, item => item.IsTrack);
+        Assert.True(vm.HasResults);
+        Assert.Equal(new[] { "local", "online" }, vm.DisplayItems.Where(item => item.IsLoadingStatus).Select(item => item.SourceKey));
+
+        vm.DisplayItems.CollectionChanged += (_, _) =>
+        {
+            if (!vm.DisplayItems.Any(item => item.SourceKey == "local" && item.IsLoadingStatus))
+            {
+                localDisplayed.TrySetResult();
+            }
+        };
+        local.SetResult([new SearchResultModel("Local", "Artist", "Album", "Local", "03:00", true)]);
+        await running.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Same(early, vm.DisplayItems[3]);
+        Assert.Equal("Local", vm.DisplayItems[1].Result?.Title);
+        Assert.True(vm.DisplayItems[^1].IsErrorStatus);
+        Assert.Contains("offline", vm.DisplayItems[^1].StatusMessage);
+        Assert.DoesNotContain(vm.DisplayItems, item => item.IsLoadingStatus);
+        Assert.False(vm.IsSearching);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangingHistoryQuery_IgnoresLateBatchesOrErrorsWhileNextSearchIsBusy(bool failLate)
+    {
+        var releaseOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNew = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<IReadOnlyList<SearchResultModel>> Batches(string query)
+        {
+            yield return [OnlineResult(query)];
+            if (query == "First")
+            {
+                // Simulate a provider that ignores cancellation.
+                await releaseOld.Task;
+                if (failLate) throw new HttpRequestException("stale error");
+                yield return [OnlineResult("Stale")];
+            }
+            else
+            {
+                await releaseNew.Task;
+            }
+        }
+
+        var search = new StreamingSearchService(Batches);
+        var vm = CreateViewModel(search, new FakeSettingsService(CreateSettings()));
+        var first = vm.SelectHistoryCommand.ExecuteAsync("First");
+        var oldToken = search.OnlineToken;
+        Assert.True(vm.SelectHistoryCommand.CanExecute("Second"));
+        var second = vm.SelectHistoryCommand.ExecuteAsync("Second");
+        Assert.True(oldToken.IsCancellationRequested);
+        var currentRows = vm.DisplayItems.ToArray();
+        releaseOld.SetResult();
+        await first.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(vm.IsSearching);
+        Assert.False(vm.HasError);
+        Assert.Equal(currentRows, vm.DisplayItems);
+        Assert.Equal("Second", Assert.Single(vm.DisplayItems, item => item.IsTrack).Result?.Title);
+        Assert.True(vm.DisplayItems[^1].IsLoadingStatus);
+        releaseNew.SetResult();
+        await second.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(vm.IsSearching);
+        Assert.DoesNotContain(vm.DisplayItems, item => item.IsStatus);
+    }
+
+    [Fact]
+    public async Task EmptySnapshot_ShowsNoResultsOnlyAfterEnumerationFinishes()
+    {
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<IReadOnlyList<SearchResultModel>> Batches(string query)
+        {
+            yield return [];
+            await finish.Task;
+        }
+
+        var vm = CreateViewModel(new StreamingSearchService(Batches), new FakeSettingsService(CreateSettings()));
+        vm.Query = "Missing";
+        var running = vm.RunSearchCommand.ExecuteAsync(null);
+        Assert.False(vm.ShowNoResults);
+        Assert.True(vm.DisplayItems[^1].IsLoadingStatus);
+        finish.SetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(vm.ShowNoResults);
+        Assert.DoesNotContain(vm.DisplayItems, item => item.IsStatus);
     }
 
     [Fact]
@@ -65,6 +222,7 @@ public sealed class SearchViewModelTests
         var first = viewModel.RunSearchCommand.ExecuteAsync(null);
         await search.FirstRequestStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         viewModel.Query = "Second";
+        Assert.True(viewModel.RunSearchCommand.CanExecute(null));
         var second = viewModel.RunSearchCommand.ExecuteAsync(null);
         search.ReleaseFirstRequest.TrySetResult();
 
@@ -126,12 +284,15 @@ public sealed class SearchViewModelTests
         var first = vm.RunSearchCommand.ExecuteAsync(null);
         await settings.FirstSaveStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.True(vm.IsSearching);
+        Assert.Contains(vm.DisplayItems, item => item.Result?.Title == "First" && item.SourceKey == "online");
         vm.Query = "Second";
         await vm.SelectHistoryCommand.ExecuteAsync("Second");
         settings.ReleaseFirstSave.SetResult();
         await first;
         Assert.False(vm.IsSearching);
-        Assert.DoesNotContain(search.Calls, call => call.EndsWith(":First", StringComparison.Ordinal));
+        Assert.Equal(new[] { "online:First", "local:First", "online:Second", "local:Second" }, search.Calls);
+        Assert.Equal(new[] { "Second", "First" }, settings.Current.SearchHistory);
+        Assert.DoesNotContain(vm.DisplayItems, item => item.Result?.Title == "First");
         Assert.Contains(vm.DisplayItems, item => item.Result?.Title == "Second");
         Assert.DoesNotContain(vm.DisplayItems, item => item.StatusMessage == "正在搜索…");
     }
@@ -182,7 +343,7 @@ public sealed class SearchViewModelTests
     }
 
     private static SearchViewModel CreateViewModel(
-        FakeSearchService search,
+        IOnlineSearchService search,
         FakeSettingsService settings,
         FakeAccountService? accounts = null) =>
         new(search, new FakePlaybackService(), settings, accounts ?? new FakeAccountService());
@@ -192,6 +353,30 @@ public sealed class SearchViewModelTests
         [], [], [], [], [], history ?? [],
         new FlutterPreferencesMigrationResult(string.Empty, false, 0, DateTimeOffset.MinValue,
             new Dictionary<string, object?>()));
+
+    private static SearchResultModel OnlineResult(string title) =>
+        new(title, "Artist", "Album", "NetEase", "03:00", false, $"online://netease/{title}");
+
+    private sealed class StreamingSearchService(
+        Func<string, IAsyncEnumerable<IReadOnlyList<SearchResultModel>>> batches) : IOnlineSearchService
+    {
+        public CancellationToken OnlineToken { get; private set; }
+        public Task<IReadOnlyList<SearchResultModel>> LocalResults { get; init; } =
+            Task.FromResult<IReadOnlyList<SearchResultModel>>([]);
+
+        public Task<IReadOnlyList<SearchResultModel>> SearchLocalAsync(string query, CancellationToken cancellationToken = default) =>
+            LocalResults;
+
+        public IAsyncEnumerable<IReadOnlyList<SearchResultModel>> SearchOnlineBatchesAsync(
+            string query, CancellationToken cancellationToken = default)
+        {
+            OnlineToken = cancellationToken;
+            return batches(query);
+        }
+
+        public Task<IReadOnlyList<SearchResultModel>> SearchAsync(string query, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Use the online batch stream.");
+    }
 
     private sealed class FakeSearchService : IOnlineSearchService
     {
@@ -310,7 +495,7 @@ public sealed class SearchViewModelTests
     {
         public TrackModel? LastPlayed { get; private set; }
         public IReadOnlyList<TrackModel> LastQueue { get; private set; } = [];
-        public TrackModel? CurrentTrack => null;
+        public TrackModel? CurrentTrack => LastPlayed;
         public IReadOnlyList<TrackModel> Queue => [];
         public PlaybackMode Mode => PlaybackMode.Loop;
         public PlaybackStatus Status => PlaybackStatus.Idle;
@@ -320,15 +505,12 @@ public sealed class SearchViewModelTests
         public bool IsLoading => false;
         public bool IsPlaying => false;
         public string? Error => null;
-        public event EventHandler? StateChanged
-        {
-            add { }
-            remove { }
-        }
+        public event EventHandler? StateChanged;
         public void Play(TrackModel track, IReadOnlyList<TrackModel>? queue = null)
         {
             LastPlayed = track;
             LastQueue = queue ?? [track];
+            StateChanged?.Invoke(this, EventArgs.Empty);
         }
         public void Stop() { }
         public void TogglePlayPause() { }

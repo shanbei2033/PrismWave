@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
@@ -6,7 +7,7 @@ namespace PrismWave_WinUI.Services.Implementations;
 
 public sealed class OnlineSearchService : IOnlineSearchService
 {
-    private const double LocalBoost = 0.3;
+    private const int ResultLimit = 80;
     private readonly ILibraryService _libraryService;
     private readonly IOnlineProviderService _providerService;
 
@@ -22,6 +23,7 @@ public sealed class OnlineSearchService : IOnlineSearchService
         string query,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var trimmed = query.Trim();
         if (trimmed.Length == 0)
         {
@@ -30,23 +32,95 @@ public sealed class OnlineSearchService : IOnlineSearchService
 
         var local = SearchLocal(trimmed);
         var onlineTracks = await _providerService.SearchAsync(trimmed, cancellationToken);
-        var online = onlineTracks
-            .Select(track => new RankedResult(
-                MapOnline(track),
-                ScoreOnline(track, trimmed)))
-            .ToList();
-
-        var results = local
-            .Concat(online)
-            .OrderByDescending(item => item.Score)
-            .ThenByDescending(item => item.Result.IsLocal)
-            .ThenBy(item => item.Result.Title, StringComparer.CurrentCultureIgnoreCase)
-            .Take(80)
-            .Select(item => item.Result)
-            .ToList();
+        cancellationToken.ThrowIfCancellationRequested();
+        var online = RankOnline(onlineTracks, trimmed);
+        var results = BuildSnapshot(online, local);
         StartupLog.Write(
             $"online.search.complete: query=\"{trimmed}\", local={local.Count}, online={online.Count}, total={results.Count}");
         return results;
+    }
+
+    public async IAsyncEnumerable<IReadOnlyList<SearchResultModel>> SearchOnlineBatchesAsync(
+        string query,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0)
+        {
+            yield break;
+        }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var searches = _providerService.SearchProviders
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select((provider, index) => SearchBatchAsync(trimmed, provider, index, lifetime.Token))
+            .ToArray();
+        // Restore configured source order for ties, even when requests finish in reverse.
+        var completed = new SortedDictionary<int, List<RankedResult>>();
+        IReadOnlyList<SearchResultModel> previous = Array.Empty<SearchResultModel>();
+        try
+        {
+            await foreach (var search in Task.WhenEach(searches).WithCancellation(cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (index, batch) = await search;
+                if (batch.Count == 0)
+                {
+                    continue;
+                }
+
+                completed.Add(index, batch);
+                var snapshot = BuildSnapshot(completed.Values.SelectMany(items => items));
+                if (!snapshot.SequenceEqual(previous))
+                {
+                    previous = snapshot;
+                    yield return snapshot;
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            lifetime.Cancel();
+        }
+    }
+
+    private async Task<(int Index, List<RankedResult> Results)> SearchBatchAsync(
+        string query, string provider, int index, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var tracks = await _providerService.SearchProviderAsync(query, provider, cancellationToken);
+            return (index, RankOnline(tracks, query));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            StartupLog.Write($"online.search.batch.failed: provider={provider}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return (index, []);
+        }
+    }
+
+    private static List<RankedResult> RankOnline(IEnumerable<OnlineProviderTrackModel> tracks, string query) =>
+        tracks.Where(track => !string.IsNullOrWhiteSpace(track.ProviderTrackId))
+            .Select(track => new RankedResult(MapOnline(track), ScoreOnline(track, query)))
+            .ToList();
+
+    private static List<SearchResultModel> BuildSnapshot(
+        IEnumerable<RankedResult> online, IEnumerable<RankedResult>? local = null)
+    {
+        var unique = online.DistinctBy(
+            item => $"{item.Result.ProviderKey}:{item.Result.ProviderTrackId}",
+            StringComparer.OrdinalIgnoreCase);
+        return (local ?? []).Concat(unique)
+            .OrderByDescending(item => item.Result.IsLocal)
+            .ThenBy(item => string.Equals(item.Result.ProviderKey, "audius", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(item => item.Score)
+            .ThenBy(item => item.Result.Title, StringComparer.CurrentCultureIgnoreCase)
+            .Take(ResultLimit)
+            .Select(item => item.Result)
+            .ToList();
     }
 
     public Task<IReadOnlyList<SearchResultModel>> SearchLocalAsync(
@@ -59,8 +133,7 @@ public sealed class OnlineSearchService : IOnlineSearchService
             trimmed.Length == 0
                 ? Array.Empty<SearchResultModel>()
                 : SearchLocal(trimmed)
-                    .OrderByDescending(item => item.Score)
-                    .Take(80)
+                    .Take(ResultLimit)
                     .Select(item => item.Result)
                     .ToList());
     }
@@ -80,7 +153,7 @@ public sealed class OnlineSearchService : IOnlineSearchService
             .Select(track => new RankedResult(MapOnline(track), ScoreOnline(track, trimmed)))
             .OrderByDescending(item => item.Score)
             .ThenBy(item => item.Result.Title, StringComparer.CurrentCultureIgnoreCase)
-            .Take(80)
+            .Take(ResultLimit)
             .Select(item => item.Result)
             .ToList();
     }
@@ -91,6 +164,7 @@ public sealed class OnlineSearchService : IOnlineSearchService
             .Select(track => new { Track = track, Score = ScoreLocal(track, query) })
             .Where(item => item.Score > 0)
             .OrderByDescending(item => item.Score)
+            .Take(ResultLimit)
             .Select(item => new RankedResult(
                 new SearchResultModel(
                     item.Track.Title,
@@ -102,8 +176,9 @@ public sealed class OnlineSearchService : IOnlineSearchService
                     item.Track.Path,
                     item.Track.CoverPath,
                     "local",
-                    IsFavorite: item.Track.IsFavorite),
-                item.Score + LocalBoost))
+                    IsFavorite: item.Track.IsFavorite,
+                    Genre: item.Track.Genre),
+                item.Score))
             .ToList();
     }
 
@@ -118,7 +193,8 @@ public sealed class OnlineSearchService : IOnlineSearchService
         track.CoverUrl,
         track.Provider,
         track.ProviderTrackId,
-        track.DirectAudioUrl);
+        track.DirectAudioUrl,
+        Genre: track.Genre);
 
     private static double ScoreLocal(TrackModel track, string query)
     {

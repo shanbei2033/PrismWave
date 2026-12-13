@@ -22,6 +22,7 @@ using PrismWave.Avalonia.Views.Shell;
 using PrismWave_WinUI.Infrastructure.Persistence;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.Services.Implementations;
 using PrismWave_WinUI.ViewModels.Home;
 using PrismWave_WinUI.ViewModels.Library;
 using PrismWave_WinUI.ViewModels.Player;
@@ -220,6 +221,64 @@ public sealed class TrackContextRoutingTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1280, true)]
+    [InlineData(860, false)]
+    public async Task RecommendationMenuAndClickUseTheVisibleQueueAndRefreshKeepsPlayback(int width, bool wide)
+    {
+        using var data = new ServicesFixture(10);
+        var home = new HomeViewModel(new HomeStub(data.HomeSongs), data.Playback, null,
+            new DemoBatches(), () => [], () => [], data.Services.SettingsService);
+        typeof(AppServices).GetProperty(nameof(AppServices.Home))!.SetValue(data.Services, home);
+        await home.EnterHomeAsync();
+        var page = new HomePage();
+        var window = WindowFor(page, width);
+        try
+        {
+            var list = page.GetVisualDescendants().OfType<TrendingSongList>().Single();
+            Assert.Equal("发现好歌", list.FindControl<TextBlock>("RecommendationHeading")!.Text);
+            Assert.Equal(5, list.LeftTracks.Count);
+            Assert.Equal(5, list.RightTracks.Count);
+            var left = list.FindControl<ListBox>("LeftList")!;
+            var right = list.FindControl<ListBox>("RightList")!;
+            Assert.Equal(wide ? 1 : 0, Grid.GetColumn(right));
+            Assert.Equal(wide ? 0 : 1, Grid.GetRow(right));
+            var input = TrackContextInput.Attach(left, TrackContextMenu.Create);
+            RightClick(window, (Control)left.ContainerFromIndex(1)!);
+            var menu = Assert.IsType<ContextMenu>(input.OpenMenu);
+            Assert.Equal(0, data.Playback.PlayCalls);
+            Click(Item(menu, "PlayTrack"));
+            await Until(window, () => data.Playback.PlayCalls == 1);
+            Assert.Equal(home.RecommendedTracks.Select(t => t.Title), data.Playback.Queue.Select(t => t.Title));
+            Assert.Same(data.Playback.Queue[1], data.Playback.CurrentTrack);
+            Click((Control)left.ContainerFromIndex(0)!);
+            await Until(window, () => data.Playback.PlayCalls == 2);
+            var old = data.Playback.Queue;
+            Assert.Same(old[0], data.Playback.CurrentTrack);
+            Click(list.FindControl<Button>("NextRecommendationsButton")!);
+            await Until(window, () => home.RecommendedTracks[0].Title == "推荐 2-0");
+            Assert.Same(old, data.Playback.Queue);
+            Assert.Same(old[0], data.Playback.CurrentTrack);
+            Assert.Equal("为你推荐", list.FindControl<TextBlock>("RecommendationHeading")!.Text);
+        }
+        finally { window.Close(); }
+    }
+
+    private sealed class DemoBatches : IMusicRecommendationService
+    {
+        public async IAsyncEnumerable<RecommendationBatch> RecommendAsync(RecommendationRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.CompletedTask;
+            var batch = request.NextBatch ? 2 : 1;
+            yield return new(Enumerable.Range(0, 10).Select(i =>
+                new HomeTrackModel($"推荐 {batch}-{i}", $"乐队 {i}", "", "03:00", "netease", null,
+                    ProviderTrackId: $"{batch}0{i}")).ToArray(),
+                request.NextBatch ? RecommendationReason.Listening : RecommendationReason.Discover);
+        }
+        public Task ClearAsync() => Task.CompletedTask;
+    }
+
     [AvaloniaFact]
     public void BlankSpaceNeverFallsBackToPlayingSongAndKeyboardStillOpensMenu()
     {
@@ -283,6 +342,61 @@ public sealed class TrackContextRoutingTests
             Assert.Equal(0, data.Playback.PlayCalls);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1280, true)] [InlineData(1280, false)]
+    [InlineData(1440, true)] [InlineData(1440, false)]
+    [InlineData(1600, true)] [InlineData(1600, false)]
+    [InlineData(1920, true)] [InlineData(1920, false)]
+    public async Task SearchRendersEarlyBatchAndInsertsDomesticResultsAboveAudius(int width, bool expanded)
+    {
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var data = new ServicesFixture(searchProviders: new OnlineProviderService(adapters:
+            [new SearchAdapter("audius", Task.CompletedTask), new SearchAdapter("netease", pending.Task)]));
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        data.Services.Shell.Navigate("Search");
+        var shell = new ShellPage();
+        var window = WindowFor(shell, width);
+        try
+        {
+            shell.FindControl<SplitView>("Nav")!.IsPaneOpen = expanded;
+            var page = Assert.IsType<SearchPage>(shell.FindControl<PageTransitionHost>("ContentHost")!.Content);
+            Grid Row(string provider) => page.GetVisualDescendants().OfType<Grid>()
+                .Single(row => row.Tag is SearchResultModel result && result.ProviderKey == provider && row.IsEffectivelyVisible);
+            var vm = data.Services.Search;
+            vm.Query = "夏天";
+            var search = vm.RunSearchCommand.ExecuteAsync(null);
+            await Until(window, () => page.GetVisualDescendants().OfType<Grid>()
+                .Any(row => row.Tag is SearchResultModel { ProviderKey: "audius" } && row.IsEffectivelyVisible));
+            Render(window);
+            Save(window, $"early-{width}-{expanded}.png");
+            Assert.True(vm.IsSearching);
+            Assert.True(Row("audius").Bounds.Height > 0);
+            pending.SetResult();
+            await search;
+            Render(window);
+            Assert.False(vm.IsSearching);
+            var domestic = Row("netease");
+            var foreign = Row("audius");
+            Assert.True(domestic.Bounds.Width > 0);
+            Assert.True(domestic.TranslatePoint(default, page)!.Value.Y < foreign.TranslatePoint(default, page)!.Value.Y);
+            Save(window, $"search-batch-{width}-{expanded}.png");
+        }
+        finally { pending.TrySetResult(); window.Close(); }
+    }
+
+    private sealed class SearchAdapter(string key, Task ready) : IOnlineMusicProviderAdapter
+    {
+        public string ProviderKey => key;
+        public async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchAsync(string query, CancellationToken token)
+        {
+            await ready.WaitAsync(token);
+            return [new(key, "1", key == "audius" ? query : query + "的风", "测试歌手", "测试专辑", 180)];
+        }
+        public Task<OnlinePlaybackResolution?> ResolveAsync(OnlineProviderResolveContext context, CancellationToken token)
+            => throw new NotSupportedException();
     }
 
     [AvaloniaTheory]
@@ -456,7 +570,7 @@ public sealed class TrackContextRoutingTests
         public string PlaylistFile => Path.Combine(_directory, "playlists.json");
         public LibraryStub Library { get; }
         public PlaybackStub Playback { get; } = new();
-        public ServicesFixture(int count = 3)
+        public ServicesFixture(int count = 3, IOnlineProviderService? searchProviders = null)
         {
             Songs = Enumerable.Range(0, count).Select(i => new TrackModel("netease:" + i, "online://netease/" + i,
                 "歌曲 " + i, "测试歌手", "测试专辑", "03:30", null, IsRemote: true, Provider: "netease",
@@ -465,7 +579,7 @@ public sealed class TrackContextRoutingTests
             Library = new LibraryStub(Songs);
             Services = (AppServices)Activator.CreateInstance(typeof(AppServices), nonPublic: true)!;
             void Set(string name, object value) => typeof(AppServices).GetProperty(name)!.SetValue(Services, value);
-            var settings = new MemorySettings();
+            var settings = new MemorySettings(searchProviders is not null);
             var folders = new LibraryFolderManagerViewModel(Library, SettingsPageUiTests.Stub<IMusicFolderPicker>.Create(), settings);
             Set("SettingsService", settings); Set("LibraryService", Library); Set("PlaybackService", Playback);
             Set("CoverService", SettingsPageUiTests.Stub<ICoverService>.Create());
@@ -477,7 +591,8 @@ public sealed class TrackContextRoutingTests
             Set("Artists", new ArtistsViewModel(Library, Playback));
             Set("Favorites", new FavoritesViewModel(Library, Playback));
             Set("Home", new HomeViewModel(new HomeStub(HomeSongs), Playback));
-            Set("Search", new SearchViewModel(SettingsPageUiTests.Stub<IOnlineSearchService>.Create(), Playback, settings,
+            Set("Search", new SearchViewModel(searchProviders is null ? SettingsPageUiTests.Stub<IOnlineSearchService>.Create()
+                : new OnlineSearchService(Library, searchProviders), Playback, settings,
                 SettingsPageUiTests.Stub<IOnlineAccountService>.Create(), Library));
             typeof(AppServices).GetField("<Playlists>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(Services, new UserPlaylistStore(PlaylistFile));
@@ -485,6 +600,7 @@ public sealed class TrackContextRoutingTests
             Services.Albums.SelectAlbumCommand.Execute(Library.Albums[0]);
             Services.Artists.SelectArtistCommand.Execute(Library.Artists[0]);
             foreach (var song in HomeSongs) Services.Home.SelectedAlbumTracks.Add(song);
+            if (searchProviders is not null) return;
             typeof(SearchViewModel).GetProperty(nameof(SearchViewModel.HasSubmittedSearch))!.SetValue(Services.Search, true);
             foreach (var song in Songs) Services.Search.DisplayItems.Add(SearchDisplayItemViewModel.CreateTrack("netease",
                 new SearchResultModel(song.Title, song.Artist, song.Album, "网易云", song.Duration, false,
@@ -496,9 +612,9 @@ public sealed class TrackContextRoutingTests
             if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
         }
     }
-    private sealed class MemorySettings : ISettingsService
+    private sealed class MemorySettings(bool enableSearch = false) : ISettingsService
     {
-        public SettingsSnapshot Current { get; private set; } = new("zh-CN", false, true, "wasapi-shared", "auto", true, 220,
+        public SettingsSnapshot Current { get; private set; } = new("zh-CN", enableSearch, true, "wasapi-shared", "auto", true, 220,
             [], [], [], [], [], [], new FlutterPreferencesMigrationResult("", false, 0, DateTimeOffset.UtcNow, new Dictionary<string, object?>()));
         public event EventHandler? SettingsChanged;
         public Task SaveAsync(SettingsSnapshot snapshot) { Current = snapshot; SettingsChanged?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }

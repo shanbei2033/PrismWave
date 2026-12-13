@@ -27,6 +27,43 @@ namespace PrismWave.Avalonia.Tests;
 public sealed class SettingsPageUiTests
 {
     [AvaloniaFact]
+    public void ClearListeningHistoryUsesDedicatedCommandAndReportsResult()
+    {
+        var settings = new MemorySettings("zh-CN");
+        var folders = Stub<IMusicFolderPicker>.Create();
+        var cleared = 0;
+        var vm = new SettingsViewModel(settings,
+            new LibraryFolderManagerViewModel(Stub<ILibraryService>.Create(), folders, settings),
+            Stub<IPlaybackService>.Create(), Stub<IThemeService>.Create(), Stub<IDeveloperLogService>.Create(),
+            new AccountStub(), folders, Stub<IOnlineAudioCache>.Create(), new DeviceStub(),
+            () => ++cleared == 1 ? Task.CompletedTask : Task.FromException(new IOException()));
+        var page = new SettingsPage(vm, new AboutSettingsViewModel(settings, new UpdateStub(), new UiDispatcher()));
+        var window = CreateWindow(page);
+        window.Show();
+        try
+        {
+            page.FindControl<TabControl>("SettingsTabs")!.SelectedIndex = 1;
+            Render(window);
+            var clear = page.FindControl<Button>("ClearRecommendationsButton")!;
+            clear.BringIntoView();
+            Render(window);
+            var savesBeforeClear = settings.Saves;
+            Assert.Same(vm.ClearRecommendationsCommand, clear.Command);
+            Assert.Equal("清除听歌记录与推荐缓存", clear.Content);
+            Click(window, clear);
+            Render(window);
+            Assert.Equal(1, cleared);
+            Assert.Equal(vm.Text.RecommendationsCleared, vm.ClearRecommendationsStatus);
+            Click(window, clear);
+            Render(window);
+            Assert.Equal(2, cleared);
+            Assert.Equal(vm.Text.RecommendationClearFailed, vm.ClearRecommendationsStatus);
+            Assert.Equal(savesBeforeClear, settings.Saves);
+        }
+        finally { window.Close(); vm.OnlineAccounts.Dispose(); }
+    }
+
+    [AvaloniaFact]
     public void NeteaseAccountCardShowsProfileAndUpdatesAfterLogin()
     {
         using var avatarStream = AssetLoader.Open(new Uri("avares://PrismWave.Avalonia/Assets/logo.png"));

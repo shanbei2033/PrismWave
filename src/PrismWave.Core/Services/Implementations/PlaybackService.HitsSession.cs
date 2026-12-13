@@ -50,6 +50,7 @@ public sealed partial class PlaybackService
             return _hitsRevision;
         }
 
+        _history?.ResetPosition();
         CapturePrimaryOutputPresentation();
         var snapshot = CapturePrimaryPlaybackSession();
         var revision = _hitsSessionGuard.Begin(snapshot);

@@ -42,6 +42,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\PrismWave.WinUI\Assets\HomeFallback\latest_home.json" Link="Assets\HomeFallback\latest_home.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\native\libmpv-winui\libmpv-2.dll" Link="Native\libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

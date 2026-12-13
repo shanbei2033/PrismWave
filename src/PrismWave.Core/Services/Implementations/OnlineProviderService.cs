@@ -11,7 +11,7 @@ using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.Services.Implementations;
 
-public sealed class OnlineProviderService : IOnlineProviderService
+public sealed class OnlineProviderService : IOnlineProviderService, IRecommendationSource
 {
     private const int MaximumSearchEntries = 128;
     private const int MaximumResolutionEntries = 256;
@@ -1053,13 +1053,9 @@ public sealed class OnlineProviderService : IOnlineProviderService
                 artist = ReadString(user, "name") ?? string.Empty;
             }
 
-            string? cover = null;
-            if (item.TryGetProperty("artwork", out var artwork))
-            {
-                cover = ReadString(artwork, "1000x1000")
-                    ?? ReadString(artwork, "480x480")
-                    ?? ReadString(artwork, "150x150");
-            }
+            var cover = item.TryGetProperty("artwork", out var artwork)
+                ? AudiusArtwork.Parse(artwork)
+                : null;
 
             var duration = ReadDouble(item, "duration");
             results.Add(new OnlineProviderTrackModel(
@@ -1070,10 +1066,43 @@ public sealed class OnlineProviderService : IOnlineProviderService
                 CleanText(ReadString(item, "album") ?? string.Empty),
                 duration,
                 cover,
-                AudiusStreamUrl(id)));
+                AudiusStreamUrl(id),
+                Genre: ReadString(item, "genre")));
         }
 
         return results;
+    }
+
+    public async Task<IReadOnlyList<OnlineProviderTrackModel>> SimilarAsync(MusicSeed seed, CancellationToken cancellationToken)
+    {
+        if (!RecommendationIdentity.CanQuery(seed)) return [];
+        if (!long.TryParse(seed.NeteaseId, out var id) || id <= 0)
+        {
+            var found = await SearchProviderAsync($"{seed.Title} {seed.Artist}", "netease", cancellationToken);
+            var match = found.FirstOrDefault(t => RecommendationIdentity.Key(t.Title, t.Artist) == RecommendationIdentity.Key(seed)
+                && (seed.Seconds <= 0 || t.DurationSeconds <= 0 || Math.Abs(t.DurationSeconds - seed.Seconds) <= 8));
+            if (!long.TryParse(match?.ProviderTrackId, out id) || id <= 0) return [];
+        }
+        var uri = new Uri($"https://music.163.com/api/discovery/simiSong?songid={id}&limit=10&offset=0");
+        using var document = await GetJsonAsync(uri, NeteaseHeaders, cancellationToken);
+        if (document?.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("songs", out var songs) || songs.ValueKind != JsonValueKind.Array)
+            return [];
+        return songs.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object)
+            .Select(ParseNeteaseTrack).OfType<OnlineProviderTrackModel>().Take(10).ToArray();
+    }
+
+    public async Task<IReadOnlyList<OnlineProviderTrackModel>> ByArtistAsync(string artist, CancellationToken cancellationToken)
+    {
+        var key = RecommendationIdentity.Artist(artist);
+        // Both adapters do a single request at a time, without parallel artwork enrichment.
+        foreach (var provider in new[] { "netease", "migu" })
+        {
+            var results = await SearchProviderSafelyAsync(provider, artist, cancellationToken);
+            var matches = results.Where(t => RecommendationIdentity.Artist(t.Artist) == key).ToArray();
+            if (matches.Length > 0) return matches;
+        }
+        return [];
     }
 
     private async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchNeteaseAsync(
@@ -1772,7 +1801,8 @@ public sealed class OnlineProviderService : IOnlineProviderService
             CleanText(artist),
             CleanText(album),
             durationMs / 1000d,
-            UpgradeNeteaseCover(cover));
+            UpgradeNeteaseCover(cover),
+            Genre: ReadString(item, "genre"));
     }
 
     private static OnlineProviderTrackModel? ParseKuwoTrack(JsonElement item)

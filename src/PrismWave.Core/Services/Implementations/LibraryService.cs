@@ -786,27 +786,47 @@ public sealed class LibraryService : ILibraryService
         track.CoverPath,
         track.PlaybackUrl,
         track.DurationSeconds,
-        track.IsFavorite);
+        track.IsFavorite,
+        track.Genre);
 
     private static TrackModel FromEntry(OnlineLibraryTrackEntry entry)
     {
+        var provider = string.IsNullOrWhiteSpace(entry.Provider) ? "Online" : entry.Provider.Trim();
+        var providerTrackId = entry.ProviderTrackId?.Trim() ?? string.Empty;
+        var title = entry.Title ?? string.Empty;
+        var artist = entry.Artist ?? string.Empty;
+        var album = entry.Album ?? string.Empty;
+        var fallbackTrackKey = string.Join("\u001f", new[]
+        {
+            artist.Trim(),
+            album.Trim(),
+            title.Trim()
+        });
         var path = !string.IsNullOrWhiteSpace(entry.Path)
             ? entry.Path
-            : $"online://{entry.Provider.ToLowerInvariant()}/{Uri.EscapeDataString(entry.ProviderTrackId)}";
+            : $"online://{provider.ToLowerInvariant()}/{Uri.EscapeDataString(
+                !string.IsNullOrWhiteSpace(providerTrackId) ? providerTrackId : fallbackTrackKey)}";
+        // Older online library entries can lack a provider ID. Their source path is still
+        // stable and unique, so use it as the model identity instead of collapsing all such
+        // songs to the same "Provider:" ID.
+        var trackId = !string.IsNullOrWhiteSpace(providerTrackId)
+            ? $"{provider}:{providerTrackId}"
+            : $"{provider}:{path}";
         return new TrackModel(
-        $"{entry.Provider}:{entry.ProviderTrackId}",
+        trackId,
         path,
-        entry.Title,
-        entry.Artist,
-        entry.Album,
+        title,
+        artist,
+        album,
         entry.Duration,
         entry.CoverUrl,
         IsRemote: true,
-        Provider: entry.Provider,
+        Provider: provider,
         PlaybackUrl: entry.PlaybackUrl,
         DurationSeconds: entry.DurationSeconds,
         IsFavorite: entry.IsFavorite,
-        OnlineProviderTrackId: entry.ProviderTrackId);
+        OnlineProviderTrackId: providerTrackId,
+        Genre: entry.Genre);
     }
 
     private static void MergeOnlineTracks(

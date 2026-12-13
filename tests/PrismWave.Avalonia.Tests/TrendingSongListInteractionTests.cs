@@ -35,7 +35,7 @@ public sealed class TrendingSongListInteractionTests
         var control = new TrendingSongList { PlayCommand = new TestCommand(played.Add) };
         var song = new HomeTrackModel("热门歌曲", "歌手", "专辑", "03:30", "netease", null,
             AudioUrl: "https://example.test/audio", ProviderTrackId: "track-42");
-        control.LeftTracks.Add(new TrendingSongList.RankedTrackItem(1, song));
+        control.LeftTracks.Add(new TrendingSongList.RecommendationItem(song));
 
         var root = new Uri("avares://PrismWave.Avalonia/");
         if (!Application.Current!.Resources.ContainsKey("PrismTextPrimaryBrush"))

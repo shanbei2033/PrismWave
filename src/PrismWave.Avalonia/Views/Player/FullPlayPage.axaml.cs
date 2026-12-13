@@ -309,7 +309,7 @@ public sealed partial class FullPlayPage : UserControl
         _lyricsReturnTimer?.Stop();
         ViewModel.SeekToLyric(e.LineIndex);
         // 跳转即结束手动浏览：否则 _isManualBrowsing 恒为 true，
-        // 场景停在浏览位置（blur=0、不再自动回中），舞台冻结。
+        // 场景停在浏览位置（不再自动回中），舞台冻结。
         LyricsStageHost.EndManualBrowse();
         LyricsStageHost.UpdatePlaybackSample(
             EffectiveLyricsPosition,

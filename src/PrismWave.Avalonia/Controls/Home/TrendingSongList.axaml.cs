@@ -2,7 +2,6 @@ using PrismWave.Avalonia.Infrastructure;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Globalization;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -12,7 +11,7 @@ using PrismWave_WinUI.Models;
 namespace PrismWave.Avalonia.Controls.Home;
 
 /// <summary>
-/// 首页全球热门榜单（对齐 WinUI TrendingSongList）。
+/// 首页推荐歌曲。
 /// 宽度 ≥900 双列，否则上下两列。
 /// </summary>
 public sealed partial class TrendingSongList : UserControl
@@ -26,7 +25,7 @@ public sealed partial class TrendingSongList : UserControl
         InitializeComponent();
         void Play(object item)
         {
-            if (item is RankedTrackItem { Track: { } track } && PlayCommand?.CanExecute(track) != false)
+            if (item is RecommendationItem { Track: { } track } && PlayCommand?.CanExecute(track) != false)
                 PlayCommand?.Execute(track);
         }
         TrackListInteraction.Attach(LeftList, Play);
@@ -70,9 +69,9 @@ public sealed partial class TrendingSongList : UserControl
         set => SetValue(PlayCommandProperty, value);
     }
 
-    public ObservableCollection<RankedTrackItem> LeftTracks { get; } = new();
+    public ObservableCollection<RecommendationItem> LeftTracks { get; } = new();
 
-    public ObservableCollection<RankedTrackItem> RightTracks { get; } = new();
+    public ObservableCollection<RecommendationItem> RightTracks { get; } = new();
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -96,29 +95,29 @@ public sealed partial class TrendingSongList : UserControl
             _observableItems.CollectionChanged += Items_CollectionChanged;
         }
 
-        RefreshRankedTracks();
+        RefreshTracks();
     }
 
     private void Items_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        RefreshRankedTracks();
+        RefreshTracks();
     }
 
-    private void RefreshRankedTracks()
+    private void RefreshTracks()
     {
-        var ranked = ItemsSource?
+        var items = ItemsSource?
             .OfType<HomeTrackModel>()
             .Take(10)
-            .Select((track, index) => new RankedTrackItem(index + 1, track))
+            .Select(track => new RecommendationItem(track))
             .ToArray() ?? [];
 
-        Replace(LeftTracks, ranked.Take(5));
-        Replace(RightTracks, ranked.Skip(5).Take(5));
+        Replace(LeftTracks, items.Take(5));
+        Replace(RightTracks, items.Skip(5).Take(5));
     }
 
     private static void Replace(
-        ObservableCollection<RankedTrackItem> target,
-        IEnumerable<RankedTrackItem> source)
+        ObservableCollection<RecommendationItem> target,
+        IEnumerable<RecommendationItem> source)
     {
         target.Clear();
         foreach (var item in source)
@@ -127,39 +126,5 @@ public sealed partial class TrendingSongList : UserControl
         }
     }
 
-    private void TrackList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (sender is not ListBox listBox)
-        {
-            return;
-        }
-
-        var item = listBox.SelectedItem as RankedTrackItem;
-        listBox.SelectedIndex = -1;
-        if (item?.Track is { } track && PlayCommand?.CanExecute(track) != false)
-        {
-            PlayCommand?.Execute(track);
-        }
-    }
-
-    public sealed class RankedTrackItem
-    {
-        public RankedTrackItem()
-        {
-        }
-
-        public RankedTrackItem(int rank, HomeTrackModel track)
-        {
-            Rank = rank;
-            Track = track;
-        }
-
-        public int Rank { get; set; }
-        public HomeTrackModel? Track { get; set; }
-        public string RankLabel => Rank.ToString("00", CultureInfo.InvariantCulture);
-        public string Title => Track?.Title ?? string.Empty;
-        public string Artist => Track?.Artist ?? string.Empty;
-        public string Duration => Track?.Duration ?? "--:--";
-        public string? CoverUrl => Track?.CoverUrl;
-    }
+    public sealed record RecommendationItem(HomeTrackModel Track);
 }

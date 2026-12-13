@@ -14,7 +14,6 @@ public sealed partial class SearchViewModel : ObservableObject
     private readonly IPlaybackService _playbackService;
     private readonly ISettingsService _settingsService;
     private readonly ILibraryService? _libraryService;
-    private readonly Dictionary<string, SearchSourceState> _sourceStates = new(StringComparer.OrdinalIgnoreCase);
     private string _query = string.Empty;
     private bool _isSearching;
     private string? _error;
@@ -59,7 +58,7 @@ public sealed partial class SearchViewModel : ObservableObject
     public ObservableCollection<SearchDisplayItemViewModel> DisplayItems { get; } = new();
 
     public bool HasQuery => !string.IsNullOrWhiteSpace(Query);
-    public bool HasResults => _sourceStates.Values.Any(state => state.Results.Count > 0);
+    public bool HasResults => DisplayItems.Any(item => item.IsTrack);
     public bool HasHistory => History.Count > 0;
     public bool HasSubmittedSearch
     {
@@ -96,42 +95,26 @@ public sealed partial class SearchViewModel : ObservableObject
 
     public bool HasError => !string.IsNullOrWhiteSpace(Error);
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RunSearchAsync()
     {
         if (string.IsNullOrWhiteSpace(Query)) return;
-        _searchCancellation?.Cancel();
-        _searchCancellation?.Dispose();
-        _searchCancellation = new CancellationTokenSource();
-        await ExecuteSearchAsync(addToHistory: true, _searchCancellation.Token);
-    }
-
-    private async Task ExecuteSearchAsync(bool addToHistory, CancellationToken cancellationToken)
-    {
-        var cleaned = Query.Trim();
-        if (cleaned.Length == 0)
-        {
-            return;
-        }
-
+        var query = Query.Trim();
         var revision = ++_searchRevision;
-        HasSubmittedSearch = true;
+        using var cancellation = new CancellationTokenSource();
+        var cancellationToken = cancellation.Token;
+        var previous = _searchCancellation;
+        _searchCancellation = cancellation;
+        previous?.Cancel();
+
         IsSearching = true;
+        HasSubmittedSearch = true;
         Error = null;
-        _sourceStates.Clear();
-        AddSource("local", "本地音乐");
-        AddSource("online", "在线音乐");
-        RebuildDisplayItems();
         try
         {
-            if (addToHistory) await AddHistoryAsync(cleaned);
-            if (revision != _searchRevision || cancellationToken.IsCancellationRequested) return;
-            var tasks = _sourceStates.Keys
-                .Select(source => LoadSourceAsync(source, cleaned, revision, cancellationToken))
-                .ToList();
-            await Task.WhenAll(tasks);
+            await ExecuteSearchAsync(query, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception exception)
@@ -142,22 +125,33 @@ public sealed partial class SearchViewModel : ObservableObject
         {
             if (revision == _searchRevision)
             {
+                _searchCancellation = null;
                 IsSearching = false;
-                OnPropertyChanged(nameof(HasResults));
                 OnPropertyChanged(nameof(ShowNoResults));
             }
         }
     }
 
-    [RelayCommand]
+    private Task ExecuteSearchAsync(string query, CancellationToken cancellationToken)
+    {
+        DisplayItems.Clear();
+        var local = AddSource("local", "本地音乐");
+        var online = AddSource("online", "在线音乐");
+        OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(ShowNoResults));
+
+        // Start network I/O before the synchronous library scan or history persistence.
+        var onlineTask = LoadSourceAsync(online, query, cancellationToken);
+        var localTask = LoadSourceAsync(local, query, cancellationToken);
+        return Task.WhenAll(onlineTask, localTask, AddHistoryAsync(query));
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SelectHistoryAsync(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
         Query = value;
-        _searchCancellation?.Cancel();
-        _searchCancellation?.Dispose();
-        _searchCancellation = new CancellationTokenSource();
-        await ExecuteSearchAsync(addToHistory: true, _searchCancellation.Token);
+        await RunSearchAsync();
     }
 
     [RelayCommand]
@@ -239,32 +233,42 @@ public sealed partial class SearchViewModel : ObservableObject
         }
     }
 
-    private void AddSource(string key, string title)
+    private SearchSourceState AddSource(string key, string title)
     {
-        _sourceStates[key] = new SearchSourceState(title);
+        var header = SearchDisplayItemViewModel.CreateHeader(key, title);
+        var status = SearchDisplayItemViewModel.CreateStatus(key, "正在搜索…");
+        DisplayItems.Add(header);
+        DisplayItems.Add(status);
+        return new SearchSourceState(header, status);
     }
 
     private async Task LoadSourceAsync(
-        string source,
+        SearchSourceState source,
         string query,
-        int revision,
         CancellationToken cancellationToken)
     {
+        var key = source.Header.SourceKey;
         try
         {
-            var results = source == "local"
-                ? await _searchService.SearchLocalAsync(query, cancellationToken)
-                : (await _searchService.SearchAsync(query, cancellationToken))
-                    .Where(result => !result.IsLocal)
-                    .ToList();
-            if (revision != _searchRevision || cancellationToken.IsCancellationRequested)
+            if (key == "local")
             {
-                return;
+                var results = await _searchService.SearchLocalAsync(query, cancellationToken);
+                if (cancellationToken.IsCancellationRequested) return;
+                ApplySnapshot(source, results);
+            }
+            else
+            {
+                await foreach (var snapshot in _searchService.SearchOnlineBatchesAsync(query, cancellationToken))
+                {
+                    if (cancellationToken.IsCancellationRequested) return;
+                    ApplySnapshot(source, snapshot);
+                }
             }
 
-            _sourceStates[source].Results = results;
-            _sourceStates[source].IsLoading = false;
-            RebuildDisplayItems();
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                DisplayItems.Remove(source.Status);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -272,48 +276,50 @@ public sealed partial class SearchViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            if (revision != _searchRevision)
-            {
-                return;
-            }
-
-            var state = _sourceStates[source];
-            state.IsLoading = false;
-            state.Error = FriendlySourceError(source, exception);
-            RebuildDisplayItems();
+            if (cancellationToken.IsCancellationRequested) return;
+            DisplayItems[DisplayItems.IndexOf(source.Status)] = SearchDisplayItemViewModel.CreateStatus(
+                key, FriendlySourceError(key, exception), true);
         }
     }
 
-    private void RebuildDisplayItems()
+    private void ApplySnapshot(SearchSourceState source, IReadOnlyList<SearchResultModel> results)
     {
-        DisplayItems.Clear();
-        foreach (var source in new[] { "local", "online" })
+        // The local group can finish between online batches, shifting both boundaries.
+        var start = DisplayItems.IndexOf(source.Header) + 1;
+        var end = DisplayItems.IndexOf(source.Status);
+        var hadResults = HasResults;
+        for (var i = 0; i < results.Count; i++)
         {
-            if (!_sourceStates.TryGetValue(source, out var state))
+            var target = start + i;
+            var result = results[i];
+            var existing = target;
+            while (existing < end && DisplayItems[existing].Result != result)
             {
+                existing++;
+            }
+
+            if (existing < end)
+            {
+                if (existing != target) DisplayItems.Move(existing, target);
                 continue;
             }
 
-            DisplayItems.Add(SearchDisplayItemViewModel.CreateHeader(source, state.Title));
-            foreach (var result in state.Results)
-            {
-                var item = SearchDisplayItemViewModel.CreateTrack(source, result);
-                item.IsCurrent = string.Equals(CreateTrack(result).Id, _playbackService.CurrentTrack?.Id, StringComparison.Ordinal);
-                DisplayItems.Add(item);
-            }
-
-            if (state.IsLoading)
-            {
-                DisplayItems.Add(SearchDisplayItemViewModel.CreateStatus(source, "正在搜索…"));
-            }
-            else if (!string.IsNullOrWhiteSpace(state.Error))
-            {
-                DisplayItems.Add(SearchDisplayItemViewModel.CreateStatus(source, state.Error, true));
-            }
+            var item = SearchDisplayItemViewModel.CreateTrack(source.Header.SourceKey, result);
+            item.IsCurrent = string.Equals(CreateTrack(result).Id, _playbackService.CurrentTrack?.Id, StringComparison.Ordinal);
+            DisplayItems.Insert(target, item);
+            end++;
         }
 
-        OnPropertyChanged(nameof(HasResults));
-        OnPropertyChanged(nameof(ShowNoResults));
+        while (end > start + results.Count)
+        {
+            DisplayItems.RemoveAt(--end);
+        }
+
+        if (hadResults != HasResults)
+        {
+            OnPropertyChanged(nameof(HasResults));
+            OnPropertyChanged(nameof(ShowNoResults));
+        }
     }
 
     private static TrackModel CreateTrack(SearchResultModel result)
@@ -334,7 +340,8 @@ public sealed partial class SearchViewModel : ObservableObject
             result.IsLocal ? null : result.PlaybackUrl,
             DurationSeconds: ParseDuration(result.Duration),
             IsFavorite: result.IsFavorite,
-            OnlineProviderTrackId: result.ProviderTrackId);
+            OnlineProviderTrackId: result.ProviderTrackId,
+            Genre: result.Genre);
     }
 
     private static double ParseDuration(string value) =>
@@ -363,11 +370,5 @@ public sealed partial class SearchViewModel : ObservableObject
         }
     }
 
-    private sealed class SearchSourceState(string title)
-    {
-        public string Title { get; } = title;
-        public IReadOnlyList<SearchResultModel> Results { get; set; } = Array.Empty<SearchResultModel>();
-        public bool IsLoading { get; set; } = true;
-        public string? Error { get; set; }
-    }
+    private sealed record SearchSourceState(SearchDisplayItemViewModel Header, SearchDisplayItemViewModel Status);
 }

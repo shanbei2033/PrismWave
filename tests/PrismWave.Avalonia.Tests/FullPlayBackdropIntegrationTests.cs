@@ -57,7 +57,7 @@ public sealed class FullPlayBackdropIntegrationTests
             var background = page.FindControl<FullPlayBackdrop>("FullPlayBackdrop")!;
             Assert.NotNull(background);
             Assert.False(background.IsHitTestVisible);
-            Assert.False(page.FindControl<LyricsStage>("LyricsStageHost")!.InactiveLineBlurEnabled);
+            Assert.True(page.FindControl<LyricsStage>("LyricsStageHost")!.InactiveLineBlurEnabled);
             Assert.Equal(vm.CurrentCoverPath, background.SourcePath);
             Assert.Equal(page.Bounds.Size, background.Bounds.Size);
             var parent = Assert.IsAssignableFrom<Panel>(background.Parent);

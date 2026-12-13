@@ -57,6 +57,11 @@ internal sealed class TrackListInteraction
         if (!point.Properties.IsLeftButtonPressed || hit.Button) return;
         _pressed = hit.Item;
         _origin = point.Position;
+        if (_list is ListBox list && PlaybackRowSelection.GetPlaybackOnly(list))
+        {
+            hit.Row?.Focus();
+            e.Handled = true;
+        }
         // Keep selection for keyboard use; playback belongs to release, not selection changes.
     }
 
@@ -73,8 +78,14 @@ internal sealed class TrackListInteraction
 
     private void KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && e.Source is not Button && _list is ListBox { SelectedItem: { } item })
-        { _play(item); e.Handled = true; }
+        if (e.Key != Key.Enter || e.Source is Button || _list is not ListBox list) return;
+        var hit = Hit(e.Source);
+        if (hit.Item is null && global::Avalonia.Controls.TopLevel.GetTopLevel(list)?.FocusManager?.GetFocusedElement() is { } focused)
+            hit = Hit(focused);
+        var item = hit.Item ?? list.SelectedItem;
+        if (item is null) return;
+        _play(item);
+        e.Handled = true;
     }
 
 }

@@ -163,6 +163,18 @@
             </Border>
             <Border Classes="panelBorder">
               <StackPanel Spacing="8">
+                <TextBlock Text="{Binding Text.ForYou}" Classes="sectionTitle" />
+                <TextBlock Text="{Binding Text.RecommendationPrivacy}" Classes="caption" TextWrapping="Wrap" />
+                <WrapPanel>
+                  <Button x:Name="ClearRecommendationsButton" Content="{Binding Text.ClearRecommendations}"
+                          Command="{Binding ClearRecommendationsCommand}" />
+                  <TextBlock Margin="10,0,0,0" VerticalAlignment="Center" Classes="caption"
+                             Text="{Binding ClearRecommendationsStatus}" TextWrapping="Wrap" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="panelBorder">
+              <StackPanel Spacing="8">
                 <TextBlock Text="{Binding Text.OnlineCache}" Classes="sectionTitle" />
                 <StackPanel Spacing="4">
                   <TextBlock Text="{Binding Text.OnlineCacheMaximum}" />

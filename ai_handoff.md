@@ -1,10 +1,48 @@
 # PrismWave AI 接手文档
 
-更新时间：2026-12-12（更新检查与网易云歌词修复，按用户要求替换 2.1.0 安装包）
+更新于 2026-12-13（首页推荐、每日专辑与 FullPlay 歌词柔和模糊）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+## 2026-12-13 本次交接（本地改动，未发布）
+
+### FullPlay 只让正在唱的歌词清晰
+
+`FullPlayPage.axaml` 曾显式关闭 `LyricsStageHost` 的非当前行模糊，`LyricsSceneController.ResolveTargetVisual` 也会在手动浏览时把模糊量清零。现已将 `InactiveLineBlurEnabled` 设为 `True`，手动滚动时也保留模糊。换行完成后，当前行清晰并保留逐字高亮，唱过和未唱到的行都柔和虚化。
+
+- `LyricsLinePresenter.cs` 去掉了原来叠在模糊位图上的 18% 清晰文字。相邻行和远行都使用 `LyricsBitmapBlur.cs` 生成的缓存位图，采用双轴高斯模糊（σ = 1.9 DIP）。换行时清晰层按平方衰减，保留原有滚动动画。
+- `LyricsDisplayTests.OnlyTheCurrentLyricKeepsSharpEdgesBeforeAndAfterALineChange` 对比同一行开启和关闭模糊时的像素边缘强度，覆盖换行前后及手动浏览。`FullPlayBackdropIntegrationTests` 检查页面开关，`LyricsSceneControllerTests` 检查手动浏览时的命中位置与模糊状态。
+- Release 构建 0 警告、0 错误。Core/WinUI 629/629、Avalonia 301/301，合计 930/930 通过。`artifacts/fullplay-soft-blur-20261213/` 下有 `core.trx`、`avalonia.trx`、同句对照图 `soft-focus.png` 和四种宽度、两种侧栏状态的 FullPlay 截图。
+- 已启动工作区 Release 版并确认窗口响应正常。截图来自 Avalonia Headless/Skia。**待实机验证** 在 200% DPI 下播放真实歌曲，观察 GPU 渲染时的换行过渡、长句横滚和手动浏览回中效果。
+
+### 首页隐藏推荐理由，Play Now 改为「每日专辑」
+
+- `HomePage.axaml` 不再显示「因为你喜欢……」等推荐副标题，保留「为你推荐」或「发现好歌」标题与「换一批」。原 Play Now 位置由 `EditorialFeature` 展示每日专辑，预览前三首。点击封面打开专辑详情，可整张播放，也可从指定曲目开始播放整张专辑。
+- `OnlineHomeService.DailyAlbum.cs` 按北京时间选取当日专辑，优先使用 schema 8 首页专辑数据，候选不足时查询网易云新碟。只缓存曲目完整、至少三首且无重复的专辑。离线或请求失败时回退到 `daily-album.json` 中的有效缓存，无可用数据时隐藏板块。`HomeViewModel.DailyAlbum.cs` 处理加载与播放。
+- 首页改动完成时 Core/WinUI 629/629、Avalonia 300/300 通过。`artifacts/daily-album-20261213/matrix/matrix.json` 记录了 1280、1440、1600、1920 四种宽度下侧栏展开和折叠共八种布局，均显示封面和三首预览，推荐副标题均已隐藏。
+
+本次未提交、推送或更新安装包。上述测试报告、截图和备份保存在本机 `artifacts/` 下。
+
+## 首页「为你推荐」（2026-12-13，本地实现，未发布）
+
+Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两列共十首歌，保留「换一批」，隐藏推荐理由。首次显示「发现好歌」，有收藏、自建歌单曲目或最近 90 天内有效收听三首不同歌曲后显示「为你推荐」。进入首页、换批或刷新时读取当前偏好。单击和右键「立即播放」使用当前批次建立队列，后续换批不会改写正在播放的队列。
+
+- `ListeningHistoryService` 根据实际播放进度记分。听满 30 秒或半首的较短者得 1 分，达到 80% 提升到 3 分，近七天听过的歌主动重播并有效收听另加 4 分。单曲每天最多 10 分，30 天半衰期，保留 90 天。七天内两次手动快速跳过同一首歌扣 4 分并暂时排除。跳转、暂停、失败、单曲循环及 HITS 电台不会额外加分。
+- `MusicPreferenceService` 从当前收藏和自建歌单分别加 10 分和 6 分。`MusicRecommendationService` 先返回可用的本地批次，按在线开关查询网易云相似歌曲、网易云或咪咕歌手作品，并发上限 3，联网预算 5 秒。支持跨日更新、请求失效、预生成下一批及网络失败时使用本地曲风候选。`RecommendationMixer` 默认按相似歌曲 5 首、歌手作品 3 首、曲风作品 2 首混合，候选不足时补位。按歌曲名与主歌手、同平台曲目 ID 去重，排除 Top 100，每位歌手最多两首，优先避开已收藏、已加歌单、近七天听过和前三批出现的歌。
+- 推荐数据在 `%LOCALAPPDATA%\PrismWave\recommendations\` 下的 `listening.json` 和 `home.json`。设置 → 在线 → 为你推荐 → 清除听歌记录与推荐缓存，保留收藏和歌单。听歌记录留在本机，联网查询会使用选中的曲目 ID、歌名和歌手名。推荐不保存试听链接，沿用普通播放解析。保留 WinUI 旧页面绑定及前序搜索、Audius 封面和曲库高亮改动。
+- Release 构建 0 警告、0 错误，Core 624/624、Avalonia 300/300，0 跳过。Headless/Skia 下 1280、1440、1600、1920 × 侧栏展开与折叠，滚动后各显示十首和十张封面，换批、队列和设置入口通过。五份真实首页缓存和内置数据分别连换四批，每份 40 首不同歌曲，与相应 Top 100 零重合。联网探针获取五首带封面的相似歌曲和十首歌手作品。本机 Release 原生窗口已启动，日志确认 Home，进程响应正常。截图来自 Headless，未评估长期推荐偏好命中率。
+- 测试结果、探针、截图及备份在 `artifacts/home-recommendations-20261213/`，仅保留本机。本轮未提交、推送或更新安装包。
+
+## 最新修复：曲库末尾当前播放高亮错行（2026-12-12，未发布）
+
+用户报告点击倒数第二首后音频播放正确，但倒数第七首和倒数第二首都高亮。此前几轮只调整 ListBox 选择和绘制，未处理歌曲身份冲突，因此没有解决根因。检查本机 `settings.json` 后确认，倒数第七首 `Lost Weekend` 与倒数第二首 `Flower In A Hurricane` 都是 `provider=Online`、空 `providerTrackId`，但来源 `Path` 不同。旧 `LibraryService.FromEntry` 把两者都生成为 `Online:`；`PlaybackRowSelection.FindCurrentIndex` 又优先按 ID 命中前一首，`IsCurrentItem` 按 ID 相等给每个同 ID 行加当前播放样式。这解释了错位和双高亮。
+
+- `LibraryService.FromEntry` 在缺少 provider track ID 时改用稳定来源路径生成唯一 `TrackModel.Id`；保留空的 `OnlineProviderTrackId`，避免把合成键误当成真实服务端曲目 ID。
+- `PlaybackRowSelection` 优先按唯一来源路径定位；路径或 ID 有重复时不再把所有同键行都标成播放行。
+- Release build 成功，0 警告、0 错误；隔离输出位于 `src/PrismWave.Avalonia/artifacts/library-highlight-root-fix-20261212/build/`。已停止旧进程并启动新版本，PID 23768。
+- 未运行测试；未提交、推送或替换发布包。代码快照在 `%TEMP%/PrismWave-library-highlight-before-fix-20261212/`，文档快照在 `%TEMP%/PrismWave-library-highlight-docs-before-root-fix-20261212/`。
 
 ## 最新修复：更新检查与网易云歌词（2026-12-12，发布后本地改动）
 
@@ -162,7 +200,7 @@
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | `tests/PrismWave.WinUI.Tests/`（当前 545 项）；`tests/PrismWave.Avalonia.Tests/`（当前 207 项）；最终 752/752 通过 |
+| 测试工程 | 2026-12-13 回归通过 `tests/PrismWave.WinUI.Tests/` 629 项、`tests/PrismWave.Avalonia.Tests/` 301 项，合计 930/930 |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
@@ -170,7 +208,7 @@
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
 | GitHub Release | [`v2.0.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.0.0)（安装器资产已更新） |
 
-Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。458 项历史基线测试仍保留并扩展；2026-12-12 最终回归 Core/WinUI 545 项、Avalonia 207 项全部通过。历史 v2.0.0 Release 的 129 项及 2026-12-11 的 190 项结果见下文，均不是当前测试总数。
+Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。最新回归结果见上表。下文各轮测试数量仅代表对应日期的结果。
 
 2026-10-10 第五轮（P5 系列，见 QA 文档）完成性能与歌词体验专项：主路由页面实例缓存、专辑/搜索列表虚拟化（fa:ItemsRepeater）、封面解码位图 LRU（CoverBitmapCache 128MB）、全站封面按显示尺寸降采样、FullPlay 歌词延迟加载、歌词 42px Bold + 降采样管线真模糊（均匀晕开）+ RequestAnimationFrame vsync 帧循环。
 
@@ -188,7 +226,7 @@ Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其�
 - **退场与快速反向。** `AnimatedReveal` 使用 `RequestAnimationFrame`，反向时保留上一显示帧并以 revision 丢弃旧回调，长帧间隔单次最多推进约 33ms；FullPlay 退出为 280ms smoothstep。`ShellPage.HideFullPlayAsync` 仅在这一次确切的退场任务完成后清理内容，处理快速开/关/开/关及内层交叉淡化。不可见 `PageTransitionHost` 直接落到目标状态，避免叠加进入动画。
 - **背景与性能。** 新增 `FullPlayBackdrop`、`FullPlayArtworkProcessor`、`FullPlayColorField`：后台解码封面、提取颜色并预模糊，以 192px 宽 half-float 色场生成连续慢速混色，Skia 放大并抖色，避免圆形光晕与明显色阶。移除固定 30Hz timer，改为跟随窗口动画帧；后台最多一个生成任务，隐藏/卸载/禁用动效时停止并丢弃过期结果。RGB 共用采样坐标与权重，使用向量插值；immutable 位图减少转为 `SKImage` 的拷贝，引用计数保护仍在渲染队列中的帧。
 - **前序会话的交互修复一并保留。** 新增 `PlaybackSeekSlider` 并用于底栏和 FullPlay：拖动预览不受播放采样覆盖，松开只提交一次 Seek，捕获丢失或切页取消预览，支持键盘并在切歌/超时后复位，防止乐观确认后迟到旧采样造成跳回。首页榜单移除每行多余“更多”按钮及废弃处理器，保留右键菜单。FullPlay 返回按钮保持透明并保留键盘焦点提示。
-- **歌词模糊。** `LyricsStage.InactiveLineBlurEnabled` 默认 true，但 FullPlay 显式设为 false。当前 FullPlay 不模糊非活动行；下文高斯模糊观感问题为保留实现的历史记录。
+- **歌词模糊（历史）。** 2026-12-11 曾在 FullPlay 显式关闭非活动行模糊。2026-12-13 已重新启用，详见文首本次交接。
 
 验证结果与局限：
 
@@ -269,7 +307,7 @@ src/PrismWave.WinUI/           旧版 WinUI 3（对照基线，不新增功能�
 
 - MVVM：ViewModel 在 Core（CommunityToolkit.Mvvm），Avalonia View 仅 XAML + 少量 code-behind。
 - `AppServices` 是手工组合根——不要把 mpv/文件系统/网络请求塞进页面 code-behind。
-- 歌词舞台：`LyricsStage`（Panel，`TopLevel.RequestAnimationFrame` vsync 帧循环）持有每行一个 `LyricsLinePresenter` 子视觉；FullPlay 自 2026-12-11 起显式关闭非活动行模糊（`InactiveLineBlurEnabled=false`）。历史非活动行模糊说明：**降采样管线**（渲染→缩小4x→小图盒式模糊→双线性放大，各向同性均匀晕开；Avalonia 11.3 无 BlurEffect，见教训表）。复用 Core 的 `LyricsSceneController` 场景状态机（滚动动画 0.32s EaseInOutCubic、卡拉OK进度、手动浏览）。
+- 歌词舞台由 `LyricsStage` 通过 `TopLevel.RequestAnimationFrame` 逐帧更新各行 `LyricsLinePresenter`。Core 的 `LyricsSceneController` 管理滚动动画（0.32 秒 EaseInOutCubic）、卡拉 OK 进度和手动浏览。FullPlay 启用非当前行模糊，稳态只绘制缓存的高斯模糊位图，当前行直接绘制清晰文字。
 - 封面统一走 `StableCoverImage`（自带 CornerRadius 圆角裁剪、DecodeMaxEdge 降采样、位图生命周期管理），解码结果进 `CoverBitmapCache`（进程级 LRU，128MB，key=maxEdge|source）——列表滚动/页面重建不再重复下载解码。
 - Shell 主路由页面实例缓存在 `ShellPage.axaml.cs`（Home/Search/Library/Albums/Artists/Favorites/Settings 七路由复用）；嵌套路由详情页与沉浸式路由不缓存。
 - 专辑页/搜索结果用 `fa:ItemsRepeater` + `fa:UniformGridLayout`/`fa:StackLayout` 虚拟化（Avalonia 本体无 ItemsRepeater，由 FluentAvalonia 提供）。
@@ -318,7 +356,7 @@ src/PrismWave.WinUI/           旧版 WinUI 3（对照基线，不新增功能�
 
 ## 4. 在线首页与 prismwave-hits
 
-每日推荐由独立仓库 `https://github.com/shanbei2033/prismwave-hits` 的 GitHub Actions 每天北京时间 10:00 生成 schema 8 JSON。客户端不生成推荐，只拉取 `home/latest_home.json`。
+每日首页榜单与曲风数据由独立仓库 `https://github.com/shanbei2033/prismwave-hits` 的 GitHub Actions 每天北京时间 10:00 生成 schema 8 JSON。客户端拉取 `home/latest_home.json`，Avalonia 首页在此基础上结合本机偏好和在线候选生成个性化推荐。
 
 缓存策略：当天缓存优先 → 无当天缓存拉远程 → 远程失败回退昨日缓存 → 无昨日缓存用内置 `Assets/HomeFallback/latest_home.json`。北京时间 00:00-10:00 期间 remote 可能仍是昨日 edition，属正常窗口期。
 
@@ -331,19 +369,19 @@ HITS 在此基础上增加 bilibili、bilivideo、YouTube（仅兜底，强制 W
 
 | 问题 | 说明 |
 |------|------|
-| **歌词模糊特性仍需修；FullPlay 当前关闭** | 2026-12-11 增加 `InactiveLineBlurEnabled`（默认 true），FullPlay 显式设为 false。保留的模糊实现为原尺寸真高斯核分离卷积（σ=1.9 DIP）+ 模糊底叠 18% 清晰文本 + 96DPI 位图 1:1 blit，无方向性拖影、对位正确，但用户评价**观感不如 WinUI 版（Win2D GaussianBlurEffect GPU 实时模糊）**。可行方向：Avalonia Skia 层 GPU 高斯（ISkiaSharpApiLeaseFeature + SKImageFilter.CreateBlur）、按 blurAmount 分档多张预渲染位图（邻近 1.0/远行 1.9）、或调大 σ 与清晰顶配比；注意 96DPI 位图路径（RenderTargetBitmap 传 dpi 的 DPI 感知方案曾致文字放大错位，勿用） |
+| **FullPlay 歌词实机观感** | 2026-12-13 已恢复非当前行模糊，Headless 像素回归通过。待验证真实歌曲播放时的 GPU 显示效果。保留 96 DPI 位图与 DIP 坐标 1:1 对齐，曾因直接传入高 DPI 导致文字放大错位。 |
 | 卡拉OK整行 clip | 进度揭示是整行裁剪，非逐字 |
 | 封面双击搜封面 | ~~CoverSearchDialog 未做~~（2026-10-11 已完成：Avalonia 版 ContentDialog + Apple/Deezer/MusicBrainz 三源搜索替换） |
 | `IWindowService`/`IDialogService`/`IUpdateService` | 仍为占位契约（WinUI 时代遗留，按需在 Core 补齐） |
 | Avalonia 版 HITS 页封面暂停缩放 | WinUI HITS 页有 IsPaused 0.93 缩放动效，Avalonia 版 HitsStatusPage 尚未对齐（FullPlay 页已实现同款） |
 
-注：~~非活动歌词行无模糊~~（2026-10-10 P5 系列完成降采样管线；2026-10-11 第六轮改为真高斯核，观感待进一步打磨）、~~HITS 封面加载慢~~（已按显示尺寸降采样）。
+HITS 封面已按显示尺寸降采样。
 
 ## 6. 验证与测试工作流
 
 1. 改代码 → 构建 → 运行相关回归测试；用户要求启动应用时通过终端启动当前调试版。
 2. **用户于 2026-12-11 明确要求不要使用 computer-use。** 使用 Avalonia Headless/Skia 渲染、像素断言、分帧截图和终端检查，不再沿用旧版“优先 computer-use”的偏好。
 3. UI 问题先定位、记录到 `docs/qa/2026-10-10-avalonia-ui-test-findings.md`，再按文档逐一修复，修完更新文档。
-4. Avalonia 改动运行 `tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj`（当前 190 项）；涉及 Core/WinUI 时再运行 458 项历史基线（注意：`OnlineProviderArchitectureTests` 中有一个 80ms 优雅期时序测试，机器高负载时会偶发失败，单独重跑或停掉应用进程后重跑即可）。
-5. UI 布局类修改按四宽度 × 侧栏两态矩阵验证（截图方案见 QA 文档 P4-2：物理尺寸 PrintWindow）。
+4. Avalonia 改动运行 `tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj`，涉及 Core/WinUI 时再运行 `tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj`（注意：`OnlineProviderArchitectureTests` 中有一个 80ms 优雅期时序测试，机器高负载时会偶发失败，单独重跑或停掉应用进程后重跑即可）。
+5. UI 布局类修改使用 Headless/Skia 验证四种宽度 × 侧栏展开与折叠。
 6. 提交信息用中文一行说明"为什么"；提交身份用 `shanbei2033 <shanbei2033@users.noreply.github.com>`（可用 `-c user.name=... -c user.email=...` 一次性传入）。

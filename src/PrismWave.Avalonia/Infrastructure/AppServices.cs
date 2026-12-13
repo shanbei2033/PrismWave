@@ -22,7 +22,8 @@ public sealed class AppServices
     {
     }
 
-    public UserPlaylistStore Playlists { get; } = new();
+    public required UserPlaylistStore Playlists { get; init; }
+    public required ListeningHistoryService ListeningHistory { get; init; }
 
     public required ISettingsService SettingsService { get; init; }
     public required ILibraryService LibraryService { get; init; }
@@ -68,7 +69,10 @@ public sealed class AppServices
             qualityPreference: () => settingsService.Current.OnlineQualityPreference);
         var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService);
         var onlineAudioCache = new OnlineAudioCache(settingsService);
-        var playbackService = new PlaybackService(settingsService, onlinePlaybackResolver, onlineAudioCache, uiDispatcher);
+        var playlists = new UserPlaylistStore();
+        var history = new ListeningHistoryService();
+        var recommendations = new MusicRecommendationService(history, new MusicPreferenceService(), onlineProviderService);
+        var playbackService = new PlaybackService(settingsService, onlinePlaybackResolver, onlineAudioCache, uiDispatcher, history: history);
         IHitsPlaybackSession hitsPlaybackSession = playbackService;
         var onlineHomeService = new OnlineHomeService(uiDispatcher);
         var onlineSearchService = new OnlineSearchService(libraryService, onlineProviderService);
@@ -84,7 +88,8 @@ public sealed class AppServices
             settingsService,
             uiDispatcher);
         var shell = new ShellViewModel(settingsService, libraryService, playback);
-        var home = new HomeViewModel(onlineHomeService, playbackService, coverService);
+        var home = new HomeViewModel(onlineHomeService, playbackService, coverService, recommendations,
+            () => libraryService.Favorites, () => playlists.Playlists.SelectMany(p => p.Tracks).ToArray(), settingsService);
         var search = new SearchViewModel(
             onlineSearchService,
             playbackService,
@@ -96,12 +101,15 @@ public sealed class AppServices
         var albums = new AlbumsViewModel(libraryService, playbackService);
         var artists = new ArtistsViewModel(libraryService, playbackService);
         var favorites = new FavoritesViewModel(libraryService, playbackService);
-        var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache);
+        var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache,
+            clearRecommendations: home.ClearRecommendationsAsync);
         var hits = new HitsStatusViewModel(hitsService, hitsPlaybackSession);
         var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher);
 
         return new AppServices
         {
+            Playlists = playlists,
+            ListeningHistory = history,
             SettingsService = settingsService,
             LibraryService = libraryService,
             PlaybackService = playbackService,

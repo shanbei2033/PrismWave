@@ -26,13 +26,15 @@ internal static class TrackContextMenu
     internal static object? Unwrap(object? item) => item switch
     {
         IndexedTrack indexed => indexed.Track,
-        TrendingSongList.RankedTrackItem ranked => ranked.Track,
+        TrendingSongList.RecommendationItem recommendation => recommendation.Track,
         PlaybackQueueItemViewModel queued => queued.Track,
         _ => item
     };
 
     internal static TrackModel? ToTrack(object? item)
     {
+        if (item is TrendingSongList.RecommendationItem recommendation)
+            return PrismWave_WinUI.ViewModels.Home.HomeViewModel.RecommendationTrack(recommendation.Track);
         return Unwrap(item) switch
         {
             TrackModel track => track,
@@ -40,7 +42,7 @@ internal static class TrackContextMenu
                 $"online://{home.Provider}/{Uri.EscapeDataString(home.ProviderTrackId ?? home.Title)}",
                 home.Title, home.Artist, home.Album, home.Duration, home.CoverUrl,
                 IsRemote: true, Provider: home.Provider, PlaybackUrl: home.AudioUrl,
-                DurationSeconds: ParseDuration(home.Duration), OnlineProviderTrackId: home.ProviderTrackId),
+                DurationSeconds: ParseDuration(home.Duration), OnlineProviderTrackId: home.ProviderTrackId, Genre: home.Genre),
             SearchResultModel result => new TrackModel(result.IsLocal ? result.Source ?? result.Title :
                 $"{result.ProviderKey}:{result.ProviderTrackId ?? result.Source ?? result.Title}",
                 result.Source ?? (result.IsLocal ? result.Title :
@@ -48,7 +50,7 @@ internal static class TrackContextMenu
                 result.Title, result.Artist, result.Album, result.Duration, result.CoverPath,
                 IsRemote: !result.IsLocal, Provider: result.ProviderKey ?? result.Provider,
                 PlaybackUrl: result.PlaybackUrl, DurationSeconds: ParseDuration(result.Duration),
-                IsFavorite: result.IsFavorite, OnlineProviderTrackId: result.ProviderTrackId),
+                IsFavorite: result.IsFavorite, OnlineProviderTrackId: result.ProviderTrackId, Genre: result.Genre),
             _ => null
         };
     }
@@ -150,6 +152,11 @@ internal static class TrackContextMenu
 
     private static void PlaySource(Control host, object source, TrackModel track)
     {
+        if (source is TrendingSongList.RecommendationItem recommendation)
+        {
+            App.Services.Home.PlayRecommendationCommand.Execute(recommendation.Track);
+            return;
+        }
         if (source is PlaybackQueueItemViewModel queued)
         {
             App.Services.Playback.PlayQueueItem(queued);

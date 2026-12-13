@@ -438,7 +438,7 @@ public sealed class LyricsSceneController
         return new LyricsLineVisualState(
             InactiveFontScale * (isNear ? 0.98 : 0.97),
             _isManualBrowsing ? 1 : isNear ? 0.66 : 0.36,
-            _isManualBrowsing ? 0 : isNear ? 1 : 1.9,
+            isNear ? 1 : 1.9,
             0,
             0);
     }

@@ -106,7 +106,7 @@
 
       <!-- 右列：歌词舞台 -->
       <Grid Grid.Column="1">
-        <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="False"
+        <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="True"
                             SingleLine="True" LyricFontSize="48" ActiveLineVerticalOffset="56"
                             LyricInvoked="LyricsStage_LyricInvoked"
                             ManualBrowseChanged="LyricsStage_ManualBrowseChanged" />

@@ -11,4 +11,5 @@ public sealed record OnlineLibraryTrackEntry(
     string? CoverUrl,
     string? PlaybackUrl,
     double DurationSeconds,
-    bool IsFavorite);
+    bool IsFavorite,
+    string? Genre = null);

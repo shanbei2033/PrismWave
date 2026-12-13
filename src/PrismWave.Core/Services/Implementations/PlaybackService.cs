@@ -7,6 +7,7 @@ namespace PrismWave_WinUI.Services.Implementations;
 
 public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSession, IDisposable
 {
+    private readonly IListeningHistoryService? _history;
     private readonly List<TrackModel> _queue = new();
     private readonly ISettingsService _settingsService;
     private readonly IOnlinePlaybackResolver _onlinePlaybackResolver;
@@ -47,8 +48,10 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         IOnlinePlaybackResolver onlinePlaybackResolver,
         IOnlineAudioCache onlineAudioCache,
         IUiDispatcher uiDispatcher,
-        IPlaybackEngineFactory? playbackEngineFactory = null)
+        IPlaybackEngineFactory? playbackEngineFactory = null,
+        IListeningHistoryService? history = null)
     {
+        _history = history;
         _settingsService = settingsService;
         _onlinePlaybackResolver = onlinePlaybackResolver;
         _onlineAudioCache = onlineAudioCache;
@@ -105,6 +108,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         StartupLog.Write($"playback.play: title=\"{track.Title}\", provider={track.Provider}, remote={track.IsRemote}");
+        SelectForHistory(track, manual: true);
         CurrentTrack = track;
         _remoteRecoveryPolicy.BeginTrack(track.Id);
         Error = null;
@@ -126,6 +130,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
+        _history?.Select(null, manual: false);
         CancelPendingLoad();
         _mpvHost.EngineIfCreated?.Stop();
         CurrentTrack = null;
@@ -234,6 +239,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         var duration = DurationSeconds > 0 ? DurationSeconds : (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         var clamped = duration > 0 ? Math.Clamp(seconds, 0, duration) : Math.Max(0, seconds);
+        _history?.ResetPosition();
         _mpvHost.EngineIfCreated?.Seek(clamped);
 
         PositionSeconds = clamped;
@@ -256,6 +262,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     {
         if (IsHitsSessionActive || index < 0 || index >= _queue.Count) return;
         var queuedTrack = _queue[index];
+        SelectForHistory(queuedTrack, manual: true);
         CurrentTrack = queuedTrack;
         _remoteRecoveryPolicy.BeginTrack(queuedTrack.Id);
         StartupLog.Write($"queue.select: index={_queue.IndexOf(queuedTrack)}, title=\"{queuedTrack.Title}\"");
@@ -357,6 +364,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         {
             CancelPendingLoad();
             CurrentTrack = _queue.Count == 0 ? null : _queue[Math.Min(index, _queue.Count - 1)];
+            _history?.Select(CurrentTrack, manual: false);
             if (CurrentTrack is null)
             {
                 _mpvHost.EngineIfCreated?.Stop();
@@ -388,6 +396,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         {
             AdvanceQueueRevision();
         }
+        _history?.Select(null, manual: false);
         CurrentTrack = null;
         CancelPendingLoad();
         _mpvHost.EngineIfCreated?.Stop();
@@ -401,7 +410,15 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         Notify();
     }
 
-    private void Move(int delta)
+    private void SelectForHistory(TrackModel track, bool manual)
+    {
+        if (_history is null) return;
+        if (Status is PlaybackStatus.Failed or PlaybackStatus.Resolving or PlaybackStatus.Buffering)
+            _history.Select(null, manual: false);
+        _history.Select(track, manual);
+    }
+
+    private void Move(int delta, bool manual = true)
     {
         if (IsHitsSessionActive)
         {
@@ -423,6 +440,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         var next = Mode == PlaybackMode.Shuffle && _queue.Count > 1
             ? NextShuffleIndex(index)
             : (index + delta + _queue.Count) % _queue.Count;
+        if (manual || index != next) SelectForHistory(_queue[next], manual);
+        else _history?.Select(null, manual: false);
         CurrentTrack = _queue[next];
         _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
         StartupLog.Write($"queue.move: index={next}, title=\"{CurrentTrack.Title}\", mode={Mode}");
@@ -488,6 +507,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     private void LoadMpvTrack(TrackModel track, bool autoplay)
     {
+        _history?.ResetPosition();
         CancelLocalStartupWatchdog();
         IsLoading = true;
         IsPlaying = false;
@@ -647,6 +667,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         StartupLog.Write($"playback.ended: title=\"{CurrentTrack?.Title}\", mode={Mode}");
         if (Mode == PlaybackMode.Single)
         {
+            _history?.Select(null, manual: false);
             PositionSeconds = 0;
             IsPlaying = false;
             LoadCurrentTrack(autoplay: true);
@@ -654,7 +675,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        Next();
+        Move(1, manual: false);
     }
 
     private void HandlePlaybackStarted(PlaybackLoadEventArgs args, long hitsRevision = 0)
@@ -693,6 +714,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         Error = null;
         Status = IsPlaying ? PlaybackStatus.Playing : PlaybackStatus.Paused;
         _remoteRecoveryPolicy.MarkOpened(CurrentTrack.Id);
+        _history?.ResetPosition();
         if (_pendingRecoverySeekSeconds is double resumePosition)
         {
             _pendingRecoverySeekSeconds = null;
@@ -708,6 +730,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
         StartupLog.Write(
             $"playback.mpv.started: title=\"{CurrentTrack.Title}\", status={Status}, route={_mpvHost.ActiveRoute}, source={DescribeSource(CurrentTrack.PlaybackSource)}");
+        _history?.Sample(PositionSeconds, DurationSeconds, IsPlaying);
         // Do not sample time-pos in the same callback that acknowledges the
         // new media. Some backends update it one message later, so the first
         // regular timer sample is the earliest reliable position. A recovery
@@ -1168,6 +1191,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             PositionSeconds = 0;
         }
 
+        _history?.Sample(PositionSeconds, DurationSeconds, IsPlaying && Status == PlaybackStatus.Playing);
         Notify();
     }
 

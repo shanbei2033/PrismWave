@@ -95,6 +95,7 @@
           ItemsSource="{Binding VisibleTracks}"
           SelectionMode="Single"
           infra:PlaybackRowSelection.Enabled="True"
+          infra:PlaybackRowSelection.PlaybackOnly="True"
           infra:PlaybackRowSelection.CurrentId="{Binding CurrentTrackId}"
           infra:PlaybackRowSelection.CurrentPath="{Binding CurrentTrackPath}"
           Background="Transparent">

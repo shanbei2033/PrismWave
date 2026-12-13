@@ -1,162 +1,89 @@
 <UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Controls.Home.TrendingSongList"
              x:Name="TrendingRoot">
-  <Grid x:Name="LayoutRoot" RowDefinitions="Auto,Auto">
-    <TextBlock
-        Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.GlobalPopular}"
-        Margin="0,0,0,8"
-        Classes="sectionTitle"
-        FontSize="21" />
-
-    <Grid
-        x:Name="ListGrid"
-        Grid.Row="1"
-        RowDefinitions="Auto,Auto"
-        ColumnSpacing="24">
+  <UserControl.Resources>
+    <DataTemplate x:Key="RecommendationRow">
+      <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="48,*,44" ColumnSpacing="10">
+        <Rectangle
+            Grid.ColumnSpan="3"
+            Height="1"
+            Margin="58,0,4,0"
+            VerticalAlignment="Bottom"
+            Fill="{StaticResource PrismCardBorderBrush}"
+            Opacity="0.5" />
+        <Border
+            Grid.Column="0"
+            Width="48"
+            Height="48"
+            Background="{StaticResource PrismSurfaceStrongBrush}"
+            CornerRadius="8">
+          <Grid>
+            <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <media:StableCoverImage SourcePath="{Binding Track.CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
+          </Grid>
+        </Border>
+        <StackPanel
+            Grid.Column="1"
+            MinWidth="0"
+            VerticalAlignment="Center"
+            Spacing="3">
+          <TextBlock
+              Text="{Binding Track.Title}"
+              FontSize="13"
+              FontWeight="SemiBold"
+              TextTrimming="CharacterEllipsis"
+              TextWrapping="NoWrap" />
+          <TextBlock
+              Text="{Binding Track.Artist}"
+              FontSize="12"
+              Foreground="{StaticResource PrismTextSecondaryBrush}"
+              TextTrimming="CharacterEllipsis"
+              TextWrapping="NoWrap" />
+        </StackPanel>
+        <TextBlock
+            Grid.Column="2"
+            Text="{Binding Track.Duration}"
+            FontSize="12"
+            Foreground="{StaticResource PrismTextMutedBrush}"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+  <Grid x:Name="LayoutRoot" RowDefinitions="Auto,Auto" RowSpacing="8">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+      <StackPanel Spacing="3" VerticalAlignment="Center">
+        <TextBlock x:Name="RecommendationHeading" Text="{Binding RecommendationTitle}"
+                   Classes="sectionTitle" FontSize="21" />
+        <TextBlock x:Name="RecommendationStatus" Text="{Binding RecommendationSubtitle}"
+                   IsVisible="{Binding ShowRecommendationStatus}"
+                   FontSize="13" Foreground="{StaticResource PrismTextSecondaryBrush}"
+                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+      </StackPanel>
+      <Button x:Name="NextRecommendationsButton" Grid.Column="1" MinHeight="32" Padding="12,5"
+              VerticalAlignment="Center" Command="{Binding NextRecommendationsCommand}"
+              AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextRecommendations}">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="&#xE895;" FontSize="14" VerticalAlignment="Center" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" />
+          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextRecommendations}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+    </Grid>
+    <Grid x:Name="ListGrid" Grid.Row="1" RowDefinitions="Auto,Auto" ColumnSpacing="24">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
-      <ListBox
-          x:Name="LeftList"
-          Grid.Row="0"
-          Grid.Column="0"
-          ItemsSource="{Binding #TrendingRoot.LeftTracks}"
-          SelectionMode="Single"
-          Background="Transparent"
-          BorderThickness="0"
-          ScrollViewer.VerticalScrollBarVisibility="Disabled"
-          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-          >
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44" ColumnSpacing="10">
-              <Rectangle
-                  Grid.ColumnSpan="4"
-                  Height="1"
-                  Margin="30,0,4,0"
-                  VerticalAlignment="Bottom"
-                  Fill="{StaticResource PrismCardBorderBrush}"
-                  Opacity="0.5" />
-              <TextBlock
-                  Text="{Binding RankLabel}"
-                  FontSize="12"
-                  FontWeight="SemiBold"
-                  Foreground="{StaticResource PrismTextMutedBrush}"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center" />
-              <Border
-                  Grid.Column="1"
-                  Width="48"
-                  Height="48"
-                  Background="{StaticResource PrismSurfaceStrongBrush}"
-                  CornerRadius="8">
-                <Grid>
-                  <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
-                </Grid>
-              </Border>
-              <StackPanel
-                  Grid.Column="2"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Spacing="3">
-                <TextBlock
-                    Text="{Binding Title}"
-                    FontSize="13"
-                    FontWeight="SemiBold"
-                    TextTrimming="CharacterEllipsis"
-                    TextWrapping="NoWrap" />
-                <TextBlock
-                    Text="{Binding Artist}"
-                    FontSize="12"
-                    Foreground="{StaticResource PrismTextSecondaryBrush}"
-                    TextTrimming="CharacterEllipsis"
-                    TextWrapping="NoWrap" />
-              </StackPanel>
-              <TextBlock
-                  Grid.Column="3"
-                  Text="{Binding Duration}"
-                  FontSize="11"
-                  Foreground="{StaticResource PrismTextMutedBrush}"
-                  HorizontalAlignment="Right"
-                  VerticalAlignment="Center" />
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-
-      <ListBox
-          x:Name="RightList"
-          Grid.Row="0"
-          Grid.Column="1"
-          ItemsSource="{Binding #TrendingRoot.RightTracks}"
-          SelectionMode="Single"
-          Background="Transparent"
-          BorderThickness="0"
-          ScrollViewer.VerticalScrollBarVisibility="Disabled"
-          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-          >
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <Grid MinHeight="64" Margin="8,7,4,7" ColumnDefinitions="30,48,*,44" ColumnSpacing="10">
-              <Rectangle
-                  Grid.ColumnSpan="4"
-                  Height="1"
-                  Margin="30,0,4,0"
-                  VerticalAlignment="Bottom"
-                  Fill="{StaticResource PrismCardBorderBrush}"
-                  Opacity="0.5" />
-              <TextBlock
-                  Text="{Binding RankLabel}"
-                  FontSize="12"
-                  FontWeight="SemiBold"
-                  Foreground="{StaticResource PrismTextMutedBrush}"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center" />
-              <Border
-                  Grid.Column="1"
-                  Width="48"
-                  Height="48"
-                  Background="{StaticResource PrismSurfaceStrongBrush}"
-                  CornerRadius="8">
-                <Grid>
-                  <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="256" />
-                </Grid>
-              </Border>
-              <StackPanel
-                  Grid.Column="2"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Spacing="3">
-                <TextBlock
-                    Text="{Binding Title}"
-                    FontSize="13"
-                    FontWeight="SemiBold"
-                    TextTrimming="CharacterEllipsis"
-                    TextWrapping="NoWrap" />
-                <TextBlock
-                    Text="{Binding Artist}"
-                    FontSize="12"
-                    Foreground="{StaticResource PrismTextSecondaryBrush}"
-                    TextTrimming="CharacterEllipsis"
-                    TextWrapping="NoWrap" />
-              </StackPanel>
-              <TextBlock
-                  Grid.Column="3"
-                  Text="{Binding Duration}"
-                  FontSize="11"
-                  Foreground="{StaticResource PrismTextMutedBrush}"
-                  HorizontalAlignment="Right"
-                  VerticalAlignment="Center" />
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+      <ListBox x:Name="LeftList" ItemsSource="{Binding #TrendingRoot.LeftTracks}"
+               ItemTemplate="{StaticResource RecommendationRow}" SelectionMode="Single"
+               Background="Transparent" BorderThickness="0"
+               ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+      <ListBox x:Name="RightList" Grid.Column="1" ItemsSource="{Binding #TrendingRoot.RightTracks}"
+               ItemTemplate="{StaticResource RecommendationRow}" SelectionMode="Single"
+               Background="Transparent" BorderThickness="0"
+               ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
     </Grid>
   </Grid>
 </UserControl>

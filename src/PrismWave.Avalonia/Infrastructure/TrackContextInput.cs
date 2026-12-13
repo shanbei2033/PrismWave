@@ -75,6 +75,8 @@ internal sealed class TrackContextInput
         var pointerRequest = e.TryGetPosition(_list, out var point);
         var hit = pointerRequest ? Hit(_list, _list.InputHitTest(point)) : Hit(_list, e.Source);
         // Pointer requests must hit a real row. Only a keyboard request may use selection.
+        if (!pointerRequest && hit.Item is null && TopLevel.GetTopLevel(_list)?.FocusManager?.GetFocusedElement() is { } focused)
+            hit = Hit(_list, focused);
         if (!pointerRequest && hit.Item is null && _list is ListBox { SelectedIndex: >= 0 } list)
             hit = (list.ContainerFromIndex(list.SelectedIndex) as Control, list.SelectedItem, false);
         if (hit.Row is not { } row || hit.Item is not { } item) return;

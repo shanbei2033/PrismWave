@@ -26,6 +26,12 @@ public partial class App : Application
             StartupLog.Write("PrismWave.Avalonia starting");
             Services = AppServices.Create(() => desktop.MainWindow);
             desktop.MainWindow = new MainWindow(desktop.Args ?? Array.Empty<string>());
+            desktop.Exit += (_, _) =>
+            {
+                Services.Home.LeaveHome();
+                try { Services.ListeningHistory.FlushAsync().Wait(TimeSpan.FromSeconds(2)); }
+                catch (AggregateException error) { StartupLog.Write("Listening history flush failed", error); }
+            };
             _ = InitializeLibraryAsync();
         }
 
@@ -38,6 +44,7 @@ public partial class App : Application
         try
         {
             await Services.LibraryService.InitializeAsync();
+            Services.Home.LibraryInitialized();
             StartupLog.Write("Local library initialized");
         }
         catch (Exception exception)

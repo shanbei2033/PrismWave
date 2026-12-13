@@ -11,8 +11,8 @@
         <media:StableCoverImage SourcePath="{Binding SelectedAlbum.CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="512" />
       </Border>
       <StackPanel Grid.Column="2" VerticalAlignment="Center">
-        <TextBlock Text="{Binding SelectedAlbum.Title}" Classes="pageTitle" />
-        <TextBlock Text="{Binding SelectedAlbum.Artist}" Classes="caption" />
+        <TextBlock Text="{Binding SelectedAlbum.Title}" Classes="pageTitle" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding SelectedAlbum.Artist}" Classes="caption" TextTrimming="CharacterEllipsis" />
       </StackPanel>
       <Button Classes="primary"
           Grid.Column="3"

@@ -1,4 +1,6 @@
 using PrismWave_WinUI.Infrastructure.Audio;
+using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.Services.Implementations;
 using PrismWave_WinUI.Models;
 using Xunit;
 
@@ -190,6 +192,81 @@ public sealed class MpvPlaybackEngineHostTests
         Assert.True(retired.IsDisposed);
         Assert.Equal(2, factory.Created.Count);
         Assert.Equal(0, ended);
+    }
+
+    [Fact]
+    public async Task PlaybackServiceSeparatesNaturalEndsManualSkipsSingleLoopAndHits()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        var dispatcher = new PlaybackDispatcher();
+        var clock = new ListeningClock();
+        var history = new ListeningHistoryService(library.Root, clock);
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new OnlinePlaybackResolver(), cache, dispatcher, factory, history);
+        var a = ListeningHistoryTests.Song(1);
+        var b = ListeningHistoryTests.Song(2);
+        void PlaySeconds(int seconds)
+        {
+            var engine = factory.Created.Last().Engine;
+            var (_, _, sequence, key) = engine.LastLoad!.Value;
+            engine.IsPlaying = true;
+            engine.PositionSeconds = 0;
+            engine.DurationSeconds = 100;
+            engine.RaisePlaybackStarted(sequence, key);
+            dispatcher.Sample();
+            for (var i = 1; i <= seconds; i++)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                engine.PositionSeconds = i;
+                dispatcher.Sample();
+            }
+        }
+        player.Play(a, [a, b]);
+        PlaySeconds(6);
+        factory.Created.Last().Engine.RaisePlaybackEnded();
+        Assert.Same(b, player.CurrentTrack);
+        Assert.Empty(await history.ReadAsync());
+        PlaySeconds(8);
+        player.Previous();
+        Assert.True(Assert.Single(await history.ReadAsync()).Skipped);
+        PlaySeconds(82);
+        player.CycleMode();
+        Assert.Equal(PlaybackMode.Single, player.Mode);
+        factory.Created.Last().Engine.RaisePlaybackEnded();
+        PlaySeconds(82);
+        Assert.Equal(3, (await history.ReadAsync()).Sum(e => e.Points));
+        var hits = (IHitsPlaybackSession)player;
+        hits.Begin();
+        hits.Play(b);
+        PlaySeconds(82);
+        hits.End();
+        Assert.Equal(3, (await history.ReadAsync()).Sum(e => e.Points));
+        player.PlayQueueItemAt(1);
+        player.Next(); // Still buffering, no listening sample for this load.
+        Assert.Single(await history.ReadAsync(), e => e.Skipped);
+    }
+
+    private sealed class TestSettings(string directory) : ISettingsService
+    {
+        public SettingsSnapshot Current { get; } = new("zh-CN", true, true, "wasapi_shared", "auto", true, 220,
+            [], [], [], [], [], [], new("", false, 0, DateTimeOffset.MinValue, new Dictionary<string, object?>()),
+            OnlineCacheDirectory: directory);
+        public event EventHandler? SettingsChanged { add { } remove { } }
+        public Task SaveAsync(SettingsSnapshot snapshot) => Task.CompletedTask;
+    }
+
+    private sealed class PlaybackDispatcher : IUiDispatcher, IUiDispatcherTimer
+    {
+        public bool HasThreadAccess => true;
+        public void Enqueue(Action action) => action();
+        public IUiDispatcherTimer CreateTimer(TimeSpan interval) => this;
+        public event EventHandler? Tick;
+        public void Sample() => Tick?.Invoke(this, EventArgs.Empty);
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
     }
 
     private sealed class FakePlaybackEngineFactory : IPlaybackEngineFactory

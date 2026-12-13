@@ -14,6 +14,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IPlaybackService _playbackService;
     private readonly IMusicFolderPicker _folderPicker;
     private readonly IOnlineAudioCache _onlineAudioCache;
+    private readonly Func<Task>? _clearRecommendations;
+    private bool? _clearedRecommendations;
+    public string ClearRecommendationsStatus => _clearedRecommendations switch
+    {
+        true => Text.RecommendationsCleared,
+        false => Text.RecommendationClearFailed,
+        _ => string.Empty
+    };
     private double _lyricsFontSize = LyricsDisplayDefaults.FontSize;
     private string _language = "zh-CN";
     private bool _experimentalFeaturesEnabled;
@@ -36,13 +44,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         IOnlineAccountService onlineAccountService,
         IMusicFolderPicker folderPicker,
         IOnlineAudioCache onlineAudioCache,
-        IAudioOutputDeviceEnumerator? audioOutputDeviceEnumerator = null)
+        IAudioOutputDeviceEnumerator? audioOutputDeviceEnumerator = null,
+        Func<Task>? clearRecommendations = null)
     {
         _settingsService = settingsService;
         _developerLogService = developerLogService;
         _playbackService = playbackService;
         _folderPicker = folderPicker;
         _onlineAudioCache = onlineAudioCache;
+        _clearRecommendations = clearRecommendations;
         _onlineAudioCache.CacheChanged += (_, _) => RefreshCacheStatus();
         LibraryFolders = libraryFolders;
         OnlineAccounts = new OnlineAccountSettingsViewModel(onlineAccountService);
@@ -115,6 +125,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _language, value))
             {
                 OnPropertyChanged(nameof(Text));
+                OnPropertyChanged(nameof(ClearRecommendationsStatus));
                 RefreshAudioOutputDeviceLabels();
                 OnPropertyChanged(nameof(AudioOutputModeOptions));
                 OnPropertyChanged(nameof(ActiveAudioOutputMode));
@@ -315,6 +326,22 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private Task ClearOnlineCacheAsync() => _onlineAudioCache.ClearAsync();
+
+    [RelayCommand]
+    private async Task ClearRecommendationsAsync()
+    {
+        if (_clearRecommendations is null) return;
+        try
+        {
+            await _clearRecommendations();
+            _clearedRecommendations = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _clearedRecommendations = false;
+        }
+        OnPropertyChanged(nameof(ClearRecommendationsStatus));
+    }
 
     private void Save()
     {

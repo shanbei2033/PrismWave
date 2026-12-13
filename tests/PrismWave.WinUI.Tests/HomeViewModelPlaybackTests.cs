@@ -193,6 +193,116 @@ public sealed class HomeViewModelPlaybackTests
         Assert.Single(vm.SelectedAlbumTracks);
     }
 
+    [Fact]
+    public async Task RecommendationPlaybackUsesTheVisibleBatchAndKeepsQueueAcrossRefreshes()
+    {
+        var playback = new FakePlaybackService();
+        var home = new FakeOnlineHomeService(new HomeSectionModel("top", "", "", [CreateRockTrack()]));
+        var service = new BatchService();
+        var vm = new HomeViewModel(home, playback, null, service, () => [], () => []);
+        await vm.EnterHomeAsync();
+        var original = vm.RecommendedTracks.ToArray();
+        Assert.Equal("为你推荐", vm.RecommendationTitle);
+        Assert.Empty(vm.RecommendationSubtitle);
+        Assert.False(vm.ShowRecommendationStatus);
+        vm.PlayRecommendationCommand.Execute(original[7]);
+        var queue = playback.Queue;
+        Assert.Equal(original.Select(t => t.Title), queue.Select(t => t.Title));
+        Assert.Same(queue[7], playback.CurrentTrack);
+        Assert.Equal(223, queue[7].DurationSeconds);
+        vm.PlayRecommendationCommand.Execute(original[7]);
+        Assert.Single(playback.PlayedTracks);
+        await vm.NextRecommendationsCommand.ExecuteAsync(null);
+        Assert.Same(queue, playback.Queue);
+        Assert.Same(queue[7], playback.CurrentTrack);
+        Assert.DoesNotContain(vm.RecommendedTracks, t => original.Contains(t));
+        vm.PlayRecommendationCommand.Execute(vm.RecommendedTracks[7]);
+        Assert.Equal(2, playback.PlayedTracks.Count);
+        Assert.NotEqual(queue[7].Id, playback.CurrentTrack!.Id);
+        Assert.Equal(2, service.Calls);
+        vm.LeaveHome();
+        await vm.ClearRecommendationsAsync();
+        Assert.Empty(vm.RecommendedTracks);
+        Assert.True(service.Cleared);
+        Assert.Equal("发现好歌", vm.RecommendationTitle);
+    }
+
+    [Fact]
+    public async Task LateRecommendationBatchesCannotOverwriteNewerOnes()
+    {
+        var home = new FakeOnlineHomeService(new HomeSectionModel("top", "", "", []));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new BatchService { First = gate.Task };
+        var vm = new HomeViewModel(home, new FakePlaybackService(), null, service, () => [], () => []);
+        var first = vm.EnterHomeAsync();
+        await vm.NextRecommendationsCommand.ExecuteAsync(null);
+        gate.SetResult();
+        await first;
+        Assert.StartsWith("2-", vm.RecommendedTracks[0].Title);
+        vm.LeaveHome();
+        home.ReplaceCatalog(new HomeSectionModel("top", "", "", [vm.RecommendedTracks[1]]), []);
+        Assert.Equal(9, vm.RecommendedTracks.Count);
+    }
+
+    [Fact]
+    public async Task DailyAlbumUsesSameOrderedQueueForPreviewPlayAllAndDetails()
+    {
+        var songs = Enumerable.Range(1, 6).Select(i => CreateRockTrack() with
+            { Title = $"Song {i}", Provider = "netease", ProviderTrackId = i.ToString() }).ToArray();
+        var album = new AlbumModel("27", "Daily", "Band", songs.Length, null);
+        var home = new FakeOnlineHomeService(new HomeSectionModel("top", "", "", []))
+        {
+            Edition = new(new DateOnly(2026, 12, 13), album, songs),
+            AlbumLoader = _ => throw new InvalidOperationException("Already loaded")
+        };
+        var playback = new FakePlaybackService();
+        var vm = new HomeViewModel(home, playback);
+        Assert.False(vm.HasDailyAlbum);
+        await vm.EnterHomeAsync();
+        Assert.True(vm.HasDailyAlbum);
+        Assert.Equal(songs.Take(3), vm.DailyAlbumPreview);
+        Assert.Contains("22:18", vm.DailyAlbumDuration);
+        vm.PlayDailyAlbumCommand.Execute(null);
+        var queue = playback.Queue;
+        Assert.Same(queue[0], playback.CurrentTrack);
+        Assert.Equal(songs.Select(t => t.ProviderTrackId), queue.Select(t => t.OnlineProviderTrackId));
+        await vm.SelectAlbumCommand.ExecuteAsync(album);
+        Assert.Null(vm.AlbumError);
+        Assert.Same(queue, playback.Queue);
+        Assert.Equal(songs, vm.SelectedAlbumTracks.ToArray());
+        vm.PlayDailyAlbumTrackCommand.Execute(songs[1]);
+        Assert.Same(playback.Queue[1], playback.CurrentTrack);
+        Assert.Equal(queue, playback.Queue);
+        vm.PlaySelectedAlbumCommand.Execute(null);
+        Assert.Same(playback.Queue[0], playback.CurrentTrack);
+        Assert.Equal(queue, playback.Queue);
+        vm.PlaySelectedAlbumTrackCommand.Execute(songs[4]);
+        Assert.Same(playback.Queue[4], playback.CurrentTrack);
+        Assert.Equal(queue, playback.Queue);
+        home.Edition = null;
+        await vm.EnterHomeAsync();
+        Assert.False(vm.HasDailyAlbum);
+        Assert.Empty(vm.DailyAlbumPreview);
+        vm.PlayDailyAlbumCommand.Execute(null);
+        Assert.Equal(4, playback.PlayedTracks.Count);
+    }
+
+    private sealed class BatchService : IMusicRecommendationService
+    {
+        public int Calls { get; private set; }
+        public bool Cleared { get; private set; }
+        public Task First { get; init; } = Task.CompletedTask;
+        public async IAsyncEnumerable<RecommendationBatch> RecommendAsync(RecommendationRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            var current = ++Calls;
+            if (current == 1) await First;
+            yield return new(Enumerable.Range(0, 10).Select(i => CreateRockTrack() with
+                { Title = $"{current}-{i}", Artist = $"乐队 {i}" }).ToArray(), RecommendationReason.Artist, "乐队");
+        }
+        public Task ClearAsync() { Cleared = true; return Task.CompletedTask; }
+    }
+
     private static HomeViewModel CreateViewModel(
         IOnlineHomeService home,
         IPlaybackService playback,
@@ -228,8 +338,12 @@ public sealed class HomeViewModelPlaybackTests
         "Online",
         "https://cover.test/rock.jpg");
 
-    private sealed class FakeOnlineHomeService : IOnlineHomeService
+    private sealed class FakeOnlineHomeService : IOnlineHomeService, IDailyAlbumSource
     {
+        public DailyAlbumModel? Edition { get; set; }
+        public Task<DailyAlbumModel?> LoadDailyAlbumAsync(bool online, CancellationToken cancellationToken) =>
+            Task.FromResult(Edition);
+
         public FakeOnlineHomeService(HomeSectionModel section)
             : this(section, new[] { section })
         {

@@ -1,5 +1,6 @@
 using System.Net;
 using PrismWave.Avalonia.Controls.Media;
+using PrismWave_WinUI.Infrastructure;
 using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
@@ -8,6 +9,9 @@ public sealed class RemoteCoverStoreTests : IDisposable
 {
     private readonly string _cache = Path.Combine(Path.GetTempPath(), "prismwave-artwork-tests", Guid.NewGuid().ToString("N"));
     private static readonly Uri Cover = new("https://covers.test/album.png");
+
+    private static readonly Uri AudiusCover = new(
+        "https://audius-nodes.com/content/baeaaaiqsedfvdb2cjgi4q4j7srfbqeqkraanxybuuhkg64kvo6znqxwhqmr6c/1000x1000.jpg");
 
     [Theory]
     [InlineData("https://api.deezer.com/album/1/image", "https://api.deezer.com/album/1/image?size=xl")]
@@ -31,6 +35,138 @@ public sealed class RemoteCoverStoreTests : IDisposable
         var reopened = new RemoteCoverStore(client, _cache);
         Assert.Equal(images[0], await reopened.GetAsync(Cover));
         Assert.Equal(1, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("404")]
+    [InlineData("502")]
+    [InlineData("timeout")]
+    [InlineData("html")]
+    [InlineData("invalid-jpeg")]
+    [InlineData("truncated-png")]
+    [InlineData("short-read")]
+    public async Task AudiusSkipsFailedNodeAndCachesOnlyValidMirror(string failure)
+    {
+        var jpeg = EncodeCover(SkiaSharp.SKEncodedImageFormat.Jpeg);
+        var requests = new List<Uri>();
+        using var handler = new Handler(request =>
+        {
+            requests.Add(request.RequestUri!);
+            if (requests.Count > 1) return Task.FromResult(Image(jpeg, "image/jpeg"));
+            return Task.FromResult(failure switch
+            {
+                "404" => new HttpResponseMessage(HttpStatusCode.NotFound),
+                "502" => new HttpResponseMessage(HttpStatusCode.BadGateway),
+                "timeout" => throw new TaskCanceledException("TLS handshake timed out"),
+                "html" => Image("<html>unavailable</html>"u8.ToArray(), "text/html"),
+                "invalid-jpeg" => Image([1, 2, 3], "image/jpeg"),
+                "truncated-png" => Image(EncodeCover(SkiaSharp.SKEncodedImageFormat.Png)[..45], "image/png"),
+                "short-read" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([1]) { Headers = { ContentLength = 100 } }
+                },
+                _ => throw new ArgumentOutOfRangeException(nameof(failure))
+            });
+        });
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache);
+        Assert.Equal(jpeg, await store.GetAsync(AudiusCover));
+        Assert.Equal(AudiusArtwork.GetCandidates(AudiusCover).Take(2), requests);
+        var file = Assert.Single(Directory.GetFiles(_cache, "*.img"));
+        Assert.Equal(jpeg, await File.ReadAllBytesAsync(file));
+        Assert.Equal(jpeg, await new RemoteCoverStore(client, _cache).GetAsync(AudiusCover));
+        Assert.Equal(2, handler.Requests);
+        store.Invalidate(AudiusCover);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task AudiusSharesInFlightMirrorAndAcceptsGenericImageContent()
+    {
+        var jpeg = EncodeCover(SkiaSharp.SKEncodedImageFormat.Jpeg);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new Handler(async request =>
+        {
+            if (request.RequestUri == AudiusCover) return new HttpResponseMessage(HttpStatusCode.BadGateway);
+            await gate.Task;
+            return Image(jpeg, "application/octet-stream");
+        });
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache);
+        var pending = Enumerable.Range(0, 16).Select(_ => store.GetAsync(AudiusCover)).ToArray();
+        gate.SetResult();
+        Assert.All(await Task.WhenAll(pending), image => Assert.Equal(jpeg, image));
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Fact]
+    public async Task AudiusLimitsStalledNodesAndGivesEachMirrorItsOwnTimeout()
+    {
+        var clock = new RequestClock();
+        var requests = new List<Uri>();
+        using var handler = new Handler((request, token) =>
+        {
+            requests.Add(request.RequestUri!);
+            Assert.False(token.IsCancellationRequested);
+            clock.Expire();
+            token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The node timeout did not cancel the HTTP request.");
+        });
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache, clock);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.GetAsync(AudiusCover));
+        Assert.Equal(AudiusArtwork.GetCandidates(AudiusCover).Take(3), requests);
+        Assert.Equal(new[] { 2.0, 4.5, 4.5 }, clock.Timeouts);
+        Assert.False(Directory.Exists(_cache));
+    }
+
+    [Fact]
+    public async Task AudiusMovesToSecondMirrorWhenFirstMirrorStallsAfterHeaders()
+    {
+        var clock = new RequestClock();
+        var jpeg = EncodeCover(SkiaSharp.SKEncodedImageFormat.Jpeg);
+        var attempts = 0;
+        using var handler = new Handler(_ => Task.FromResult(++attempts switch
+        {
+            1 => new HttpResponseMessage(HttpStatusCode.BadGateway),
+            2 => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody(clock)) },
+            _ => Image(jpeg, "image/jpeg")
+        }));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache, clock);
+        Assert.Equal(jpeg, await store.GetAsync(AudiusCover));
+        Assert.Equal(new[] { 2.0, 4.5, 4.5 }, clock.Timeouts);
+        Assert.Equal(3, handler.Requests);
+    }
+
+    [Fact]
+    public async Task AudiusTriesSmallerArtworkWhenOriginalAndMirrorLackFullSize()
+    {
+        var jpeg = EncodeCover(SkiaSharp.SKEncodedImageFormat.Jpeg);
+        using var handler = new Handler(request => Task.FromResult(
+            request.RequestUri!.AbsolutePath.EndsWith("/480x480.jpg", StringComparison.Ordinal)
+                ? Image(jpeg, "image/jpeg")
+                : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache);
+        Assert.Equal(jpeg, await store.GetAsync(AudiusCover));
+        Assert.Equal(3, handler.Requests);
+    }
+
+    [Fact]
+    public async Task AudiusInvalidReplicasAreNotCachedAndCanBeRequestedAgain()
+    {
+        var jpeg = EncodeCover(SkiaSharp.SKEncodedImageFormat.Jpeg);
+        var recovered = false;
+        using var handler = new Handler(_ => Task.FromResult(recovered ? Image(jpeg) : Image()));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.GetAsync(AudiusCover));
+        Assert.Equal(3, handler.Requests);
+        Assert.False(Directory.Exists(_cache));
+        recovered = true;
+        Assert.Equal(jpeg, await store.GetAsync(AudiusCover));
+        Assert.Equal(4, handler.Requests);
     }
 
     [Theory]
@@ -90,17 +226,8 @@ public sealed class RemoteCoverStoreTests : IDisposable
     [global::Avalonia.Headless.XUnit.AvaloniaFact]
     public async Task CorruptDiskArtworkIsReplacedWithinTheSameLoad()
     {
-        using var encoded = new MemoryStream();
-        using (var bitmap = new SkiaSharp.SKBitmap(8, 8))
-        {
-            bitmap.Erase(SkiaSharp.SKColors.Coral);
-            using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-            png.SaveTo(encoded);
-        }
-        using var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new ByteArrayContent(encoded.ToArray())
-        }));
+        var encoded = EncodeCover(SkiaSharp.SKEncodedImageFormat.Png);
+        using var handler = new Handler(_ => Task.FromResult(Image(encoded)));
         using var client = new HttpClient(handler);
         var store = new RemoteCoverStore(client, _cache);
         await store.GetAsync(Cover);
@@ -114,21 +241,63 @@ public sealed class RemoteCoverStoreTests : IDisposable
         Assert.Equal(SkiaSharp.SKColors.Coral, cached.GetPixel(4, 4));
     }
 
-    private static HttpResponseMessage Image() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 1, 2, 3 }) };
+    private static byte[] EncodeCover(SkiaSharp.SKEncodedImageFormat format)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(8, 8);
+        bitmap.Erase(SkiaSharp.SKColors.Coral);
+        using var encoded = bitmap.Encode(format, 100);
+        return encoded.ToArray();
+    }
+
+    private static HttpResponseMessage Image(byte[]? bytes = null, string? mediaType = null)
+    {
+        var content = new ByteArrayContent(bytes ?? [1, 2, 3]);
+        if (mediaType is not null) content.Headers.ContentType = new(mediaType);
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_cache)) Directory.Delete(_cache, true);
         if (File.Exists(_cache)) File.Delete(_cache);
     }
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    private sealed class StalledBody(RequestClock clock) : MemoryStream(new byte[1])
     {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Assert.False(cancellationToken.IsCancellationRequested);
+            clock.Expire();
+            Assert.True(cancellationToken.IsCancellationRequested);
+            return ValueTask.FromCanceled<int>(cancellationToken);
+        }
+    }
+
+    // Fire the current request deadline on demand without sleeping in the tests.
+    private sealed class RequestClock : TimeProvider
+    {
+        private Action? _expire;
+        public List<double> Timeouts { get; } = [];
+        public void Expire() => _expire!.Invoke();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Timeouts.Add(dueTime.TotalSeconds);
+            _expire = () => callback(state);
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+        }
+    }
+
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        public Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : this((request, _) => responder(request)) { }
+
         private int _requests;
         public int Requests => _requests;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Interlocked.Increment(ref _requests);
-            return respond(request);
+            return respond(request, token);
         }
     }
 }

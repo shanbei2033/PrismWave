@@ -87,7 +87,8 @@ public sealed class LyricsSceneControllerTests
         controller.ScrollBy(controller.GetLineCenter(3) - controller.ScrollOffset, 600);
 
         Assert.Equal(3, controller.HitTest(300, 600));
-        Assert.Equal(0, controller.GetLineVisualState(3).BlurAmount, 3);
+        Assert.Equal(0, controller.GetLineVisualState(1).BlurAmount, 3);
+        Assert.True(controller.GetLineVisualState(3).BlurAmount > 0);
     }
 
     [Fact]

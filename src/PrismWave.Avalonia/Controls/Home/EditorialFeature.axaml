@@ -1,75 +1,61 @@
-<UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:PrismWave.Avalonia.Infrastructure"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Controls.Home.EditorialFeature"
              x:Name="EditorialRoot">
-  <Grid x:Name="LayoutRoot" ColumnSpacing="32" RowDefinitions="Auto,Auto">
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="300" />
-      <ColumnDefinition Width="*" />
-    </Grid.ColumnDefinitions>
-
-    <Border
-        x:Name="FeatureMedia"
-        Grid.Row="0"
-        Grid.Column="0"
-        Height="220"
-        Background="{StaticResource PrismSurfaceStrongBrush}"
-        CornerRadius="12">
-      <Grid>
-        <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="32" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-        <media:StableCoverImage SourcePath="{Binding #EditorialRoot.FeaturedCoverUrl}" Stretch="UniformToFill" CornerRadius="12" DecodeMaxEdge="512" />
-      </Grid>
-    </Border>
-
-    <StackPanel
-        x:Name="FeatureCopy"
-        Grid.Row="0"
-        Grid.Column="1"
-        MaxWidth="560"
-        HorizontalAlignment="Left"
-        VerticalAlignment="Center"
-        Spacing="7">
-
-      <TextBlock
-          Text="{Binding #EditorialRoot.FeatureTitle}"
-          FontSize="28"
-          FontWeight="Bold"
-          TextTrimming="CharacterEllipsis"
-          TextWrapping="NoWrap" />
-      <TextBlock
-          Text="{Binding #EditorialRoot.TrackCountLabel}"
-          FontSize="12"
-          Foreground="{StaticResource PrismTextMutedBrush}"
-          VerticalAlignment="Center" />
-
-      <TextBlock
-          Text="{Binding #EditorialRoot.FeaturedTrackTitle}"
-          FontSize="15"
-          FontWeight="SemiBold"
-          TextTrimming="CharacterEllipsis"
-          TextWrapping="NoWrap" />
-      <TextBlock
-          Text="{Binding #EditorialRoot.FeaturedTrackArtist}"
-          FontSize="12"
-          Foreground="{StaticResource PrismTextSecondaryBrush}"
-          TextTrimming="CharacterEllipsis"
-          TextWrapping="NoWrap" />
-      <Button Classes="primary"
-          Height="40"
-          Margin="0,5,0,0"
-          Padding="16,0"
-          HorizontalAlignment="Left"
-          Command="{Binding #EditorialRoot.PlayCommand}"
-          CommandParameter="{Binding #EditorialRoot.FeaturedTrack}"
-          Background="{StaticResource PrismAccentBrush}"
-          BorderThickness="0"
-          CornerRadius="8">
-        <StackPanel Orientation="Horizontal" Spacing="7">
-          <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayNow}" VerticalAlignment="Center" />
-        </StackPanel>
+  <StackPanel Spacing="16">
+    <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DailyAlbum}"
+               Classes="sectionTitle" FontSize="21" />
+    <Grid x:Name="FeatureLayout" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="26">
+      <Button x:Name="AlbumCoverButton" Width="184" Height="184" Classes="flat" Padding="0" CornerRadius="10"
+              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Cursor="Hand"
+              AutomationProperties.Name="{Binding DailyAlbum.Album.Title}" Click="OpenAlbum_Click">
+        <Border Background="{StaticResource PrismSurfaceStrongBrush}" CornerRadius="10">
+          <Grid>
+            <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="32"
+                       Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <media:StableCoverImage SourcePath="{Binding DailyAlbum.Album.CoverUrl}" CornerRadius="10" DecodeMaxEdge="512" Stretch="UniformToFill" />
+          </Grid>
+        </Border>
       </Button>
-    </StackPanel>
-  </Grid>
+      <StackPanel x:Name="FeatureCopy" Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+        <TextBlock x:Name="AlbumTitle" Text="{Binding DailyAlbum.Album.Title}" FontSize="26" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DailyAlbum.Album.Title}" />
+        <TextBlock Text="{Binding DailyAlbum.Album.Artist}" FontSize="16" TextTrimming="CharacterEllipsis" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <TextBlock Classes="caption" Text="{Binding DailyAlbum.Album.TrackCount}" />
+          <TextBlock Classes="caption" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" />
+          <TextBlock Classes="caption" Text="{Binding DailyAlbumDuration}" />
+        </StackPanel>
+        <WrapPanel Margin="0,14,0,0">
+          <Button x:Name="PlayAlbumButton" Classes="primary" Height="36" Padding="16,0" Margin="0,0,10,4"
+                  Command="{Binding PlayDailyAlbumCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ViewAlbumButton" Height="36" Margin="0,0,0,4" Padding="14,0" Click="OpenAlbum_Click"
+                  Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ViewAlbum}" />
+        </WrapPanel>
+      </StackPanel>
+      <ItemsControl x:Name="Preview" Grid.Column="2" VerticalAlignment="Center" ItemsSource="{Binding DailyAlbumPreview}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Classes="flat" Padding="12,0" Height="50" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Command="{Binding #EditorialRoot.DataContext.PlayDailyAlbumTrackCommand}" CommandParameter="{Binding}"
+                    AutomationProperties.Name="{Binding Title}" Cursor="Hand">
+              <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="12">
+                <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="12"
+                           Foreground="{StaticResource PrismTextMutedBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Duration}" Classes="caption" VerticalAlignment="Center" />
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </Grid>
+  </StackPanel>
 </UserControl>

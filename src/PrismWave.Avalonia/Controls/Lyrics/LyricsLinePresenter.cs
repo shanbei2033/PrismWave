@@ -9,28 +9,17 @@ namespace PrismWave.Avalonia.Controls.Lyrics;
 /// <summary>
 /// 单行歌词渲染器：持有该行的 base/highlight FormattedText，绘制当前行内容与卡拉OK揭示。
 /// 由 LyricsStage 持有为子视觉并逐帧定位。
-/// 非活动行模糊对齐 WinUI 版结构：文本离屏渲染为位图后做真高斯核分离卷积
-/// （σ=1.9 DIP 对齐 WinUI BlurAmount 最大档），渲染时模糊底上叠 18% 清晰文本；
-/// 与清晰层按 blurMix 交叉淡化。每行仅构建一次，内容变化时重建。
+/// 非活动行只绘制缓存的双轴高斯模糊位图，换行时与清晰文字交叉淡化。
 /// IsHitTestVisible 恒为 false，指针交互统一由 LyricsStage 处理。
 /// </summary>
 public sealed class LyricsLinePresenter : Control
 {
-    /// <summary>场景 BlurAmount 的归一化基准：非活动行场景值为 1.0（相邻）~1.9（远行），
-    /// 取 1.0 让所有非活动行稳态 blurMix=1（纯模糊位图、零清晰层）——
-    /// 若低于场景最小值，相邻行会残留部分清晰文本叠在雾上，观感即"运动模糊"（锐核+拖影）。</summary>
+    // 相邻行的场景模糊量为 1，远行为 1.9。两者在稳态都只显示模糊层。
     private const double MaxBlurAmount = 1.0;
-
-    /// <summary>模糊高斯 σ（DIP，1px=1DIP 位图内即物理像素）：视觉模糊强度直接对应此值。
-    /// 对齐 WinUI 版 GaussianBlurEffect 的 BlurAmount 最大档 1.9（用户验证后的最终选择）。</summary>
     private const double BlurSigma = 1.9;
 
     /// <summary>模糊位图外扩边距（≥3σ≈6），避免高斯尾部被位图边缘截断发暗。</summary>
     private const int BlurPadding = 8;
-
-    /// <summary>模糊底图上叠加的清晰文本不透明度，对齐 WinUI CrispOverlayOpacity：
-    /// 稳态非活动行 = 模糊底 + 微清晰顶，保留字形轮廓感。</summary>
-    private const double CrispOverlayOpacity = 0.18;
 
     private FormattedText? _baseText;
     private FormattedText? _highlightText;
@@ -153,7 +142,7 @@ public sealed class LyricsLinePresenter : Control
         }
 
         using var horizontal = context.PushTransform(Matrix.CreateTranslation(-_horizontalOffset, 0));
-        if (_blurMix <= 0.001)
+        if (_blurMix <= 0.02)
         {
             DrawSharp(context, 1);
         }
@@ -177,9 +166,6 @@ public sealed class LyricsLinePresenter : Control
                     blurred.PixelSize.Width,
                     blurred.PixelSize.Height));
             }
-
-            // 对齐 WinUI CrispOverlayOpacity：模糊底上叠微清晰顶，保留字形轮廓感。
-            DrawSharp(context, CrispOverlayOpacity);
         }
     }
 
@@ -216,7 +202,6 @@ public sealed class LyricsLinePresenter : Control
     /// <summary>
     /// 对齐 WinUI 版的模糊结构：文本离屏渲染 → 拷出 premultiplied BGRA →
     /// Skia 原生双轴高斯模糊（σ=1.9 DIP）→ 写回 WriteableBitmap。
-    /// 稳态渲染时模糊底图上再叠 18% 清晰文本（CrispOverlayOpacity），保留字形轮廓感。
     /// </summary>
     private void BuildBlurredBitmap()
     {

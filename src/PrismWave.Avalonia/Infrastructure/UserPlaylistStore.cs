@@ -4,7 +4,11 @@ using PrismWave_WinUI.Models;
 
 namespace PrismWave.Avalonia.Infrastructure;
 
-public sealed record UserPlaylist(string Id, string Name, IReadOnlyList<TrackModel> Tracks);
+public sealed record UserPlaylist(string Id, string Name, IReadOnlyList<TrackModel> Tracks)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int TrackCount => Tracks.Count;
+}
 
 /// <summary>Local user playlists, independent of the playback queue and source files.</summary>
 public sealed class UserPlaylistStore
@@ -87,6 +91,23 @@ public sealed class UserPlaylistStore
             var updated = old with { Tracks = old.Tracks.Where(t => !SameTrack(t, track)).ToArray() };
             await SaveAsync(Playlists.Select(p => p.Id == playlistId ? updated : p).ToArray());
             Playlists[Playlists.IndexOf(old)] = updated;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task UpdateAlbumAsync(IReadOnlySet<string> paths, string title)
+    {
+        ThrowIfLoadFailed();
+        await _gate.WaitAsync();
+        try
+        {
+            var updated = Playlists.Select(p => p.Tracks.Any(t => paths.Contains(t.Path))
+                ? p with { Tracks = p.Tracks.Select(t => paths.Contains(t.Path) ? t with { Album = title } : t).ToArray() }
+                : p).ToArray();
+            if (updated.SequenceEqual(Playlists)) return;
+            await SaveAsync(updated);
+            for (var i = 0; i < updated.Length; i++)
+                if (!ReferenceEquals(Playlists[i], updated[i])) Playlists[i] = updated[i];
         }
         finally { _gate.Release(); }
     }

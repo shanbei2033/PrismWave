@@ -22,6 +22,10 @@ public sealed class AppServices
     {
     }
 
+    private ArtistPhotoService? _artistPhotos;
+    public ArtistPhotoService ArtistPhotos => _artistPhotos ??= new ArtistPhotoService(
+        () => SettingsService.Current is { ExperimentalFeaturesEnabled: true, OnlineModeEnabled: true });
+
     public required UserPlaylistStore Playlists { get; init; }
     public required ListeningHistoryService ListeningHistory { get; init; }
 

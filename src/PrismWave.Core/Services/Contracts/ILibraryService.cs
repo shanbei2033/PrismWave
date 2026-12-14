@@ -23,6 +23,7 @@ public interface ILibraryService
     Task RemoveFolderAsync(string folder, CancellationToken cancellationToken) => RemoveFolderAsync(folder);
     Task RescanAsync();
     Task RescanAsync(CancellationToken cancellationToken) => RescanAsync();
+    Task RenameAlbumAsync(AlbumModel album, string title) => throw new NotSupportedException();
     Task ToggleFavoriteAsync(TrackModel track);
     Task AddOnlineTrackAsync(TrackModel track) => Task.CompletedTask;
     bool IsOnlineTrackInLibrary(string descriptor) => false;

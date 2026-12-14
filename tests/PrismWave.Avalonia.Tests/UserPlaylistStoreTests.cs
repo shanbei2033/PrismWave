@@ -9,6 +9,22 @@ namespace PrismWave.Avalonia.Tests;
 public sealed class UserPlaylistStoreTests
 {
     [Fact]
+    public async Task AlbumRenameUpdatesEveryPlaylistButOnlyMatchingSourcePaths()
+    {
+        using var directory = new TemporaryDirectory();
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var a = Track("id1", "online://test/1", "First");
+        var b = Track("id2", "online://test/2", "Second");
+        var list = await store.CreateAsync("favorites", a);
+        await store.AddAsync(list.Id, b);
+        await store.CreateAsync("new music", a);
+        await store.UpdateAlbumAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { a.Path }, "新专辑");
+        var saved = new UserPlaylistStore(directory.PlaylistsPath);
+        Assert.All(saved.Playlists, p => Assert.Equal("新专辑", p.Tracks[0].Album));
+        Assert.Equal(b.Album, saved.Playlists[0].Tracks[1].Album);
+    }
+
+    [Fact]
     public void MissingFileStartsEmptyWithoutCreatingUserData()
     {
         using var directory = new TemporaryDirectory();

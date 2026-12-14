@@ -1,10 +1,27 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-14（PrismWave 2.2.0）
+更新于 2026-12-14（PrismWave 2.3.0 开发版，`main`）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+## 2026-12-14 PrismWave 2.3.0 开发版
+
+**后续只在 `main` 开发 Avalonia 版。** 本次同步源码、测试和文档，未打包、未创建 `v2.3.0` 标签或 GitHub Release。现有安装包仍为 [v2.2.0](docs/releases/v2.2.0.md)（`2cb5e4c`）。下方各日期的发布和测试记录仅描述当时状态。
+
+- **分支整理**　移除远端 `WinUI`（`10db6ce`）和 `WinUI.new`（`e56719b`）。两者未合入 `main` 的 29 个提交均可从现有标签 `v1.1.2` 追溯。`main` 内的 `src/PrismWave.WinUI/` 保留作行为对照，`tests/PrismWave.WinUI.Tests/` 仍承担共享 Core 的回归测试。
+- **库**　`LibraryPage.axaml` 将标题改为“库”，同一行放置搜索框和管理文件夹、添加文件夹、重新扫描、播放全部四个 SVG 图标按钮。保留悬停提示和辅助功能名称。播放全部使用当前筛选结果。
+- **我的歌单**　`PlaylistsPage` 使用与专辑一致的虚拟化卡片网格，支持搜索、新建、右键菜单和详情页，按 Esc 返回。`PlaylistArtwork` 只从第一首歌的封面取色，按歌单 ID 固定渐变构图。空歌单和缺图时用稳定的备用配色。首曲封面变化后重新生成并缓存。
+- **艺术家**　`LocalMusicScanner` 读取全部表演者和首位专辑艺术家。`ArtistCredits` 规范化空白、大小写和合作署名，保留曲目的原始显示名。例如 Daniel Caesar 与 Bon Iver 的合作曲会收录到两人的卡片中。特殊组合名和同名艺人仍可能误分或合并。
+- **照片**　`ArtistPhotoService` 在联网时按规范化后的同名结果匹配网易云音乐和 Deezer 照片。右键圆形照片卡片或点击详情头像可在线搜索、手动选图或本地导入。手动照片优先，保存在 `%LOCALAPPDATA%\PrismWave\artist-photos`。
+- **专辑重命名**　按专辑艺术家和专辑名区分专辑，缺少专辑艺术家时取首位表演者。卡片右键改名后，`LibraryService.Rename.cs` 先在同目录副本写入并回读所有本地曲目的 `Album` 标签，再替换原文件。批次失败时尝试回滚，恢复失败会保留备份并报告路径。在线曲目只更新本机记录。同步刷新收藏、歌单、当前曲目和队列。
+
+### 验证与待确认项
+
+- Avalonia、Core 及安装器默认版本为 `2.3.0`，两个程序集和文件版本均为 `2.3.0.0`。Release 构建 0 警告、0 错误。Core/WinUI 642/642、Avalonia 333/333，共 975 项通过，0 失败、0 跳过。
+- Headless/Skia 对五个视图检查了九种布局，共 45 张截图。实测获取 12 位艺术家的照片并验证在线选图保存。临时 WAV 覆盖重扫、合辑、同名专辑隔离、只读文件和失败回滚。未改动用户音频。详见 [QA 记录](docs/qa/2026-10-10-avalonia-ui-test-findings.md)。截图与日志仅存本机 `artifacts/library-cards-20261214/`，升级后的测试结果在 `version-230/` 子目录。
+- Windows 原生文件选择器尚未手动走查。本地图片解码、裁切和保存已验证。其他音频格式的批量改名还需用样本确认标签可写性和临时空间需求。
 
 ## 2026-12-14 PrismWave 2.2.0
 
@@ -75,7 +92,7 @@ Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两�
 - 真网验证 ID 185809 / 33894312 / 1824045033 分别得到 420 / 394 / 659 个逐字片段。日志中的“病懨懨”两个版本 ID 3451456590 / 3453809889 目前接口均只返回 LRC（46 行），没有 YRC；源码修复不能创造源站没有的逐字数据。
 - 顺序全量 Release 测试 Core 574/574、Avalonia 277/277；备份与真实服务探针位于 artifacts/update-lyrics-fix-20261212/，仅保留本机，不提交。
 
-## 最新交付：PrismWave 2.1.0（2026-12-12）
+## 2026-12-12 PrismWave 2.1.0
 
 用户授权提交代码并发布新版本。正式版本统一为 2.1.0，AssemblyVersion/FileVersion 为 2.1.0.0；更新 Avalonia、Core、版本回退、安装器默认版本、README 与 docs/releases/v2.1.0.md。历史更新测试中的 2.0.0 fixture 保留，用于验证旧版升级。
 
@@ -213,17 +230,18 @@ Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两�
 | 项目 | 状态 |
 |------|------|
 | 工作目录 | `F:\Project\PrismWave`（当前 Codex 工作区；旧环境路径仍见下文） |
-| 主分支 | `main`（Avalonia 版本，唯一活跃开发分支） |
+| 主分支 | `main`（Avalonia 版，唯一开发分支） |
+| 开发版本 | `2.3.0`（仅源码，尚未发布） |
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | 2026-12-13 封面悬停改动后 Avalonia 310/310 通过。Core/WinUI 最近一次结果为上一批次的 629/629 |
+| 测试工程 | 2026-12-14 Release 全量通过，Core/WinUI 642/642、Avalonia 333/333 |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
 | 重写方案文档 | `docs/superpowers/specs/2026-10-09-avalonia-crossplatform-ui-rewrite.md` |
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
-| GitHub Release | [`v2.1.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.1.0)（标签指向 `793b870`，未包含 12 月 13 日的首页、歌词与封面改动） |
+| GitHub Release | [`v2.2.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.2.0)（标签指向 `2cb5e4c`） |
 
 Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。最新回归结果见上表。下文各轮测试数量仅代表对应日期的结果。
 
@@ -282,20 +300,13 @@ dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj --no-
 ### 构建、测试和启动
 
 ```powershell
-# 先按上节设置 DOTNET_ROOT/PATH（本机）
+# 构建与全量回归，依次执行
+dotnet build src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release
+dotnet test tests\PrismWave.WinUI.Tests\PrismWave.WinUI.Tests.csproj -c Release
+dotnet test tests\PrismWave.Avalonia.Tests\PrismWave.Avalonia.Tests.csproj -c Release
 
-# 测试（基线 458 项）
-dotnet test tests\PrismWave.WinUI.Tests\PrismWave.WinUI.Tests.csproj --nologo -v q
-
-# 构建 + 启动 Avalonia 版
-dotnet build src\PrismWave.Avalonia\PrismWave.Avalonia.csproj
-Start-Process "src\PrismWave.Avalonia\bin\Debug\net10.0\PrismWave.Avalonia.exe"
-
-# Release 安装器（当前机器 Inno Setup 6 路径）
-.\tools\build_installer.ps1 -Version 2.0.0 -IsccPath "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-
-# 发布前 Avalonia 测试
-dotnet test .\tests\PrismWave.Avalonia.Tests\PrismWave.Avalonia.Tests.csproj --configuration Release --no-restore
+# 启动工作区构建
+dotnet run --project src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release --no-build
 ```
 
 **强制规则：每次代码改动后都必须打开 demo 验证效果。若 demo 正在运行，先 `Get-Process PrismWave.Avalonia | Stop-Process -Force` 再重新构建启动**（旧 exe 被锁定会导致构建失败或看到旧界面）。
@@ -303,7 +314,9 @@ dotnet test .\tests\PrismWave.Avalonia.Tests\PrismWave.Avalonia.Tests.csproj --c
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
 
-Release 构建输出在 `artifacts/release-v2.0.0/`（该目录被 `.gitignore` 忽略）。2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
+如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号。本次 2.3.0 源码同步未执行打包。
+
+**历史记录**　v2.0.0 的 2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
 
 ---
 

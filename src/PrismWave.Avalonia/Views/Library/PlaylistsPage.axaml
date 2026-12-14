@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:media="using:PrismWave.Avalonia.Controls.Media" x:Class="PrismWave.Avalonia.Views.Library.PlaylistsPage">
+  <Grid Margin="{StaticResource PrismPagePadding}" RowDefinitions="Auto,*">
+    <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{StaticResource PrismDangerBrush}" IsVisible="False" Margin="0,0,0,12" />
+    <Grid x:Name="Gallery" Grid.Row="1" RowDefinitions="Auto,Auto,*" RowSpacing="14">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="pageTitle" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.MyPlaylists}" />
+        <Button Grid.Column="1" x:Name="CreatePlaylist" Classes="icon" Click="Create_Click" ToolTip.Tip="新建歌单" AutomationProperties.Name="新建歌单">
+          <Path Data="M2 11 H20 M11 2 V20" Stroke="{StaticResource PrismTextPrimaryBrush}" StrokeThickness="2" StrokeLineCap="Round" Width="18" Height="18" Stretch="Uniform" />
+        </Button>
+      </Grid>
+      <TextBox Grid.Row="1" x:Name="Filter" Watermark="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchPlaylists}" TextChanged="Filter_Changed" />
+      <ScrollViewer Grid.Row="2" x:Name="GalleryScroll" HorizontalScrollBarVisibility="Disabled">
+        <fa:ItemsRepeater x:Name="PlaylistCards">
+          <fa:ItemsRepeater.Layout>
+            <fa:UniformGridLayout MinItemWidth="168" MinItemHeight="226" MinColumnSpacing="14" MinRowSpacing="18" />
+          </fa:ItemsRepeater.Layout>
+          <fa:ItemsRepeater.ItemTemplate>
+            <DataTemplate>
+              <Button Width="168" Height="226" Classes="flat playlistCard" Cursor="Hand" Tag="{Binding}" Click="Playlist_Click"
+                      Padding="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                      AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Name}">
+                <Grid RowDefinitions="168,Auto,*" RowSpacing="7">
+                  <media:PlaylistArtwork Playlist="{Binding}" />
+                  <TextBlock Grid.Row="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                  <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Top">
+                    <TextBlock Classes="caption" Text="{Binding TrackCount}" />
+                    <TextBlock Classes="caption" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" />
+                  </StackPanel>
+                </Grid>
+              </Button>
+            </DataTemplate>
+          </fa:ItemsRepeater.ItemTemplate>
+        </fa:ItemsRepeater>
+      </ScrollViewer>
+      <StackPanel x:Name="Empty" Grid.Row="2" Spacing="9" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock x:Name="EmptyTitle" Classes="sectionTitle" HorizontalAlignment="Center" />
+        <TextBlock x:Name="EmptyHint" Classes="caption" TextWrapping="Wrap" TextAlignment="Center" />
+        <Button x:Name="CreateFirst" Classes="primary" HorizontalAlignment="Center" Click="Create_Click" Content="新建歌单" Margin="0,8,0,0" />
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Row="1" x:Name="Detail" IsVisible="False" RowDefinitions="Auto,*" RowSpacing="18">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="14">
+        <Button Classes="icon" x:Name="BackButton" Click="Back_Click" ToolTip.Tip="返回我的歌单" AutomationProperties.Name="返回我的歌单">
+          <Path Data="M11 2 L3 10 L11 18 M3 10 H21" Stroke="{StaticResource PrismTextPrimaryBrush}" StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" Width="18" Height="18" Stretch="Uniform" />
+        </Button>
+        <media:PlaylistArtwork Grid.Column="1" x:Name="DetailArtwork" Width="84" Height="84" />
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="5">
+          <TextBlock x:Name="PlaylistTitle" Classes="pageTitle" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="TrackCount" Classes="caption" />
+        </StackPanel>
+        <Button Grid.Column="3" Classes="primary" x:Name="PlayAll" Click="PlayAll_Click" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" />
+      </Grid>
+      <ListBox Grid.Row="1" x:Name="Tracks" Background="Transparent" infra:PlaybackRowSelection.Enabled="True" infra:PlaybackRowSelection.PlaybackOnly="True">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid Margin="8,6" MinHeight="52" ColumnDefinitions="44,2*,1.25*,1.15*,64" ColumnSpacing="12" Background="Transparent">
+              <Border Width="44" Height="44" CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}">
+                <media:StableCoverImage SourcePath="{Binding CoverPath}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="128" />
+              </Border>
+              <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="2" Text="{Binding Artist}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="{Binding Album}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="4" Text="{Binding Duration}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="EmptyDetail" Grid.Row="1" Text="右键点击歌曲，在「我的歌单」中选择此歌单。" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Grid>
+  </Grid>
+</UserControl>

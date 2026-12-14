@@ -127,10 +127,12 @@ public sealed partial class SearchPage : UserControl
             return;
         }
 
+        var primary = ArtistCredits.Primary(result.Artist);
         var album = App.Services.LibraryService.Albums.FirstOrDefault(item =>
             string.Equals(item.Title, result.Album, StringComparison.CurrentCultureIgnoreCase)
-            && (string.Equals(item.Artist, result.Artist, StringComparison.CurrentCultureIgnoreCase)
-                || string.IsNullOrWhiteSpace(item.Artist)));
+            && (result.IsLocal && !string.IsNullOrEmpty(result.Source)
+                ? App.Services.LibraryService.GetAlbumTracks(item.Id).Any(t => string.Equals(t.Path, result.Source, StringComparison.OrdinalIgnoreCase))
+                : string.Equals(item.Artist, primary, StringComparison.CurrentCultureIgnoreCase) || string.IsNullOrWhiteSpace(item.Artist)));
         if (album is null)
         {
             return;
@@ -147,8 +149,9 @@ public sealed partial class SearchPage : UserControl
             return;
         }
 
+        var primary = ArtistCredits.Primary(result.Artist);
         var artist = App.Services.LibraryService.Artists.FirstOrDefault(item =>
-            string.Equals(item.Name, result.Artist, StringComparison.CurrentCultureIgnoreCase));
+            string.Equals(item.Name, primary, StringComparison.CurrentCultureIgnoreCase));
         if (artist is null)
         {
             return;

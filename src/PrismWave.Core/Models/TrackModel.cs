@@ -21,7 +21,8 @@ public sealed record TrackModel(
     string? Codec = null,
     string? OnlineCandidateKey = null,
     string? OnlineProviderTrackId = null,
-    string? Genre = null)
+    string? Genre = null,
+    string? AlbumArtist = null)
 {
     public string PlaybackSource => IsRemote && !string.IsNullOrWhiteSpace(PlaybackUrl)
         ? PlaybackUrl.Trim()

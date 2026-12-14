@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
+             x:Class="PrismWave.Avalonia.Views.Library.Dialogs.ArtistPhotoDialog">
+  <Grid Width="460" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBox x:Name="Query" MaxLength="100" Watermark="搜索艺术家" KeyDown="Query_KeyDown" />
+      <Button Grid.Column="1" x:Name="Search" Click="Search_Click" Content="搜索" />
+      <Button Grid.Column="2" x:Name="Import" Click="Import_Click" Content="选择本地图片" />
+    </Grid>
+    <TextBlock Grid.Row="1" x:Name="Status" Classes="caption" TextWrapping="Wrap" />
+    <ScrollViewer Grid.Row="2" x:Name="PhotoResults" Height="330" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="Results">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Width="146" Height="180" Padding="4" Classes="flat" Tag="{Binding}" Click="Choose_Click" AutomationProperties.Name="{Binding Name}">
+              <StackPanel Width="136" Spacing="4">
+                <media:StableCoverImage Width="126" Height="126" SourcePath="{Binding Url}" DecodeMaxEdge="300" CornerRadius="63" />
+                <TextBlock Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Source}" Classes="caption" TextAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

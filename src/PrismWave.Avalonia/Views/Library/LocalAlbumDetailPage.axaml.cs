@@ -94,8 +94,9 @@ public partial class LocalAlbumDetailPage : UserControl
             return;
         }
 
+        var primary = ArtistCredits.Primary(track.Artist);
         var artist = App.Services.LibraryService.Artists.FirstOrDefault(item =>
-            string.Equals(item.Name, track.Artist, StringComparison.CurrentCultureIgnoreCase));
+            string.Equals(item.Name, primary, StringComparison.CurrentCultureIgnoreCase));
         if (artist is null)
         {
             return;

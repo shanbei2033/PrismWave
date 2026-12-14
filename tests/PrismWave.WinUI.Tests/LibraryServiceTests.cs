@@ -345,6 +345,129 @@ public sealed class LibraryServiceTests
         Assert.Equal(new[] { second.Path, first.Path }, reopened.Favorites.Select(track => track.Path));
     }
 
+    [Theory]
+    [InlineData("Daniel Caesar, Bon Iver", "Daniel Caesar|Bon Iver")]
+    [InlineData(" Daniel  Caesar (feat. Bon Iver) ", "Daniel Caesar|Bon Iver")]
+    [InlineData("A & B ft. C；D、E/F，a", "A|B|C|D|E|F")]
+    [InlineData("AC/DC", "AC/DC")]
+    [InlineData("Tyler, The Creator, Daniel Caesar", "Tyler, The Creator|Daniel Caesar")]
+    [InlineData("Simon&Garfunkel", "Simon&Garfunkel")]
+    public void SplitCreditsPreserveDistinctArtists(string raw, string expected) =>
+        Assert.Equal(expected, string.Join("|", ArtistCredits.Names(raw)));
+
+    [Fact]
+    public async Task CollaborationsShareArtistCardsAndAlbumAndRetainOriginalCredit()
+    {
+        var settings = CreateSettings();
+        var service = CreateService(settings, new FakeScanner());
+        var solo = CreateTrack("online://test/a") with { Artist = "Daniel Caesar", IsRemote = true };
+        var duet = CreateTrack("online://test/b") with { Artist = "Daniel Caesar, Bon Iver", IsRemote = true };
+        await service.AddOnlineTrackAsync(solo);
+        await service.AddOnlineTrackAsync(duet);
+        Assert.Equal(2, service.Artists.Count);
+        Assert.Equal(2, service.GetArtistTracks("daniel caesar").Count);
+        Assert.Equal(duet, Assert.Single(service.GetArtistTracks("Bon Iver")));
+        await service.RenameAlbumAsync(Assert.Single(service.Albums), "New title");
+        var reopened = CreateService(settings, new FakeScanner());
+        await reopened.InitializeAsync();
+        Assert.All(reopened.Tracks, t => Assert.Equal("New title", t.Album));
+        Assert.Equal(duet.Artist, Assert.Single(reopened.GetArtistTracks("Bon Iver")).Artist);
+    }
+
+    [Fact]
+    public async Task AlbumRenameWritesEveryFileAndSurvivesRescanWithoutTouchingNamesake()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var first = library.CreateWave("1.wav", "First", "Artist", "Original");
+        var second = library.CreateWave("2.wav", "Second", "Artist", "Original");
+        var other = library.CreateWave("3.wav", "Third", "Other", "Original");
+        var original = File.ReadAllBytes(other);
+        var settings = CreateSettings([library.Root], [first]);
+        var service = CreateService(settings, new LocalMusicScanner());
+        await service.InitializeAsync();
+        var album = service.Albums.Single(a => a.Artist == "Artist");
+        await service.RenameAlbumAsync(album, " 新专辑 ");
+        Assert.Equal("新专辑", Assert.Single(service.Favorites).Album);
+        await service.RescanAsync();
+        Assert.Equal(2, service.Albums.Single(a => a.Title == "新专辑").TrackCount);
+        foreach (var path in new[] { first, second })
+        {
+            using var audio = TagLib.File.Create(path);
+            Assert.Equal("新专辑", audio.Tag.Album);
+            var rescanned = service.Tracks.Single(t => t.Path == path);
+            Assert.Equal("Artist", rescanned.Artist);
+            Assert.Equal(path == first ? "First" : "Second", rescanned.Title);
+        }
+        Assert.Equal(original, File.ReadAllBytes(other));
+        Assert.Empty(Directory.GetFiles(library.Root, ".prism-*"));
+    }
+
+    [Fact]
+    public async Task AlbumRenameRollsBackFilesIfOnlineMetadataCannotBeSaved()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var file = library.CreateWave("song.wav", "Music", "Artist", "Album");
+        var original = File.ReadAllBytes(file);
+        var settings = CreateSettings([library.Root]);
+        var service = CreateService(settings, new LocalMusicScanner());
+        await service.InitializeAsync();
+        await service.AddOnlineTrackAsync(CreateTrack("online://test/one") with { IsRemote = true });
+        var album = Assert.Single(service.Albums);
+        settings.FailNextSave = true;
+        await Assert.ThrowsAsync<IOException>(() => service.RenameAlbumAsync(album, "Other"));
+        Assert.Equal(original, File.ReadAllBytes(file));
+        Assert.Equal("Album", Assert.Single(settings.Current.OnlineLibraryTracks!).Album);
+        Assert.Equal(2, service.GetAlbumTracks(album.Id).Count);
+        Assert.Empty(Directory.GetFiles(library.Root, ".prism-*"));
+    }
+
+    [Fact]
+    public async Task ReadOnlyFileBlocksWholeAlbumAndPreservesOriginalBytes()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var first = library.CreateWave("a.wav", "First", "Artist", "Album");
+        var last = library.CreateWave("b.wav", "Last", "Artist", "Album");
+        var before = File.ReadAllBytes(first);
+        var service = CreateService(CreateSettings([library.Root]), new LocalMusicScanner());
+        await service.InitializeAsync();
+        File.SetAttributes(last, FileAttributes.ReadOnly);
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => service.RenameAlbumAsync(Assert.Single(service.Albums), "Other"));
+            Assert.Equal(before, File.ReadAllBytes(first));
+            Assert.Empty(Directory.GetFiles(library.Root, ".prism-*"));
+            Assert.Equal("Album", Assert.Single(service.Albums).Title);
+        }
+        finally { File.SetAttributes(last, FileAttributes.Normal); }
+    }
+
+    [Fact]
+    public async Task CompilationGroupsByAlbumArtistAndRetainsAllPerformerTags()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var first = library.CreateWave("first.wav");
+        var second = library.CreateWave("second.wav");
+        foreach (var file in new[] { first, second })
+        {
+            using var audio = TagLib.File.Create(file);
+            audio.Tag.Album = "Record";
+            audio.Tag.Performers = file == first ? ["Daniel Caesar", "Bon Iver"] : ["Another Performer"];
+            audio.Tag.AlbumArtists = ["Various Artists"];
+            audio.Save();
+        }
+        var service = CreateService(CreateSettings([library.Root]), new LocalMusicScanner());
+        await service.InitializeAsync();
+        var album = Assert.Single(service.Albums);
+        Assert.Equal(2, album.TrackCount);
+        Assert.Equal("Various Artists", album.Artist);
+        Assert.Equal(first, Assert.Single(service.GetArtistTracks("Bon Iver")).Path);
+        await service.RenameAlbumAsync(album, "Record Two");
+        using var updated = TagLib.File.Create(first);
+        Assert.Equal("Record Two", updated.Tag.Album);
+        Assert.Equal(new[] { "Daniel Caesar", "Bon Iver" }, updated.Tag.Performers);
+        Assert.Equal("Various Artists", updated.Tag.FirstAlbumArtist);
+    }
+
     private static LibraryService CreateService(
         FakeSettingsService settings,
         ILocalMusicScanner scanner,
@@ -431,11 +554,13 @@ public sealed class LibraryServiceTests
     {
         public SettingsSnapshot Current { get; private set; } = current;
         public int SaveCount { get; private set; }
+        public bool FailNextSave { get; set; }
         public event EventHandler? SettingsChanged;
 
         public Task SaveAsync(SettingsSnapshot snapshot)
         {
             Current = snapshot;
+            if (FailNextSave) { FailNextSave = false; throw new IOException("Write failed"); }
             SaveCount++;
             SettingsChanged?.Invoke(this, EventArgs.Empty);
             return Task.CompletedTask;

@@ -184,7 +184,8 @@ internal static class TrackContextMenu
 
     private static void ViewAlbum(TrackModel track)
     {
-        var album = App.Services.LibraryService.Albums.FirstOrDefault(a => a.Title == track.Album && a.Artist == track.Artist);
+        var album = App.Services.LibraryService.Albums.FirstOrDefault(a => string.Equals(a.Title, track.Album, StringComparison.OrdinalIgnoreCase) &&
+            App.Services.LibraryService.GetAlbumTracks(a.Id).Any(t => UserPlaylistStore.SameTrack(t, track)));
         if (album is not null)
         {
             App.Services.Albums.SelectAlbumCommand.Execute(album);
@@ -214,7 +215,8 @@ internal static class TrackContextMenu
 
     private static void ViewArtist(TrackModel track)
     {
-        var artist = App.Services.LibraryService.Artists.FirstOrDefault(a => a.Name == track.Artist);
+        var primary = ArtistCredits.Primary(track.Artist);
+        var artist = App.Services.LibraryService.Artists.FirstOrDefault(a => string.Equals(a.Name, primary, StringComparison.OrdinalIgnoreCase));
         if (artist is not null)
         {
             App.Services.Artists.SelectArtistCommand.Execute(artist);
@@ -228,12 +230,12 @@ internal static class TrackContextMenu
         }
     }
 
-    internal static async Task<string?> PromptPlaylistNameAsync(Window? window)
+    internal static async Task<string?> PromptPlaylistNameAsync(Window? window, bool addingTrack = true)
     {
         if (window is null) return null;
         var input = new TextBox { Watermark = "歌单名称", MaxLength = 80, MinWidth = 280 };
         var dialog = new ContentDialog { Title = "新建歌单", Content = input,
-            PrimaryButtonText = "创建并添加", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
+            PrimaryButtonText = addingTrack ? "创建并添加" : "创建", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
         input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(input.Text);
         return await dialog.ShowAsync(window) == ContentDialogResult.Primary ? input.Text?.Trim() : null;
     }

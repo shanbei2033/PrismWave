@@ -172,7 +172,8 @@ public sealed partial class AlbumsViewModel : ObservableObject
         }
 
         return _libraryService.GetAlbumTracks(album.Id).Any(track =>
-            track.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+            track.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+            track.Artist.Contains(query, StringComparison.CurrentCultureIgnoreCase));
     }
 
     private void RefreshSelectedTracks()

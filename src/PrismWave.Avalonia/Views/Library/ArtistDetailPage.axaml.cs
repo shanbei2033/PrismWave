@@ -41,6 +41,11 @@ public partial class ArtistDetailPage : UserControl
         ArtistTracksList.ItemsSource = IndexedTrack.Wrap(Vm.SelectedTracks);
     }
 
+    private async void ChangePhoto_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm.SelectedArtist is { } artist) await Dialogs.ArtistPhotoDialog.ShowAsync(this, artist);
+    }
+
     private void Back_Click(object? sender, RoutedEventArgs e) =>
         App.Services.Shell.GoBackCommand.Execute(null);
 
@@ -94,7 +99,7 @@ public partial class ArtistDetailPage : UserControl
 
         var album = App.Services.LibraryService.Albums.FirstOrDefault(item =>
             string.Equals(item.Title, track.Album, StringComparison.CurrentCultureIgnoreCase)
-            && string.Equals(item.Artist, track.Artist, StringComparison.CurrentCultureIgnoreCase));
+            && App.Services.LibraryService.GetAlbumTracks(item.Id).Any(t => UserPlaylistStore.SameTrack(t, track)));
         if (album is null)
         {
             return;

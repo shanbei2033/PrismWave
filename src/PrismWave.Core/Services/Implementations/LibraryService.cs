@@ -6,7 +6,7 @@ using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.Services.Implementations;
 
-public sealed class LibraryService : ILibraryService
+public sealed partial class LibraryService : ILibraryService
 {
     private const char AlbumKeySeparator = '\u001f';
     private readonly ISettingsService _settingsService;
@@ -17,7 +17,7 @@ public sealed class LibraryService : ILibraryService
     private readonly List<string> _folders = new();
     private readonly List<AlbumModel> _albums = new();
     private ILookup<string, TrackModel> _albumTracks = Array.Empty<TrackModel>().ToLookup(AlbumIdOf, StringComparer.OrdinalIgnoreCase);
-    private ILookup<string, TrackModel> _artistTracks = Array.Empty<TrackModel>().ToLookup(track => NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase);
+    private ILookup<string, TrackModel> _artistTracks = Array.Empty<TrackModel>().ToLookup(track => track.Artist, StringComparer.OrdinalIgnoreCase);
     private readonly List<ArtistModel> _artists = new();
     private readonly List<TrackModel> _favorites = new();
     private readonly List<LibraryFolderStatus> _folderStatuses = new();
@@ -127,6 +127,11 @@ public sealed class LibraryService : ILibraryService
 
     public async Task RescanAsync(CancellationToken cancellationToken)
     {
+        if (_renamingAlbum)
+        {
+            await _folderMutationGate.WaitAsync(cancellationToken);
+            _folderMutationGate.Release();
+        }
         var (revision, scanCancellation) = BeginScan(cancellationToken);
         try
         {
@@ -483,7 +488,7 @@ public sealed class LibraryService : ILibraryService
 
     public IReadOnlyList<TrackModel> GetArtistTracks(string artistName)
     {
-        return _artistTracks[artistName].ToList();
+        return _artistTracks[ArtistCredits.Normalize(artistName)].ToList();
     }
 
     private void CoverService_CoverChanged(object? sender, CoverChangedEventArgs e)
@@ -609,14 +614,22 @@ public sealed class LibraryService : ILibraryService
 
     private void RebuildDerivedCollections(IReadOnlyList<string> favoriteOrder)
     {
-        _albumTracks = _tracks.ToLookup(AlbumIdOf, StringComparer.OrdinalIgnoreCase);
-        _artistTracks = _tracks.ToLookup(track => NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase);
+        var credits = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        string[] Names(TrackModel track)
+        {
+            var value = track.Artist ?? string.Empty;
+            if (!credits.TryGetValue(value, out var names)) credits[value] = names = ArtistCredits.Names(value);
+            return names;
+        }
+        _albumTracks = _tracks.ToLookup(track => AlbumIdOf(track, Names(track)[0]), StringComparer.OrdinalIgnoreCase);
+        _artistTracks = _tracks.SelectMany(Names, (track, name) => (name, track))
+            .ToLookup(entry => entry.name, entry => entry.track, StringComparer.OrdinalIgnoreCase);
         var albums = _albumTracks
             .OrderBy(group => NormalizeAlbum(group.First().Album), StringComparer.CurrentCultureIgnoreCase)
             .Select(group => new AlbumModel(
                 group.Key,
                 NormalizeAlbum(group.First().Album),
-                NormalizeArtist(group.First().Artist),
+                AlbumArtistOf(group.First(), Names(group.First())[0]),
                 group.Count(),
                 group.Select(track => track.CoverPath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path))))
             .ToList();
@@ -860,14 +873,15 @@ public sealed class LibraryService : ILibraryService
         }
     }
 
-    private static string AlbumIdOf(TrackModel track)
-    {
-        return $"{NormalizeArtist(track.Artist)}{AlbumKeySeparator}{NormalizeAlbum(track.Album)}";
-    }
+    private static string AlbumIdOf(TrackModel track) => AlbumIdOf(track, ArtistCredits.Primary(track.Artist));
+
+    private static string AlbumIdOf(TrackModel track, string primary) =>
+        $"{AlbumArtistOf(track, primary)}{AlbumKeySeparator}{NormalizeAlbum(track.Album)}";
+
+    private static string AlbumArtistOf(TrackModel track, string primary) => string.IsNullOrWhiteSpace(track.AlbumArtist)
+        ? primary : ArtistCredits.Normalize(track.AlbumArtist);
 
     private static string NormalizeAlbum(string? value) => FirstNonEmpty(value, "Unknown Album");
-
-    private static string NormalizeArtist(string? value) => FirstNonEmpty(value, "Unknown Artist");
 
     private static string FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
@@ -875,7 +889,7 @@ public sealed class LibraryService : ILibraryService
     private static string InitialOf(string value)
     {
         var text = string.IsNullOrWhiteSpace(value) ? "?" : value.Trim();
-        return text[..1].ToUpperInvariant();
+        return System.Globalization.StringInfo.GetNextTextElement(text).ToUpperInvariant();
     }
 
     private void Notify()

@@ -227,7 +227,7 @@ public sealed class StableCoverImage : Panel
         });
     }
 
-    private static async Task<Bitmap?> ReadBitmapAsync(string source, int maxEdge)
+    internal static async Task<Bitmap?> ReadBitmapAsync(string source, int maxEdge)
     {
         if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.IsFile)
         {

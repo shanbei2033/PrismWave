@@ -32,7 +32,7 @@ using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
 
-public sealed class TrackContextRoutingTests
+public sealed partial class TrackContextRoutingTests
 {
     [AvaloniaFact]
     public async Task ProductionThemeWithoutGlobalFluentThemeRendersMenuAndSubmenu()
@@ -184,6 +184,7 @@ public sealed class TrackContextRoutingTests
         try
         {
             Render(window);
+            if (page is PlaylistsPage) Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Tag is UserPlaylist));
             var target = page.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == data.Songs[1].Title);
             var owner = target.GetVisualAncestors().First(v => v is ListBox || v is FluentAvalonia.UI.Controls.ItemsRepeater) as Control;
             var builds = 0;
@@ -758,7 +759,7 @@ public sealed class TrackContextRoutingTests
         public IReadOnlyList<TrackModel> Favorites => _favorites;
         public IReadOnlyList<string> Folders => [];
         public IReadOnlyList<AlbumModel> Albums => [new("album", "测试专辑", "测试歌手", songs.Length, null)];
-        public IReadOnlyList<ArtistModel> Artists => [new("测试歌手", "测", songs.Length)];
+        public IReadOnlyList<ArtistModel> Artists { get; set; } = [new("测试歌手", "测", songs.Length)];
         public bool IsScanning => false; public string? Error => null;
         public event EventHandler? LibraryChanged;
         public Task ToggleFavoriteAsync(TrackModel track)
@@ -769,6 +770,8 @@ public sealed class TrackContextRoutingTests
         }
         public Task AddOnlineTrackAsync(TrackModel track) { if (FailAdd) throw new IOException("测试写入失败"); _tracks.Add(track); LibraryChanged?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }
         public Task AddFolderAsync(string path) => Task.CompletedTask; public Task RemoveFolderAsync(string path) => Task.CompletedTask;
+        public string? RenamedTitle { get; private set; }
+        public Task RenameAlbumAsync(AlbumModel album, string title) { RenamedTitle = title; return Task.CompletedTask; }
         public Task RescanAsync() => Task.CompletedTask; public Task PersistTrackOrderAsync(IReadOnlyList<TrackModel> tracks) => Task.CompletedTask;
         public Task PersistFavoriteOrderAsync(IReadOnlyList<TrackModel> tracks) => Task.CompletedTask;
         public Task RemoveTrackAsync(TrackModel track, bool deleteSourceFile) => Task.CompletedTask;

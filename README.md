@@ -14,10 +14,13 @@ PrismWave is a cross-platform music player built with **Avalonia 11 + Skia on .N
 It features real local library management, online recommendations, an immersive full-screen lyrics stage, DSD playback support,
 and a shared UI-agnostic core (`PrismWave.Core`) reused across UI frameworks.
 
-## Branches
+## Development version 2.3.0 (unreleased)
 
-- [`main`](https://github.com/shanbei2033/PrismWave/tree/main) — **default development branch**, the Avalonia edition (rewritten from WinUI 3, sharing the same service layer)
-- [`WinUI`](https://github.com/shanbei2033/PrismWave/tree/WinUI) — the legacy native WinUI 3 implementation, kept as a behavioral reference for the 1.x releases
+All development now takes place on [`main`](https://github.com/shanbei2033/PrismWave/tree/main). The [`v1.1.2` tag](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) preserves the legacy WinUI 3 history.
+
+- Library search and actions share a toolbar. Play All queues the filtered results.
+- Browse playlists and artists as cards. Playlist covers use colors from the first track’s artwork. Collaborations appear under each artist, with automatic portrait matching, online search and local image imports.
+- Rename an album from its context menu to update the album tag on each local track. For online tracks, the change applies only to the local library.
 
 ## Features
 
@@ -89,13 +92,15 @@ Download the Windows x64 installer from the [v2.2.0 release page](https://github
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
 See the [release notes](docs/releases/v2.2.0.md) for the full list of changes.
 
-To build the installer locally, install .NET 10 SDK and Inno Setup 6, then run:
+## Building the installer locally
+
+Install the .NET 10 SDK and Inno Setup 6, then run the following command.
 
 ```powershell
 .\tools\build_installer.ps1
 ```
 
-The installer and SHA-256 checksum are written to `artifacts/release-v2.2.0/`.
+The script reads the project version. On the current `main` branch it writes the installer and SHA-256 checksum to `artifacts/release-v2.3.0/`.
 
 ## Audio notes
 

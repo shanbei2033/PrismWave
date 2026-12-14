@@ -190,6 +190,7 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
         var title = Path.GetFileNameWithoutExtension(file);
         var artist = "Unknown Artist";
         string? genre = null;
+        string? albumArtist = null;
         var duration = "--:--";
         var durationSeconds = 0d;
         var bitrate = 0;
@@ -205,7 +206,8 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
         {
             using var taggedFile = TagLib.File.Create(file);
             title = FirstNonEmpty(taggedFile.Tag.Title, waveInfo.Title, title);
-            artist = FirstNonEmpty(taggedFile.Tag.FirstPerformer, waveInfo.Artist, artist);
+            artist = FirstNonEmpty(string.Join(", ", taggedFile.Tag.Performers.Where(p => !string.IsNullOrWhiteSpace(p))), waveInfo.Artist, artist);
+            albumArtist = taggedFile.Tag.FirstAlbumArtist;
             album = FirstNonEmpty(taggedFile.Tag.Album, waveInfo.Album, album);
             if (taggedFile.Tag.Genres is { Length: > 0 } genres)
                 genre = string.Join(";", genres.Where(g => !string.IsNullOrWhiteSpace(g)));
@@ -256,7 +258,8 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
             Channels: channels,
             FileSizeBytes: fileSize,
             Codec: codec,
-            Genre: genre);
+            Genre: genre,
+            AlbumArtist: albumArtist);
     }
 
     private static WaveInfo ReadWaveInfo(string file)

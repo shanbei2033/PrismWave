@@ -595,6 +595,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 }
 
                 var resolvedTrack = OnlinePlaybackTrack.ApplyResolution(track, resolved);
+                if (CurrentTrack is { } current && current.Id == track.Id && current.Album != track.Album)
+                    resolvedTrack = resolvedTrack with { Album = current.Album };
                 ReplaceQueuedTrack(resolvedTrack);
                 CurrentTrack = resolvedTrack;
                 _ = _onlineAudioCache.CacheAsync(track, resolved, CancellationToken.None);
@@ -623,6 +625,25 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 SetPlaybackFailed(exception.Message);
             });
         }
+    }
+
+    public void UpdateAlbum(IReadOnlySet<string> paths, string title)
+    {
+        var changed = false;
+        for (var i = 0; i < _queue.Count; i++)
+        {
+            var item = _queue[i];
+            if (!paths.Contains(item.Path)) continue;
+            _queue[i] = item with { Album = title };
+            if (ReferenceEquals(CurrentTrack, item)) CurrentTrack = _queue[i];
+            changed = true;
+        }
+        if (CurrentTrack is { } current && paths.Contains(current.Path) && current.Album != title)
+        {
+            CurrentTrack = current with { Album = title };
+            changed = true;
+        }
+        if (changed) { AdvanceQueueRevision(); Notify(); }
     }
 
     private void ReplaceQueuedTrack(TrackModel track)
@@ -900,6 +921,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 }
 
                 var resolvedTrack = OnlinePlaybackTrack.ApplyResolution(track, resolved);
+                if (CurrentTrack is { } current && current.Id == track.Id && current.Album != track.Album)
+                    resolvedTrack = resolvedTrack with { Album = current.Album };
                 ReplaceQueuedTrack(resolvedTrack);
                 CurrentTrack = resolvedTrack;
                 _pendingRecoverySeekSeconds = resumePosition;

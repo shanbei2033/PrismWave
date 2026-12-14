@@ -153,6 +153,10 @@ public sealed partial class SettingsText
     public string Channels => T("频道", "頻道", "Channels");
     public string ExploreGenres => T("流派探索", "曲風探索", "Explore genres");
     public string AlbumUnavailable => T("专辑不可用", "專輯無法使用", "Album unavailable");
+    public string LibraryTitle => T("库", "資料庫", "Library");
+    public string RenameAlbum => T("重命名专辑", "重新命名專輯", "Rename album");
+    public string ArtistPhoto => T("更换艺术家照片", "更換藝人照片", "Change artist photo");
+    public string SearchPlaylists => T("搜索歌单", "搜尋歌單", "Search playlists");
     public string LocalMusic => T("本地音乐", "本機音樂", "Local music");
     public string SongCountUnit => T("首歌曲", "首歌曲", "songs");
     public string FolderCountUnit => T("个文件夹", "個資料夾", "folders");

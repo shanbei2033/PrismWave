@@ -44,7 +44,15 @@
           <Border x:Name="FullPlayCover" Width="420" Height="420"
                   CornerRadius="16" DoubleTapped="FullPlayCover_DoubleTapped" Cursor="Hand"
                   RenderTransformOrigin="50%,50%">
-            <media:CoverTiltPresenter />
+            <media:CoverTiltPresenter>
+              <media:CoverTiltPresenter.Artwork>
+                <Panel>
+                  <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="88"
+                             Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="16" DecodeMaxEdge="512" />
+                </Panel>
+              </media:CoverTiltPresenter.Artwork>
+            </media:CoverTiltPresenter>
           </Border>
         </Viewbox>
 

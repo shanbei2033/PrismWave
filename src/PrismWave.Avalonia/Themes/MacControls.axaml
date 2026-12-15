@@ -26,6 +26,19 @@
   <Style Selector="Button.primary:pointerover /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#CC4263" /></Style>
   <Style Selector="Button.primary:pressed /template/ media|RoundedSurface#ButtonSurface"><Setter Property="Background" Value="#A72C49" /></Style>
   <Style Selector="Button.flat"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style>
+  <!-- Keep the clickable card fixed while its artwork projects past the edges. -->
+  <Style Selector="Button.coverCard">
+    <Setter Property="ClipToBounds" Value="False" />
+    <Setter Property="Template"><ControlTemplate>
+      <Grid Background="Transparent">
+        <ContentPresenter x:Name="CoverCardContent" Content="{TemplateBinding Content}" ClipToBounds="False"
+                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        <Border x:Name="CardFocus" Margin="-3" BorderThickness="2" CornerRadius="10" IsHitTestVisible="False" />
+      </Grid>
+    </ControlTemplate></Setter>
+  </Style>
+  <Style Selector="Button.coverCard:focus-visible /template/ Border#CardFocus"><Setter Property="BorderBrush" Value="#8AB9FF" /></Style>
+  <Style Selector="Button.coverCard:pressed /template/ ContentPresenter#CoverCardContent"><Setter Property="Opacity" Value="0.85" /></Style>
   <Style Selector="Button.icon"><Setter Property="Width" Value="34" /><Setter Property="Height" Value="34" /><Setter Property="Padding" Value="0" /><Setter Property="Background" Value="Transparent" /><Setter Property="CornerRadius" Value="8" /></Style>
   <Style Selector="Button.nav"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="Height" Value="38" /><Setter Property="Margin" Value="12,2" /><Setter Property="Padding" Value="10,0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" /><Setter Property="CornerRadius" Value="8" /></Style>
   <Style Selector="Button.nav.selected"><Setter Property="Background" Value="{StaticResource PrismSelectionBrush}" /><Setter Property="Foreground" Value="{StaticResource PrismAccentBrush}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -148,6 +149,109 @@ public sealed partial class TrackContextRoutingTests
     }
 
     [AvaloniaFact]
+    public async Task ArtistDetailReusesTheCardPhotoWithoutRevealingTheInitialDuringNavigation()
+    {
+        using var data = new ServicesFixture();
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = true;
+
+        var photos = IsolateArtistPhotos(data);
+        photos.Store("测试歌手", SolidArtistPhoto(), manual: false);
+
+        data.Services.Shell.Navigate("Artists");
+        var shell = new ShellPage();
+        var window = WindowFor(shell);
+        try
+        {
+            var host = shell.FindControl<PageTransitionHost>("ContentHost")!;
+            var artists = Assert.IsType<ArtistsPage>(host.Content);
+            var card = artists.GetVisualDescendants().OfType<ArtistPortrait>().Single();
+            await Until(window, () => card.Background is ImageBrush);
+            var photo = Assert.IsType<ImageBrush>(card.Background).Source;
+            Assert.NotNull(photo);
+            Click(card.GetVisualAncestors().OfType<Button>().First());
+
+            Assert.False(host.TransitionTask.IsCompleted);
+            var detail = Assert.IsType<ArtistDetailPage>(host.Content);
+            var portrait = detail.GetVisualDescendants().OfType<ArtistPortrait>().Single();
+            foreach (var view in new[] { card, portrait })
+            {
+                Assert.Same(photo, Assert.IsType<ImageBrush>(view.Background).Source);
+                Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible);
+            }
+            await host.TransitionTask;
+            Assert.Same(photo, Assert.IsType<ImageBrush>(portrait.Background).Source);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ArtistPortraitStaysUniformWhenTheParentIsHalfTransparent()
+    {
+        using var data = new ServicesFixture();
+        var photos = IsolateArtistPhotos(data);
+        var portrait = new ArtistPortrait { Artist = new ArtistModel("Drake", "D", 1), Width = 158, Height = 158 };
+        var window = WindowFor(new Decorator { Child = portrait, Opacity = .5 }, 240);
+        try
+        {
+            await Until(window, () => portrait.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible));
+            photos.Store("Drake", SolidArtistPhoto(), manual: true);
+            await Until(window, () => portrait.Background is ImageBrush);
+
+            using var frame = window.CaptureRenderedFrame()!;
+            using var stream = new MemoryStream();
+            frame.Save(stream);
+            using var pixels = SKBitmap.Decode(stream.ToArray());
+            var origin = portrait.TranslatePoint(default, window)!.Value;
+            SKColor Pixel(int x, int y) => pixels.GetPixel((int)origin.X + x, (int)origin.Y + y);
+            var sample = Pixel(79, 20);
+            Assert.InRange(sample.Red, (byte)100, (byte)110);
+            Assert.Equal(SKColors.Black, Pixel(2, 2));
+            // A letter behind the photo changes pixels in the center during a page fade.
+            for (var y = 45; y < 113; y++)
+                for (var x = 45; x < 113; x++)
+                    Assert.Equal(sample, Pixel(x, y));
+        }
+        finally { window.Close(); }
+    }
+
+    private static byte[] SolidArtistPhoto()
+    {
+        using var bitmap = new SKBitmap(80, 80);
+        bitmap.Erase(new SKColor(210, 80, 60));
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return encoded.ToArray();
+    }
+
+    [AvaloniaFact]
+    public async Task ArtistDetailFallsBackToTheCorrectInitialWhenThePhotoIsMissingOrInvalid()
+    {
+        using var data = new ServicesFixture();
+        var photos = IsolateArtistPhotos(data);
+        photos.Store("坏图", [1, 2, 3], manual: false);
+        var detail = new ArtistDetailPage();
+        var window = WindowFor(detail);
+        try
+        {
+            var portrait = detail.GetVisualDescendants().OfType<ArtistPortrait>().Single();
+            bool HasInitial(string initial) => portrait.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.IsEffectivelyVisible && t.Text == initial);
+            await Until(window, () => HasInitial("测"));
+            data.Services.Artists.SelectArtistCommand.Execute(new ArtistModel("坏图", "坏", 1));
+            await Until(window, () => HasInitial("坏"));
+            Assert.IsNotType<ImageBrush>(portrait.Background);
+        }
+        finally { window.Close(); }
+    }
+
+    private static ArtistPhotoService IsolateArtistPhotos(ServicesFixture data)
+    {
+        var photos = new ArtistPhotoService(() => false, Path.Combine(Path.GetDirectoryName(data.PlaylistFile)!, "photos"));
+        typeof(AppServices).GetField("_artistPhotos", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(data.Services, photos);
+        return photos;
+    }
+
+    [AvaloniaFact]
     public async Task LibraryGalleryMenusTargetTheRightCard()
     {
         using var data = new ServicesFixture();
@@ -251,6 +355,54 @@ public sealed partial class TrackContextRoutingTests
             Assert.False(page.FindControl<Button>("PlayAll")!.IsEnabled);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task CollageArtworkUsesTheFourChosenCoversInOrder()
+    {
+        using var data = new ServicesFixture();
+        var root = Path.GetDirectoryName(data.PlaylistFile)!;
+        Directory.CreateDirectory(root);
+        string Solid(string name, SKColor color)
+        {
+            using var bitmap = new SKBitmap(80, 80);
+            bitmap.Erase(color);
+            using var image = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            var file = Path.Combine(root, name + ".png");
+            File.WriteAllBytes(file, image.ToArray());
+            return file;
+        }
+        var sources = new[]
+        {
+            Solid("collage-red", new SKColor(255, 0, 0)),
+            Solid("collage-green", new SKColor(0, 255, 0)),
+            Solid("collage-blue", new SKColor(0, 0, 255)),
+            Solid("collage-yellow", new SKColor(255, 255, 0))
+        };
+        static byte[] Bytes(global::Avalonia.Media.Imaging.Bitmap bitmap)
+        {
+            using var stream = new MemoryStream();
+            bitmap.Save(stream);
+            return stream.ToArray();
+        }
+        using var first = await PlaylistArtwork.CreateCollageAsync("collage-id", sources);
+        using var second = await PlaylistArtwork.CreateCollageAsync("collage-id", sources);
+        Assert.Equal(Bytes(first), Bytes(second));
+        using var decoded = SKBitmap.Decode(Bytes(first));
+        Assert.Equal(336, decoded.Width);
+        Assert.Equal(336, decoded.Height);
+        Assert.True(decoded.GetPixel(83, 83).Red > 245 && decoded.GetPixel(83, 83).Green < 20);
+        Assert.True(decoded.GetPixel(253, 83).Green > 245 && decoded.GetPixel(253, 83).Red < 20);
+        Assert.True(decoded.GetPixel(83, 253).Blue > 245 && decoded.GetPixel(83, 253).Green < 20);
+        Assert.True(decoded.GetPixel(253, 253).Red > 245 && decoded.GetPixel(253, 253).Green > 245 && decoded.GetPixel(253, 253).Blue < 20);
+
+        using var fallback = await PlaylistArtwork.CreateCollageAsync("collage-id",
+            new string?[] { sources[0], null, null, null });
+        using var fallbackDecoded = SKBitmap.Decode(Bytes(fallback));
+        Assert.True(fallbackDecoded.GetPixel(83, 83).Red > 245);
+        var placeholder = fallbackDecoded.GetPixel(253, 83);
+        Assert.Equal(255, placeholder.Alpha);
+        Assert.NotEqual(0, placeholder.Red + placeholder.Green + placeholder.Blue);
     }
 
     [AvaloniaFact]

@@ -1,10 +1,34 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-14（PrismWave 2.3.0 开发版，`main`）
+更新于 2026-12-15（PrismWave 2.4.0，`main`）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
+## 2026-12-15 PrismWave 2.4.0 发布
+
+- **艺术家头像**　进入艺术家主页时复用已加载的照片路径和解码位图，并在照片显示期间移除首字母子元素，避免页面淡入时旧字母闪现或与照片叠加。照片缺失或无效时保留首字母回退。回归测试覆盖导航过渡、共享同一照片位图、父级半透明合成和无效照片。
+- **歌单封面**　歌单画廊及详情封面均套用 `CoverTiltPresenter`，自动取色封面和手动 2×2 拼接封面都支持随悬停位置倾斜、抬升、投影/反光变化及移出回弹。
+- **版本与发布**　项目与安装器版本更新为 2.4.0。详细发布说明见 `docs/releases/v2.4.0.md`。构建、安装器验证及远程 Release 状态以本节最终记录和 GitHub Release 为准。
+- **验证**　Windows x64 Release 构建成功，0 警告/0 错误；Core/WinUI 642/642、Avalonia 349/349 通过。最新安装包位于 `artifacts/release-v2.4.0/`；此目录属于生成物，不提交 Git。
+- **打包/安装器验证**　使用 `.\tools\build_installer.ps1 -Version 2.4.0`。隔离安装验证使用 `artifacts/release-v2.4.0/install-check`，完成后移除该临时安装；系统原有 `D:\PrismWave\` 安装不更改。
+- **同步记录**　Git 提交、`v2.4.0` 标签、GitHub Release 与安装包校验值需在全部步骤完成后回填。
+
+## 2026-12-15 专辑与艺术家封面物理悬停（main 开发版）
+
+- **效果**　专辑方形封面和艺术家圆形头像共用 `CoverTiltPresenter`：鼠标悬停时以中心为支点最多倾斜 10°，卡片放大约 5%，投影与反光随受力位置变化；移出后约 320 ms 回正并轻微回弹。固定感应面避免投影边缘反复触发移入/移出，保留点击、键盘焦点和右键菜单。
+- **布局**　`AlbumsPage`、`ArtistsPage` 的网格为投影边缘留出空间，按钮模板不再裁切封面。艺术家头像继续保持圆形裁切。长名称提示移到标题文字上，避免鼠标悬停时遮住封面。
+- **验证**　真实带图 Headless/Skia 走查覆盖专辑和艺术家各 1280、1440、1600、1920 宽度，侧栏展开/折叠共 16 种布局；模拟中心、四角、跨卡片切换、移出回弹和卡片复用。Avalonia 全量测试 344/344 通过。压缩动图和截图证据在 `artifacts/library-tilt-20261215/`，`Library-cover-tilt.webp` 为 660,548 字节。
+
 本文档帮助其他 AI 快速接手 `F:\Project\PrismWave` 开发（旧路径 `d:\Backup\Project\PrismWave_Next`、`c:\Project\PrismWave`）。项目主线为 **Avalonia 11 + Skia 跨平台音乐播放器**（由 WinUI 3 版本重写而来），服务层复用 `PrismWave.Core`。
+
+## 2026-12-14 我的歌单管理、拼接封面与详情转场
+
+- **歌单管理**　`PlaylistsPage` 的歌单卡片右键菜单与详情页右上角“更多操作”菜单新增「重命名歌单」「更改歌单封面」「删除歌单」。删除前有确认弹窗，只移除歌单条目，歌曲和音乐库文件不变。`UserPlaylistStore` 新增 `RenameAsync`、`DeleteAsync`、`SetCoverAsync`、`ResetCoverAsync`，写盘失败仍保持内存与原文件不变；读取失败时所有修改继续被阻止。
+- **封面**　`UserPlaylist.Cover` 为空时保持原有 `PlaylistArtwork` 自动取色设计（取第一首歌封面配色，按歌单 ID 固定构图）。用户在「更改歌单封面」中手动选择「拼接封面」后，从歌单中选 4 首不重复歌曲，按 2×2 拼接并缓存；少于 4 首时选项禁用且保存被 store 拒绝。选择器按曲目 Id/Path 持久化，移除所选歌曲导致拼接不足 4 首时自动清掉拼接封面并回到默认封面。旧版不含 `Cover` 字段的 `playlists.json` 继续兼容。
+- **转场**　`PlaylistsPage` 的画廊与详情改为 `AnimatedReveal` 相互切换（横向位移 + 淡入淡出），进入、返回和快速反向切换均可逆，并遵循页面动效开关；详情退出动画结束后才隐藏旧视图。详情页新增“更多操作”按钮。
+- **实现文件**　`Infrastructure/UserPlaylistStore.cs`、`Controls/Media/PlaylistArtwork.cs`、`Views/Library/PlaylistsPage.axaml(.cs)`、`Views/Library/Dialogs/PlaylistCoverDialog.axaml(.cs)`、`Core/ViewModels/Settings/SettingsText.cs`。
+- **验证**　Avalonia 测试 341/341（新增歌单改名/删除/封面校验、失败回滚、拼接渲染、菜单操作、3 首限制与进入退出动画测试），Core/WinUI 测试 642/642，合计 983 项通过；Avalonia 构建 0 警告 0 错误。未打包、未修改版本号或标签。
+- **待确认**　尚未进行真机鼠标走查（遵循 AGENTS 第 1 条）；建议在真实封面、在线封面、200% DPI 与浅色/深色主题下检查拼接封面缩略图与弹窗动效。
 
 ## 2026-12-14 PrismWave 2.3.0 开发版
 
@@ -231,17 +255,17 @@ Avalonia 首页保留「今日趋势」，原「全球热门」位置改为两�
 |------|------|
 | 工作目录 | `F:\Project\PrismWave`（当前 Codex 工作区；旧环境路径仍见下文） |
 | 主分支 | `main`（Avalonia 版，唯一开发分支） |
-| 开发版本 | `2.3.0`（仅源码，尚未发布） |
+| 开发版本 | `2.4.0`（2026-12-15 发布） |
 | 共享服务层 | `src/PrismWave.Core/`（Infrastructure / Models / Services / ViewModels，UI 无关） |
 | Avalonia UI | `src/PrismWave.Avalonia/`（Avalonia 11.3.12 + FluentAvalonia 2.5.1 + CommunityToolkit.Mvvm） |
 | WinUI 对照版 | `src/PrismWave.WinUI/`（旧版实现，保留作行为对照，不再新增功能） |
-| 测试工程 | 2026-12-14 Release 全量通过，Core/WinUI 642/642、Avalonia 333/333 |
+| 测试工程 | 2026-12-15 Release 全量通过，Core/WinUI 642/642、Avalonia 349/349 |
 | 播放后端 | `native/libmpv-winui/libmpv-2.dll`（完整解码版，支持 MPV 自动/WASAPI 共享/WASAPI 独占） |
 | DSD 播放 | `native/windows_dsd/bass.dll` + `bassdsd.dll` + `bassasio.dll` |
 | 推荐生成器 | 独立仓库 `shanbei2033/prismwave-hits`（schema 8 每日首页） |
 | 重写方案文档 | `docs/superpowers/specs/2026-10-09-avalonia-crossplatform-ui-rewrite.md` |
 | QA 记录 | `docs/qa/2026-10-10-avalonia-ui-test-findings.md` |
-| GitHub Release | [`v2.2.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.2.0)（标签指向 `2cb5e4c`） |
+| GitHub Release | [`v2.4.0`](https://github.com/shanbei2033/PrismWave/releases/tag/v2.4.0) |
 
 Avalonia 重写 Phase 0-7 已全部完成（最终代码提交 `7d62c82` 及其后的实测修复），具备完整本地曲库、在线搜索/播放、歌词舞台、HITS 电台、收藏管理和设置功能。最新回归结果见上表。下文各轮测试数量仅代表对应日期的结果。
 
@@ -314,7 +338,7 @@ dotnet run --project src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
 
-如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号。本次 2.3.0 源码同步未执行打包。
+如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号；当前安装器版本为 2.4.0。
 
 **历史记录**　v2.0.0 的 2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
 

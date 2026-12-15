@@ -1,0 +1,72 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:media="using:PrismWave.Avalonia.Controls.Media"
+             x:Class="PrismWave.Avalonia.Views.Library.Dialogs.PlaylistCoverDialog">
+  <Grid Width="500" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="14">
+    <StackPanel Orientation="Horizontal" Spacing="20">
+      <RadioButton x:Name="DefaultOption" GroupName="PlaylistCoverMode" Checked="Mode_Changed"
+                   Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.DefaultPlaylistCover}" />
+      <RadioButton x:Name="CollageOption" GroupName="PlaylistCoverMode" Checked="Mode_Changed"
+                   Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.CollagePlaylistCover}" />
+    </StackPanel>
+
+    <TextBlock Grid.Row="1" x:Name="LimitHint" Classes="caption" TextWrapping="Wrap"
+               Foreground="{StaticResource PrismTextSecondaryBrush}" IsVisible="False" />
+
+    <Grid Grid.Row="2" ColumnDefinitions="132,*" ColumnSpacing="16">
+      <Border Width="132" Height="132" CornerRadius="9" Background="{StaticResource PrismSurfaceStrongBrush}" ClipToBounds="True">
+        <Grid>
+          <media:PlaylistArtwork x:Name="AutoPreview" />
+          <Grid x:Name="CollagePreview" RowDefinitions="*,*" ColumnDefinitions="*,*" RowSpacing="4" ColumnSpacing="4" IsVisible="False">
+            <Border CornerRadius="6" Background="{StaticResource PrismSurfaceElevatedBrush}" />
+            <Border Grid.Column="1" CornerRadius="6" Background="{StaticResource PrismSurfaceElevatedBrush}" />
+            <Border Grid.Row="1" CornerRadius="6" Background="{StaticResource PrismSurfaceElevatedBrush}" />
+            <Border Grid.Row="1" Grid.Column="1" CornerRadius="6" Background="{StaticResource PrismSurfaceElevatedBrush}" />
+            <media:StableCoverImage x:Name="Slot0" CornerRadius="6" Stretch="UniformToFill" DecodeMaxEdge="168" IsHitTestVisible="False" />
+            <media:StableCoverImage x:Name="Slot1" Grid.Column="1" CornerRadius="6" Stretch="UniformToFill" DecodeMaxEdge="168" IsHitTestVisible="False" />
+            <media:StableCoverImage x:Name="Slot2" Grid.Row="1" CornerRadius="6" Stretch="UniformToFill" DecodeMaxEdge="168" IsHitTestVisible="False" />
+            <media:StableCoverImage x:Name="Slot3" Grid.Row="1" Grid.Column="1" CornerRadius="6" Stretch="UniformToFill" DecodeMaxEdge="168" IsHitTestVisible="False" />
+          </Grid>
+        </Grid>
+      </Border>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+        <TextBlock x:Name="ModeHint" TextWrapping="Wrap" />
+        <TextBlock x:Name="SelectionHint" Classes="caption" TextWrapping="Wrap" />
+      </StackPanel>
+    </Grid>
+
+    <ScrollViewer Grid.Row="3" x:Name="CollageList" Height="320" HorizontalScrollBarVisibility="Disabled" IsVisible="False">
+      <fa:ItemsRepeater x:Name="TrackChoices">
+        <fa:ItemsRepeater.Layout>
+          <fa:StackLayout Spacing="2" />
+        </fa:ItemsRepeater.Layout>
+        <fa:ItemsRepeater.ItemTemplate>
+          <DataTemplate>
+            <Button Classes="flat" Tag="{Binding}" Click="Choice_Click" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch" Padding="0" MinHeight="48">
+              <Grid>
+                <Border CornerRadius="8" Background="{StaticResource PrismSelectionBrush}" IsVisible="{Binding IsSelected}" />
+                <Grid ColumnDefinitions="22,40,*" ColumnSpacing="10" Margin="6,4">
+                  <Border Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center"
+                          Background="{StaticResource PrismSurfaceStrongBrush}"
+                          BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="1.5">
+                    <Path Data="M3 9 L7 13 L15 5" Stroke="{StaticResource PrismTextPrimaryBrush}" StrokeThickness="2"
+                          StrokeLineCap="Round" StrokeJoin="Round" Width="12" Height="10" Stretch="Uniform"
+                          IsVisible="{Binding IsSelected}" />
+                  </Border>
+                  <Border Grid.Column="1" Width="40" Height="40" CornerRadius="7" Background="{StaticResource PrismSurfaceStrongBrush}">
+                    <media:StableCoverImage SourcePath="{Binding CoverPath}" Stretch="UniformToFill" CornerRadius="7" DecodeMaxEdge="96" />
+                  </Border>
+                  <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Artist}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Grid>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </fa:ItemsRepeater.ItemTemplate>
+      </fa:ItemsRepeater>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -8,22 +9,22 @@ using SkiaSharp;
 
 namespace PrismWave.Avalonia.Controls.Media;
 
-public sealed class ArtistPortrait : Panel
+public sealed class ArtistPortrait : Border
 {
     public static readonly StyledProperty<ArtistModel?> ArtistProperty = AvaloniaProperty.Register<ArtistPortrait, ArtistModel?>(nameof(Artist));
     public ArtistModel? Artist { get => GetValue(ArtistProperty); set => SetValue(ArtistProperty, value); }
-    private readonly StableCoverImage _image = new() { CornerRadius = 1000, DecodeMaxEdge = 360 };
+    private const int DecodeMaxEdge = 360;
+    // The card and detail share an ArtistModel. Keep only the last path, never an extra bitmap.
+    private static readonly ConditionalWeakTable<ArtistModel, string> PhotoPaths = new();
     private readonly TextBlock _letter = new() { FontWeight = FontWeight.SemiBold,
         HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center };
-    private readonly Border _fallback = new() { CornerRadius = new CornerRadius(1000) };
+    private string? _displayedName;
     private ArtistPhotoService? _service;
     private CancellationTokenSource? _pending;
 
     public ArtistPortrait()
     {
-        _fallback.Child = _letter;
-        Children.Add(_fallback);
-        Children.Add(_image);
+        CornerRadius = new CornerRadius(1000);
         AttachedToVisualTree += (_, _) =>
         {
             _service = App.Services.ArtistPhotos;
@@ -36,7 +37,7 @@ public sealed class ArtistPortrait : Panel
             if (_service != null) _service.Changed -= OnChanged;
             App.Services.SettingsService.SettingsChanged -= OnSettingsChanged;
             _service = null;
-            StopLoading();
+            Refresh();
         };
     }
 
@@ -57,23 +58,56 @@ public sealed class ArtistPortrait : Panel
     private async void Refresh()
     {
         StopLoading();
-        _image.SourcePath = null;
         var service = _service;
-        if (Artist is not { } artist || service == null) return;
+        if (Artist is not { } artist || service == null)
+        {
+            _displayedName = null;
+            Background = null;
+            Child = null;
+            return;
+        }
         _online = service.Online;
         _letter.Text = artist.Initial;
         _letter.FontSize = Math.Clamp(Width * .34, 14, 54);
         var hue = artist.Name.Aggregate(0, (seed, c) => (seed * 31 + c) % 360);
-        _fallback.Background = new SolidColorBrush(new HslColor(1, hue, .32, .31).ToRgb());
+        var color = new SolidColorBrush(new HslColor(1, hue, .32, .31).ToRgb());
+        if (_displayedName != artist.Name)
+        {
+            _displayedName = artist.Name;
+            Child = null;
+            Background = PhotoPaths.TryGetValue(artist, out var previous)
+                && CoverBitmapCache.TryGet(previous, DecodeMaxEdge, out var cached) && cached != null
+                ? new ImageBrush(cached) { Stretch = Stretch.UniformToFill }
+                : color;
+        }
         _pending = new CancellationTokenSource();
         var token = _pending.Token;
         try
         {
             var path = await Task.Run(() => service.ResolveAsync(artist.Name, DownloadAsync, token), token);
-            if (!token.IsCancellationRequested) _image.SourcePath = path;
+            if (token.IsCancellationRequested) return;
+            if (path != null)
+            {
+                var bitmap = await CoverBitmapCache.GetOrLoadAsync(path, DecodeMaxEdge,
+                    () => StableCoverImage.ReadBitmapAsync(path, DecodeMaxEdge), token);
+                if (token.IsCancellationRequested) return;
+                if (bitmap != null)
+                {
+                    PhotoPaths.AddOrUpdate(artist, path);
+                    // A page fade can expose even a fully covered child. Never draw both layers.
+                    Child = null;
+                    if (Background is not ImageBrush brush || brush.Source != bitmap)
+                        Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+                    return;
+                }
+            }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception error) { PrismWave_WinUI.Infrastructure.StartupLog.Write("artist.photo.unavailable", error); }
+        if (token.IsCancellationRequested) return;
+        PhotoPaths.Remove(artist);
+        Background = color;
+        Child = _letter;
     }
 
     internal static async Task<byte[]> DownloadAsync(string url, CancellationToken token)

@@ -8,6 +8,10 @@ namespace PrismWave.Avalonia.Controls.Media;
 
 public sealed partial class CoverTiltPresenter : Panel
 {
+    public Control? Artwork { get => ArtworkHost.Child; set => ArtworkHost.Child = value; }
+    public CornerRadius CornerRadius { get => Plate.CornerRadius; set => Plate.CornerRadius = Glare.CornerRadius = value; }
+    public bool LiftOnHover { get; set; }
+
     private readonly CoverTiltMotion _motion = new();
     private readonly MatrixTransform _projection = new();
     private readonly LinearGradientBrush _reflection = new()
@@ -20,6 +24,7 @@ public sealed partial class CoverTiltPresenter : Panel
     };
     private Vector _target;
     private bool _releasing;
+    private double TargetLift => LiftOnHover && !_releasing ? 1 : 0;
     private Action<TimeSpan>? _activeFrame;
     internal Action<Action<TimeSpan>>? AnimationFrameSchedulerOverride { get; set; }
 
@@ -28,6 +33,11 @@ public sealed partial class CoverTiltPresenter : Panel
         InitializeComponent();
         Plate.RenderTransform = _projection;
         Glare.Background = _reflection;
+        // ItemsRepeater can rebind a still-attached card to a different album or artist.
+        DataContextChanged += (_, _) =>
+        {
+            if (LiftOnHover && (_activeFrame != null || _motion.Lift != 0)) Reset();
+        };
         AttachedToVisualTree += (_, _) => MotionPreferences.Changed += MotionChanged;
         DetachedFromVisualTree += (_, _) =>
         {
@@ -69,7 +79,8 @@ public sealed partial class CoverTiltPresenter : Panel
         if (!MotionPreferences.AnimationsEnabled || !IsEffectivelyVisible) return;
         _target = target;
         _releasing = releasing;
-        if (_activeFrame is not null || target == _motion.Position || TopLevel.GetTopLevel(this) is not { } top) return;
+        if (_activeFrame is not null || (target == _motion.Position && TargetLift == _motion.Lift)
+            || TopLevel.GetTopLevel(this) is not { } top) return;
 
         TimeSpan? previous = null;
         Action<Action<TimeSpan>> schedule = AnimationFrameSchedulerOverride ?? top.RequestAnimationFrame;
@@ -83,7 +94,7 @@ public sealed partial class CoverTiltPresenter : Panel
             }
             var seconds = previous is { } last ? Math.Clamp((timestamp - last).TotalSeconds, 0, 1d / 30) : 1d / 120;
             previous = timestamp;
-            var moving = _motion.Advance(_target, _releasing, seconds);
+            var moving = _motion.Advance(_target, _releasing, seconds, TargetLift);
             ApplyPose();
             if (moving) schedule(_activeFrame);
             else _activeFrame = null;
@@ -95,25 +106,31 @@ public sealed partial class CoverTiltPresenter : Panel
     private void ApplyPose()
     {
         var tilt = _motion.Position;
-        _projection.Matrix = CoverTiltMotion.Project(tilt, Bounds.Size);
+        var scale = 1 + 0.05 * _motion.Lift;
+        _projection.Matrix = CoverTiltMotion.Project(tilt, Bounds.Size) * Matrix.CreateScale(scale, scale);
+        var lift = Math.Clamp(_motion.Lift, 0, 1);
         var strength = Math.Min(1, tilt.Length);
-        Glare.Opacity = 0.08 * strength;
-        if (strength == 0)
+        Glare.Opacity = (LiftOnHover ? 0.13 : 0.08) * strength;
+        if (strength == 0 && lift == 0)
         {
             Plate.BoxShadow = default;
             return;
         }
 
         // Cast the shadow toward the lifted side. The highlight tracks the same edge.
-        var direction = tilt / tilt.Length;
-        _reflection.StartPoint = new RelativePoint(0.5 - direction.X / 2, 0.5 - direction.Y / 2, RelativeUnit.Relative);
-        _reflection.EndPoint = new RelativePoint(0.5 + direction.X / 2, 0.5 + direction.Y / 2, RelativeUnit.Relative);
+        var direction = strength > 0 ? tilt / tilt.Length : default;
+        if (strength > 0)
+        {
+            _reflection.StartPoint = new RelativePoint(0.5 - direction.X / 2, 0.5 - direction.Y / 2, RelativeUnit.Relative);
+            _reflection.EndPoint = new RelativePoint(0.5 + direction.X / 2, 0.5 + direction.Y / 2, RelativeUnit.Relative);
+        }
+        var offset = (LiftOnHover ? 6 : 12) * strength;
         Plate.BoxShadow = new BoxShadows(new BoxShadow
         {
-            OffsetX = -12 * direction.X * strength,
-            OffsetY = -12 * direction.Y * strength,
-            Blur = 24,
-            Color = Color.FromArgb((byte)(90 * strength), 0, 0, 0)
+            OffsetX = -offset * direction.X,
+            OffsetY = 4 * lift - offset * direction.Y,
+            Blur = LiftOnHover ? 14 : 24,
+            Color = Color.FromArgb((byte)(LiftOnHover ? 78 * lift + 55 * strength : 90 * strength), 0, 0, 0)
         });
     }
 }

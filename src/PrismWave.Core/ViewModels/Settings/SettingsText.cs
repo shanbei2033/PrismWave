@@ -157,6 +157,16 @@ public sealed partial class SettingsText
     public string RenameAlbum => T("重命名专辑", "重新命名專輯", "Rename album");
     public string ArtistPhoto => T("更换艺术家照片", "更換藝人照片", "Change artist photo");
     public string SearchPlaylists => T("搜索歌单", "搜尋歌單", "Search playlists");
+    public string RenamePlaylist => T("重命名歌单", "重新命名歌單", "Rename playlist");
+    public string ChangePlaylistCover => T("更改歌单封面", "變更歌單封面", "Change playlist cover");
+    public string DeletePlaylist => T("删除歌单", "刪除歌單", "Delete playlist");
+    public string DefaultPlaylistCover => T("默认封面", "預設封面", "Default cover");
+    public string CollagePlaylistCover => T("拼接封面", "拼接封面", "Collage cover");
+    public string PlaylistCoverAutoHint => T("按第一首歌的封面取色自动生成。", "依第一首歌的封面取色自動產生。", "Generated from the first song’s cover colours.");
+    public string PlaylistCoverCollageHint => T("从歌单中选择 4 首歌，按 2×2 拼接。", "從歌單中選擇 4 首歌，按 2×2 拼接。", "Choose 4 songs from the playlist for a 2×2 collage.");
+    public string PlaylistCoverRequiresFour => T("歌单至少需要 4 首歌才能使用拼接封面。", "歌單至少需要 4 首歌才能使用拼接封面。", "A playlist needs at least 4 songs for a collage cover.");
+    public string PlaylistCoverRemaining(int count) => T($"还需选择 {count} 首歌", $"還需選擇 {count} 首歌", $"{count} more to select");
+    public string PlaylistCoverReady => T("已选择 4 首歌", "已選擇 4 首歌", "4 songs selected");
     public string LocalMusic => T("本地音乐", "本機音樂", "Local music");
     public string SongCountUnit => T("首歌曲", "首歌曲", "songs");
     public string FolderCountUnit => T("个文件夹", "個資料夾", "folders");

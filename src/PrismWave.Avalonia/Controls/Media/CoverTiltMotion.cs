@@ -6,10 +6,11 @@ namespace PrismWave.Avalonia.Controls.Media;
 internal sealed class CoverTiltMotion
 {
     private const double MaxAngle = 10 * Math.PI / 180;
-    private Vector _velocity;
+    private double _velocityX, _velocityY, _liftVelocity;
     private double _releaseTime;
 
     internal Vector Position { get; private set; }
+    internal double Lift { get; private set; }
 
     internal static Vector PressureAt(Point point, Size size)
     {
@@ -38,32 +39,43 @@ internal sealed class CoverTiltMotion
     }
 
     // Exact damped spring step. Preserve velocity when the pointer changes direction.
-    internal bool Advance(Vector target, bool releasing, double seconds)
+    internal bool Advance(Vector target, bool releasing, double seconds, double targetLift = 0)
     {
         _releaseTime = releasing ? _releaseTime + seconds : 0;
-        var offset = Position - target;
         var decay = releasing ? 18.5 : 32;
         var attenuation = Math.Exp(-decay * seconds);
-        var speed = _velocity + decay * offset;
         // Critical damping follows the mouse. Release peaks at ~5% after 160 ms.
         const double frequency = Math.PI / 0.16;
         var cos = releasing ? Math.Cos(frequency * seconds) : 1;
         var sin = releasing ? Math.Sin(frequency * seconds) / frequency : seconds;
-        var next = (offset * cos + speed * sin) * attenuation;
-        _velocity = (speed * cos - offset * (releasing ? frequency * frequency * sin : 0)) * attenuation - decay * next;
-        if (_releaseTime >= 0.32 || (next.Length < 0.0005 && _velocity.Length < 0.02))
+        double Step(double offset, ref double velocity)
+        {
+            var speed = velocity + decay * offset;
+            var next = (offset * cos + speed * sin) * attenuation;
+            velocity = (speed * cos - offset * (releasing ? frequency * frequency * sin : 0)) * attenuation - decay * next;
+            return next;
+        }
+
+        // Lift follows the same spring independently, even when the pointer is dead center.
+        var next = new Vector(Step(Position.X - target.X, ref _velocityX), Step(Position.Y - target.Y, ref _velocityY));
+        var lift = Step(Lift - targetLift, ref _liftVelocity);
+        if (_releaseTime >= 0.32 || (next.Length < 0.0005 && new Vector(_velocityX, _velocityY).Length < 0.02
+            && Math.Abs(lift) < 0.0005 && Math.Abs(_liftVelocity) < 0.02))
         {
             Reset();
             Position = target;
+            Lift = targetLift;
             return false;
         }
         Position = target + next;
+        Lift = targetLift + lift;
         return true;
     }
 
     internal void Reset()
     {
         _releaseTime = 0;
-        _velocity = Position = default;
+        _velocityX = _velocityY = _liftVelocity = Lift = 0;
+        Position = default;
     }
 }

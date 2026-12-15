@@ -173,7 +173,10 @@ public sealed class UserPlaylistStoreTests
         [
             () => store.CreateAsync("禁止覆盖", track),
             () => store.AddAsync("nonexistent", track),
-            () => store.RemoveAsync("nonexistent", track)
+            () => store.RemoveAsync("nonexistent", track),
+            () => store.RenameAsync("nonexistent", "禁止覆盖"),
+            () => store.DeleteAsync("nonexistent"),
+            () => store.SetCoverAsync("nonexistent", null)
         ];
         foreach (var mutate in mutations)
         {
@@ -286,6 +289,115 @@ public sealed class UserPlaylistStoreTests
         Assert.Contains("此歌单已不存在", removeError.Message);
         Assert.Equal(originalBytes, await File.ReadAllBytesAsync(directory.PlaylistsPath));
         Assert.Single(store.Playlists);
+    }
+
+    [Fact]
+    public async Task RenameAndDeletePersistWithoutTouchingSourceAudio()
+    {
+        using var directory = new TemporaryDirectory();
+        var sourcePath = Path.Combine(directory.Root, "source.flac");
+        await File.WriteAllTextAsync(sourcePath, "source audio");
+        var track = Track("local-1", sourcePath, "本地歌曲");
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var first = await store.CreateAsync("旧名称", track);
+        var second = await store.CreateAsync("保留的歌单", track);
+
+        var renamed = await store.RenameAsync(first.Id, "  新名称  ");
+        Assert.Equal("新名称", renamed.Name);
+        Assert.Same(renamed, store.Playlists[0]);
+        Assert.Equal(new[] { "新名称", "保留的歌单" },
+            new UserPlaylistStore(directory.PlaylistsPath).Playlists.Select(p => p.Name));
+
+        await store.DeleteAsync(first.Id);
+        Assert.Equal(second.Id, Assert.Single(store.Playlists).Id);
+        Assert.Equal(second.Id, Assert.Single(new UserPlaylistStore(directory.PlaylistsPath).Playlists).Id);
+        Assert.Equal("source audio", await File.ReadAllTextAsync(sourcePath));
+
+        var savedBytes = await File.ReadAllBytesAsync(directory.PlaylistsPath);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RenameAsync(second.Id, " \t "));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.DeleteAsync(first.Id));
+        Assert.Equal(savedBytes, await File.ReadAllBytesAsync(directory.PlaylistsPath));
+        Assert.Equal(second.Id, Assert.Single(store.Playlists).Id);
+    }
+
+    [Fact]
+    public async Task CollageCoverRequiresFourDistinctSongsFromThePlaylistAndPersists()
+    {
+        using var directory = new TemporaryDirectory();
+        var tracks = Enumerable.Range(0, 5).Select(i => Track($"id{i}", $"song{i}.flac", $"歌曲{i}")).ToArray();
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var playlist = await store.CreateAsync("拼接封面", tracks[0]);
+        foreach (var track in tracks.Skip(1)) await store.AddAsync(playlist.Id, track);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.SetCoverAsync(playlist.Id, tracks.Take(3).ToArray()));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.SetCoverAsync(playlist.Id, new[] { tracks[0], tracks[0], tracks[1], tracks[2] }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.SetCoverAsync(playlist.Id, new[] { tracks[0], tracks[1], tracks[2], Track("other", "other.flac") }));
+        Assert.Null(store.Playlists[0].Cover);
+
+        var chosen = new[] { tracks[4], tracks[1], tracks[3], tracks[0] };
+        var updated = await store.SetCoverAsync(playlist.Id, chosen);
+        Assert.Equal(chosen.Select(t => t.Id), updated.CollageTracks.Select(t => t.Id));
+        var reloaded = new UserPlaylistStore(directory.PlaylistsPath);
+        Assert.Equal(chosen.Select(t => t.Id), reloaded.Playlists[0].CollageTracks.Select(t => t.Id));
+
+        await reloaded.ResetCoverAsync(playlist.Id);
+        Assert.Null(new UserPlaylistStore(directory.PlaylistsPath).Playlists[0].Cover);
+
+        var small = await reloaded.CreateAsync("只有三首", tracks[0]);
+        await reloaded.AddAsync(small.Id, tracks[1]);
+        await reloaded.AddAsync(small.Id, tracks[2]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reloaded.SetCoverAsync(small.Id, tracks.Take(4).ToArray()));
+        Assert.Null(reloaded.Playlists.First(p => p.Id == small.Id).Cover);
+    }
+
+    [Fact]
+    public async Task RemovingAChosenSongClearsOnlyTheCollageCover()
+    {
+        using var directory = new TemporaryDirectory();
+        var tracks = Enumerable.Range(0, 5).Select(i => Track($"id{i}", $"song{i}.flac", $"歌曲{i}")).ToArray();
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var playlist = await store.CreateAsync("拼接", tracks[0]);
+        foreach (var track in tracks.Skip(1)) await store.AddAsync(playlist.Id, track);
+        await store.SetCoverAsync(playlist.Id, tracks.Take(4).ToArray());
+
+        await store.RemoveAsync(playlist.Id, tracks[4]);
+        Assert.NotNull(store.Playlists[0].Cover);
+        Assert.Equal(tracks.Take(4).Select(t => t.Id), store.Playlists[0].CollageTracks.Select(t => t.Id));
+
+        await store.RemoveAsync(playlist.Id, tracks[2]);
+        Assert.Null(store.Playlists[0].Cover);
+        Assert.Empty(store.Playlists[0].CollageTracks);
+        Assert.Null(new UserPlaylistStore(directory.PlaylistsPath).Playlists[0].Cover);
+        Assert.Equal(3, store.Playlists[0].Tracks.Count);
+    }
+
+    [Fact]
+    public async Task FailedCoverSaveKeepsMemoryAndOriginalFileAndAllowsRetry()
+    {
+        using var directory = new TemporaryDirectory();
+        var tracks = Enumerable.Range(0, 4).Select(i => Track($"id{i}", $"song{i}.flac", $"歌曲{i}")).ToArray();
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var playlist = await store.CreateAsync("原始封面", tracks[0]);
+        foreach (var track in tracks.Skip(1)) await store.AddAsync(playlist.Id, track);
+        var originalBytes = await File.ReadAllBytesAsync(directory.PlaylistsPath);
+        var retainedPath = Path.Combine(directory.Root, "original-playlists.json");
+        File.Move(directory.PlaylistsPath, retainedPath);
+        Directory.CreateDirectory(directory.PlaylistsPath);
+
+        var error = await Record.ExceptionAsync(() => store.SetCoverAsync(playlist.Id, tracks));
+        Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString() ?? "保存应当失败。");
+        Assert.Null(store.Playlists[0].Cover);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(retainedPath));
+        Assert.Empty(Directory.EnumerateFiles(directory.Root, "*.tmp", SearchOption.AllDirectories));
+
+        Directory.Delete(directory.PlaylistsPath);
+        File.Move(retainedPath, directory.PlaylistsPath);
+        await store.SetCoverAsync(playlist.Id, tracks);
+        Assert.Equal(tracks.Select(t => t.Id), store.Playlists[0].CollageTracks.Select(t => t.Id));
     }
 
     private static TrackModel Track(string id, string path, string title = "歌曲") =>

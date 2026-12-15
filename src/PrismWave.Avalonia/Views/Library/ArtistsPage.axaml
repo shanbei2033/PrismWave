@@ -17,16 +17,16 @@
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Grid Grid.Row="2">
-      <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <fa:ItemsRepeater x:Name="ArtistsRepeater" ItemsSource="{Binding FilteredArtists}">
+      <ScrollViewer Margin="-16,-12,-16,0" HorizontalScrollBarVisibility="Disabled">
+        <fa:ItemsRepeater x:Name="ArtistsRepeater" Margin="16,12,16,0" ItemsSource="{Binding FilteredArtists}">
           <fa:ItemsRepeater.Layout>
             <fa:UniformGridLayout MinItemWidth="168" MinItemHeight="216" MinColumnSpacing="14" MinRowSpacing="18" />
           </fa:ItemsRepeater.Layout>
           <fa:ItemsRepeater.ItemTemplate>
             <DataTemplate>
-              <Button Width="168" Height="216" Classes="flat artistCard" Padding="0" Tag="{Binding}" Cursor="Hand"
+              <Button Width="168" Height="216" Classes="flat coverCard artistCard" Background="Transparent" Padding="0" Tag="{Binding}" Cursor="Hand"
                       HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Click="Artist_Click"
-                      ToolTip.Tip="{Binding Name}" AutomationProperties.Name="{Binding Name}">
+                      AutomationProperties.Name="{Binding Name}">
                 <Button.ContextFlyout>
                   <fa:FAMenuFlyout>
                     <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" Tag="{Binding}" Click="Play_Click" />
@@ -34,8 +34,12 @@
                   </fa:FAMenuFlyout>
                 </Button.ContextFlyout>
                 <Grid RowDefinitions="158,Auto,*" RowSpacing="7">
-                  <media:ArtistPortrait Artist="{Binding}" Width="158" Height="158" />
-                  <TextBlock Grid.Row="1" Text="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                  <media:CoverTiltPresenter Width="158" Height="158" CornerRadius="79" LiftOnHover="True">
+                    <media:CoverTiltPresenter.Artwork>
+                      <media:ArtistPortrait Artist="{Binding}" Width="158" Height="158" />
+                    </media:CoverTiltPresenter.Artwork>
+                  </media:CoverTiltPresenter>
+                  <TextBlock Grid.Row="1" Text="{Binding Name}" ToolTip.Tip="{Binding Name}" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
                   <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <TextBlock Classes="caption" Text="{Binding TrackCount}" />
                     <TextBlock Classes="caption" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" />

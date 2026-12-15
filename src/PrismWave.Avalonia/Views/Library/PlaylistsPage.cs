@@ -2,7 +2,11 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using FluentAvalonia.UI.Controls;
+using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Infrastructure;
+using PrismWave.Avalonia.Views.Library.Dialogs;
 using PrismWave_WinUI.Models;
 
 namespace PrismWave.Avalonia.Views.Library;
@@ -16,6 +20,7 @@ public sealed partial class PlaylistsPage : UserControl
     public PlaylistsPage()
     {
         InitializeComponent();
+        Detail.IsVisible = false;
         Tracks.Bind(PlaybackRowSelection.CurrentIdProperty, new Binding("CurrentTrack.Id") { Source = App.Services.Playback });
         Tracks.Bind(PlaybackRowSelection.CurrentPathProperty, new Binding("CurrentTrack.Path") { Source = App.Services.Playback });
         TrackListInteraction.Attach(Tracks, item => {
@@ -116,15 +121,134 @@ public sealed partial class PlaylistsPage : UserControl
     private void ShowPlaylist(UserPlaylist? selected)
     {
         _selectedId = selected?.Id;
-        Gallery.IsVisible = selected is null;
-        Detail.IsVisible = selected != null;
         DetailArtwork.Playlist = selected;
         Tracks.ItemsSource = selected?.Tracks;
-        if (selected is null) return;
-        PlaylistTitle.Text = selected.Name;
-        TrackCount.Text = $"{selected.Tracks.Count} {UiText.Instance.Text.SongCountUnit}";
-        PlayAll.IsEnabled = Tracks.IsVisible = selected.Tracks.Count > 0;
-        EmptyDetail.IsVisible = !Tracks.IsVisible;
+        if (selected is not null)
+        {
+            Detail.IsVisible = true;
+            PlaylistTitle.Text = selected.Name;
+            TrackCount.Text = $"{selected.Tracks.Count} {UiText.Instance.Text.SongCountUnit}";
+            PlayAll.IsEnabled = Tracks.IsVisible = selected.Tracks.Count > 0;
+            EmptyDetail.IsVisible = !Tracks.IsVisible;
+        }
+        var entersDetail = selected is not null;
+        if (!entersDetail) Gallery.IsVisible = true;
+        DetailReveal.IsExpanded = entersDetail;
+        GalleryReveal.IsExpanded = !entersDetail;
+        if (entersDetail)
+            _ = HideOutgoingAsync(Gallery, GalleryReveal.TransitionTask, () => _selectedId == selected!.Id);
+        else
+            _ = HideOutgoingAsync(Detail, DetailReveal.TransitionTask, () => _selectedId is null);
+    }
+
+    private static async Task HideOutgoingAsync(Control view, Task transition, Func<bool> stillCurrent)
+    {
+        await transition;
+        if (stillCurrent()) view.IsVisible = false;
+    }
+
+    private UserPlaylist? SelectedPlaylist() =>
+        _items.FirstOrDefault(p => p.Id == _selectedId) ?? _store.Playlists.FirstOrDefault(p => p.Id == _selectedId);
+
+    private async void RenamePlaylist_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is UserPlaylist playlist) await RenamePlaylistAsync(playlist);
+    }
+
+    private async void ChangeCover_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is UserPlaylist playlist) await ChangeCoverAsync(playlist);
+    }
+
+    private async void DeletePlaylist_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is UserPlaylist playlist) await DeletePlaylistAsync(playlist);
+    }
+
+    private async void RenameSelected_Click(object? sender, RoutedEventArgs e) =>
+        await RenamePlaylistAsync(SelectedPlaylist());
+
+    private async void ChangeSelectedCover_Click(object? sender, RoutedEventArgs e) =>
+        await ChangeCoverAsync(SelectedPlaylist());
+
+    private async void DeleteSelected_Click(object? sender, RoutedEventArgs e) =>
+        await DeletePlaylistAsync(SelectedPlaylist());
+
+    private async Task RenamePlaylistAsync(UserPlaylist? playlist)
+    {
+        if (playlist is null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var input = new TextBox
+        {
+            Text = playlist.Name, MaxLength = 80, MinWidth = 300, Watermark = "歌单名称"
+        };
+        var dialog = new ContentDialog
+        {
+            Title = UiText.Instance.Text.RenamePlaylist,
+            Content = input,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            IsPrimaryButtonEnabled = false,
+            DefaultButton = ContentDialogButton.Primary
+        };
+        void RefreshButton() => dialog.IsPrimaryButtonEnabled =
+            !string.IsNullOrWhiteSpace(input.Text) && input.Text.Trim() != playlist.Name;
+        input.TextChanged += (_, _) => RefreshButton();
+        RefreshButton();
+        dialog.Opened += (_, _) => { input.Focus(); input.SelectAll(); };
+        if (await dialog.ShowAsync(owner) != ContentDialogResult.Primary) return;
+        try
+        {
+            await _store.RenameAsync(playlist.Id, input.Text!.Trim());
+            ShowStatus(null);
+        }
+        catch (Exception error)
+        {
+            ShowStatus($"重命名歌单失败：{error.Message}");
+        }
+    }
+
+    private async Task ChangeCoverAsync(UserPlaylist? playlist)
+    {
+        if (playlist is null) return;
+        var choice = await PlaylistCoverDialog.ShowAsync(this, playlist);
+        if (choice is null) return;
+        try
+        {
+            await _store.SetCoverAsync(playlist.Id, choice.UseCollage ? choice.Tracks : null);
+            ShowStatus(null);
+        }
+        catch (Exception error)
+        {
+            ShowStatus($"更新歌单封面失败：{error.Message}");
+        }
+    }
+
+    private async Task DeletePlaylistAsync(UserPlaylist? playlist)
+    {
+        if (playlist is null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var confirm = new ContentDialog
+        {
+            Title = UiText.Instance.Text.DeletePlaylist,
+            Content = new TextBlock
+            {
+                Text = $"确定删除歌单「{playlist.Name}」吗？\n歌单中的歌曲和音乐库文件不会被删除。",
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 380
+            },
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await confirm.ShowAsync(owner) != ContentDialogResult.Primary) return;
+        try
+        {
+            await _store.DeleteAsync(playlist.Id);
+            ShowStatus(null);
+        }
+        catch (Exception error)
+        {
+            ShowStatus($"删除歌单失败：{error.Message}");
+        }
     }
 
     private void PlayAll_Click(object? sender, RoutedEventArgs e)

@@ -164,7 +164,7 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
-    public void AssemblyVersionIsTwoPointThree() => Assert.Equal("2.3.0", ApplicationVersion.Current);
+    public void AssemblyVersionIsTwoPointFour() => Assert.Equal("2.4.0", ApplicationVersion.Current);
 
     private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK)
     { Content = new StringContent(json, Encoding.UTF8, "application/json") };

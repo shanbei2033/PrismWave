@@ -17,8 +17,8 @@
         Text="{Binding SearchQuery, Mode=TwoWay}" />
 
     <Grid Grid.Row="2">
-      <ScrollViewer>
-        <fa:ItemsRepeater x:Name="AlbumsRepeater" ItemsSource="{Binding FilteredAlbums}">
+      <ScrollViewer Margin="-16,-12,-16,0" HorizontalScrollBarVisibility="Disabled">
+        <fa:ItemsRepeater x:Name="AlbumsRepeater" Margin="16,12,16,0" ItemsSource="{Binding FilteredAlbums}">
           <fa:ItemsRepeater.Layout>
             <fa:UniformGridLayout
                 MinItemWidth="168"
@@ -29,7 +29,7 @@
           <fa:ItemsRepeater.ItemTemplate>
             <DataTemplate>
               <Button
-                  Classes="flat albumCard"
+                  Classes="flat coverCard albumCard"
                   Width="168"
                   Height="216"
                   Padding="0"
@@ -38,10 +38,8 @@
                   CornerRadius="8"
                   HorizontalContentAlignment="Stretch"
                   VerticalContentAlignment="Stretch"
-                  ClipToBounds="True"
                   Cursor="Hand"
                   Tag="{Binding}"
-                  ToolTip.Tip="{Binding Title}"
                   AutomationProperties.Name="{Binding Title}"
                   Click="Album_Click">
                 <Button.ContextFlyout>
@@ -54,14 +52,17 @@
                     <fa:MenuFlyoutItem Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.RenameAlbum}" Tag="{Binding}" Click="RenameAlbum_Click" />
                   </fa:FAMenuFlyout>
                 </Button.ContextFlyout>
-                <Grid RowDefinitions="158,Auto,*" RowSpacing="7" ClipToBounds="True">
-                  <Border CornerRadius="8" Background="{StaticResource PrismSurfaceStrongBrush}" ClipToBounds="True">
-                    <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="320" />
-                  </Border>
+                <Grid RowDefinitions="158,Auto,*" RowSpacing="7">
+                  <media:CoverTiltPresenter CornerRadius="8" LiftOnHover="True">
+                    <media:CoverTiltPresenter.Artwork>
+                      <media:StableCoverImage SourcePath="{Binding CoverUrl}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="320" />
+                    </media:CoverTiltPresenter.Artwork>
+                  </media:CoverTiltPresenter>
                   <TextBlock
                       Grid.Row="1"
                       Classes="albumTitle"
                       Text="{Binding Title}"
+                      ToolTip.Tip="{Binding Title}"
                       FontWeight="SemiBold"
                       TextTrimming="CharacterEllipsis"
                       TextWrapping="NoWrap"

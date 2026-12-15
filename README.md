@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.2.0-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.4.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -14,12 +14,14 @@ PrismWave is a cross-platform music player built with **Avalonia 11 + Skia on .N
 It features real local library management, online recommendations, an immersive full-screen lyrics stage, DSD playback support,
 and a shared UI-agnostic core (`PrismWave.Core`) reused across UI frameworks.
 
-## Development version 2.3.0 (unreleased)
+## What's new in 2.4.0
 
 All development now takes place on [`main`](https://github.com/shanbei2033/PrismWave/tree/main). The [`v1.1.2` tag](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) preserves the legacy WinUI 3 history.
 
 - Library search and actions share a toolbar. Play All queues the filtered results.
-- Browse playlists and artists as cards. Playlist covers use colors from the first track’s artwork. Collaborations appear under each artist, with automatic portrait matching, online search and local image imports.
+- Browse playlists and artists as cards. Playlist covers can use colors from the first track’s artwork or a custom four-track collage. Rename, change the cover or delete a playlist from its menu.
+- Album, artist and playlist covers tilt toward the pointer and spring back on exit. Artist portraits no longer flash their initials when opening the artist page.
+- Collaborations appear under each artist, with automatic portrait matching, online search and local image imports.
 - Rename an album from its context menu to update the album tag on each local track. For online tracks, the change applies only to the local library.
 
 ## Features
@@ -81,16 +83,11 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## Latest release: v2.2.0 (Avalonia edition)
+## Latest release: v2.4.0 (Avalonia edition)
 
-Version 2.2.0 adds personalized song recommendations and a daily album on the home page.
-Full-screen playback keeps the current lyric in focus and tilts the cover as you move the pointer.
-Search now shows results as they arrive, with a single loading animation and improved Migu and Audius artwork.
-This release also fixes duplicate playback highlights in recommendations and the library.
-
-Download the Windows x64 installer from the [v2.2.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.2.0).
+Download the Windows x64 installer from the [v2.4.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.4.0).
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
-See the [release notes](docs/releases/v2.2.0.md) for the full list of changes.
+See the [release notes](docs/releases/v2.4.0.md) for the full list of changes.
 
 ## Building the installer locally
 
@@ -100,7 +97,7 @@ Install the .NET 10 SDK and Inno Setup 6, then run the following command.
 .\tools\build_installer.ps1
 ```
 
-The script reads the project version. On the current `main` branch it writes the installer and SHA-256 checksum to `artifacts/release-v2.3.0/`.
+The script reads the project version. On the current `main` branch it writes the installer and SHA-256 checksum to `artifacts/release-v2.4.0/`.
 
 ## Audio notes
 

@@ -9,9 +9,9 @@
 - **艺术家头像**　进入艺术家主页时复用已加载的照片路径和解码位图，并在照片显示期间移除首字母子元素，避免页面淡入时旧字母闪现或与照片叠加。照片缺失或无效时保留首字母回退。回归测试覆盖导航过渡、共享同一照片位图、父级半透明合成和无效照片。
 - **歌单封面**　歌单画廊及详情封面均套用 `CoverTiltPresenter`，自动取色封面和手动 2×2 拼接封面都支持随悬停位置倾斜、抬升、投影/反光变化及移出回弹。
 - **版本与发布**　项目与安装器版本更新为 2.4.0。详细发布说明见 `docs/releases/v2.4.0.md`。构建、安装器验证及远程 Release 状态以本节最终记录和 GitHub Release 为准。
-- **验证**　Windows x64 Release 构建成功，0 警告/0 错误；Core/WinUI 642/642、Avalonia 349/349 通过。最新安装包位于 `artifacts/release-v2.4.0/`；此目录属于生成物，不提交 Git。
-- **打包/安装器验证**　使用 `.\tools\build_installer.ps1 -Version 2.4.0`。隔离安装验证使用 `artifacts/release-v2.4.0/install-check`，完成后移除该临时安装；系统原有 `D:\PrismWave\` 安装不更改。
-- **同步记录**　Git 提交、`v2.4.0` 标签、GitHub Release 与安装包校验值需在全部步骤完成后回填。
+- **验证**　Windows x64 Release 构建成功，0 警告/0 错误；Core/WinUI 642/642、Avalonia 349/349 通过。启动安装包内构建后窗口标题为 PrismWave、文件版本为 2.4.0，进程响应正常。
+- **打包/安装器验证**　使用 `.\tools\build_installer.ps1 -Version 2.4.0`。隔离安装验证安装了 233 个文件，显示版本 `2.4.0+f4ae843884053e84f1ca5b31c07000e48f97ebb4`，随后成功卸载。验证结束后系统原有 `D:\PrismWave\` 的 2.2.0 与 R502 安装记录均保持不变。安装包 SHA-256：`6D7620BAA20BF1458CAB81095A8A2A92D21269F3D2BB1DBD81B658E321D9FEF2`。
+- **GitHub 同步**　提交 `f4ae843884053e84f1ca5b31c07000e48f97ebb4` 已同步至 `main`，标签 `v2.4.0` 指向该提交。GitHub Release `v2.4.0` 已正式发布并设为最新，包含 Windows x64 安装器与 `.sha256` 校验文件；GitHub 返回的安装器 digest 与本地 SHA-256 一致。
 
 ## 2026-12-15 专辑与艺术家封面物理悬停（main 开发版）
 

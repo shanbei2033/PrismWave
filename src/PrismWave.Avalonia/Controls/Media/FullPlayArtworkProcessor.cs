@@ -3,6 +3,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using SkiaSharp;
+using Vector3 = System.Numerics.Vector3;
 
 namespace PrismWave.Avalonia.Controls.Media;
 
@@ -10,13 +11,15 @@ internal readonly record struct FullPlayArtworkFrame(WriteableBitmap Texture, Co
 
 internal static class FullPlayArtworkProcessor
 {
-    internal static FullPlayArtworkFrame Create(Bitmap source, double blurSigma = 22)
+    internal const int FlowColorCount = 6;
+
+    internal static FullPlayArtworkFrame Create(Bitmap source, double blurSigma = 22, bool waterFlow = true)
     {
         var size = source.PixelSize;
         var info = new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var pixels = new SKBitmap(info);
         source.CopyPixels(new PixelRect(size), pixels.GetPixels(), pixels.ByteCount, pixels.RowBytes);
-        var palette = ExtractPalette(pixels);
+        var palette = waterFlow ? ExtractFlowPalette(pixels) : ExtractPalette(pixels);
         var texture = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         try
         {
@@ -30,6 +33,67 @@ internal static class FullPlayArtworkProcessor
             return new FullPlayArtworkFrame(texture, palette);
         }
         catch { texture.Dispose(); throw; }
+    }
+
+    // Keep actual swatches instead of averaging unlike hues together. Each mesh
+    // point prefers nearby pixels, but can borrow an accent from another region.
+    internal static Color[] ExtractFlowPalette(SKBitmap bitmap)
+    {
+        const int bins = 8 * 8 * 8;
+        Span<Vector3> swatches = stackalloc Vector3[bins];
+        Span<int> counts = stackalloc int[bins];
+        Span<int> local = stackalloc int[bins * FlowColorCount];
+        swatches.Clear();
+        counts.Clear();
+        local.Clear();
+        for (var y = 0; y < bitmap.Height; y++)
+        for (var x = 0; x < bitmap.Width; x++)
+        {
+            var c = bitmap.GetPixel(x, y);
+            if (c.Alpha < 24) continue;
+            var bin = (c.Red >> 5) * 64 + (c.Green >> 5) * 8 + (c.Blue >> 5);
+            var region = y * 2 / bitmap.Height * 3 + x * 3 / bitmap.Width;
+            swatches[bin] += new Vector3(c.Red, c.Green, c.Blue);
+            counts[bin]++;
+            local[region * bins + bin]++;
+        }
+
+        // Compare colours after tone mapping: two distinct highlights can
+        // otherwise collapse to the same swatch once lightness is limited.
+        for (var bin = 0; bin < bins; bin++)
+        {
+            if (counts[bin] == 0) continue;
+            var rgb = swatches[bin] / counts[bin];
+            new SKColor((byte)rgb.X, (byte)rgb.Y, (byte)rgb.Z).ToHsl(out var h, out var s, out var l);
+            var saturation = s < 8 || l is < 4 or > 96 ? 0 : Math.Min(s * 1.25f, 88);
+            var color = SKColor.FromHsl(h, saturation, Math.Clamp(16 + l * .7f, 18, 65));
+            swatches[bin] = new Vector3(color.Red, color.Green, color.Blue);
+        }
+
+        var palette = new Color[FlowColorCount];
+        Span<Vector3> selected = stackalloc Vector3[FlowColorCount];
+        for (var i = 0; i < palette.Length; i++)
+        {
+            var best = new Vector3(42, 45, 52);
+            var bestScore = 0f;
+            for (var bin = 0; bin < bins; bin++)
+            {
+                if (counts[bin] == 0) continue;
+                var rgb = swatches[bin];
+                var distance = 1f;
+                for (var j = 0; j < i; j++)
+                    distance = Math.Min(distance, Vector3.DistanceSquared(rgb, selected[j]) / (96 * 96));
+                var chroma = Math.Max(rgb.X, Math.Max(rgb.Y, rgb.Z)) - Math.Min(rgb.X, Math.Min(rgb.Y, rgb.Z));
+                var weight = local[i * bins + bin] + counts[bin] * .06f;
+                var score = MathF.Sqrt(weight) * (.075f + distance) * (1 + chroma / 145);
+                if (score <= bestScore) continue;
+                best = rgb;
+                bestScore = score;
+            }
+            selected[i] = best;
+            palette[i] = Color.FromRgb((byte)best.X, (byte)best.Y, (byte)best.Z);
+        }
+        return palette;
     }
 
     internal static Color[] ExtractPalette(SKBitmap bitmap)

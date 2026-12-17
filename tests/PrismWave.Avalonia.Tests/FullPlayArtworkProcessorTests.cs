@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using PrismWave.Avalonia.Controls.Media;
+using SkiaSharp;
 using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
@@ -17,7 +18,7 @@ public sealed class FullPlayArtworkProcessorTests
         var output = FullPlayArtworkProcessor.Create(source, 3);
         using var blurred = output.Texture;
         Assert.Equal(source.PixelSize, blurred.PixelSize);
-        Assert.Equal(3, output.Palette.Length);
+        Assert.Equal(6, output.Palette.Length);
         Assert.NotEqual(output.Palette[0], output.Palette[1]);
         using var pixels = blurred.Lock();
         var left = Marshal.ReadByte(pixels.Address, 12 * pixels.RowBytes + 17 * 4 + 2);
@@ -26,6 +27,35 @@ public sealed class FullPlayArtworkProcessorTests
         Assert.InRange(right, 20, 235);
         Assert.NotEqual(left, right);
         Assert.True(File.Exists(ExportFixture(blurred)));
+    }
+
+    [Fact]
+    public void WaterPaletteKeepsSixDistinctHuesAndFindsSmallAccents()
+    {
+        using var source = new SKBitmap(96, 96);
+        SKColor[] colors = [SKColors.Red, SKColors.Yellow, SKColors.Lime, SKColors.Cyan, SKColors.Blue, SKColors.Magenta];
+        using var canvas = new SKCanvas(source);
+        using var paint = new SKPaint();
+        for (var i = 0; i < colors.Length; i++)
+        {
+            paint.Color = colors[i];
+            canvas.DrawRect(i % 3 * 32, i / 3 * 48, 32, 48, paint);
+        }
+        var palette = FullPlayArtworkProcessor.ExtractFlowPalette(source);
+        Assert.Equal(6, palette.Distinct().Count());
+        for (var i = 0; i < colors.Length; i++)
+        {
+            Assert.Equal(colors[i].Red > 128, palette[i].R > 128);
+            Assert.Equal(colors[i].Green > 128, palette[i].G > 128);
+            Assert.Equal(colors[i].Blue > 128, palette[i].B > 128);
+        }
+
+        canvas.Clear(SKColors.DimGray);
+        paint.Color = SKColors.Red;
+        canvas.DrawRect(70, 70, 10, 10, paint);
+        Assert.Contains(FullPlayArtworkProcessor.ExtractFlowPalette(source), c => c.R > c.G + 80);
+        canvas.Clear(SKColors.Gray);
+        Assert.All(FullPlayArtworkProcessor.ExtractFlowPalette(source), c => Assert.True(c.R == c.G && c.G == c.B));
     }
 
     [AvaloniaFact]

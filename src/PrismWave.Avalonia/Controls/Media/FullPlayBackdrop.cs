@@ -12,7 +12,11 @@ namespace PrismWave.Avalonia.Controls.Media;
 public sealed class FullPlayBackdrop : Control
 {
     public static readonly StyledProperty<string?> SourcePathProperty = AvaloniaProperty.Register<FullPlayBackdrop, string?>(nameof(SourcePath));
-    private static readonly Color[] FallbackPalette = { Color.Parse("#384148"), Color.Parse("#433D42"), Color.Parse("#303B42") };
+    private static readonly Color[] FallbackPalette =
+    [
+        Color.Parse("#384148"), Color.Parse("#433D42"), Color.Parse("#303B42"),
+        Color.Parse("#303B42"), Color.Parse("#384148"), Color.Parse("#433D42")
+    ];
     private static readonly IBrush FallbackBrush = new SolidColorBrush(Color.Parse("#25252C"));
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<Visual> _visibilityAncestors = new();
@@ -21,7 +25,7 @@ public sealed class FullPlayBackdrop : Control
     private Color[] _previousPalette = FallbackPalette;
     private Color[] _currentPalette = FallbackPalette;
     private FullPlayColorFrame? _cachedFrame;
-    private long _transitionStarted;
+    private long? _transitionStarted;
     private int _revision;
     private int _frameRevision;
     private bool _attached;
@@ -66,6 +70,7 @@ public sealed class FullPlayBackdrop : Control
     }
 
     public string? SourcePath { get => GetValue(SourcePathProperty); set => SetValue(SourcePathProperty, value); }
+    public bool WaterFlow { get; init; } = true;
     internal bool MotionActive
     {
         get;
@@ -130,8 +135,10 @@ public sealed class FullPlayBackdrop : Control
         var previous = _previousTexture; var current = _currentTexture;
         var oldPalette = _previousPalette; var palette = _currentPalette;
         var animate = MotionActive && MotionPreferences.AnimationsEnabled;
-        var transition = animate ? Math.Clamp((_clock.ElapsedMilliseconds - _transitionStarted) / 680d, 0, 1) : 1;
-        var seconds = animate ? _clock.Elapsed.TotalSeconds : 0;
+        var transition = animate && _transitionStarted is { } start
+            ? Math.Clamp((_clock.ElapsedMilliseconds - start) / 680d, 0, 1) : 1;
+        if (WaterFlow) transition = transition * transition * (3 - 2 * transition);
+        var seconds = animate || WaterFlow ? _clock.Elapsed.TotalSeconds : 0;
         FullPlayColorFrame? generated = null;
         var stopwatch = Stopwatch.StartNew();
         try
@@ -154,6 +161,7 @@ public sealed class FullPlayBackdrop : Control
                 LastFrameBuildMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
                 if (transition >= 1)
                 {
+                    _transitionStarted = null;
                     _previousTexture = null;
                     _previousPalette = _currentPalette;
                 }
@@ -205,7 +213,7 @@ public sealed class FullPlayBackdrop : Control
                 if (decoded is null) return (Artwork: (FullPlayBackdropArtwork?)null, Palette: FallbackPalette);
                 using (decoded)
                 {
-                    var frame = FullPlayArtworkProcessor.Create(decoded);
+                    var frame = FullPlayArtworkProcessor.Create(decoded, waterFlow: WaterFlow);
                     using (frame.Texture)
                         return (Artwork: (FullPlayBackdropArtwork?)FullPlayBackdropArtwork.Create(frame.Texture), frame.Palette);
                 }
@@ -229,7 +237,7 @@ public sealed class FullPlayBackdrop : Control
     {
         _previousTexture = _currentTexture; _previousPalette = _currentPalette;
         _currentTexture = artwork; _currentPalette = palette;
-        _transitionStarted = _clock.ElapsedMilliseconds;
+        _transitionStarted = MotionActive && MotionPreferences.AnimationsEnabled ? _clock.ElapsedMilliseconds : null;
         ++_frameRevision;
         _frameReady = false;
         if (artwork is null)
@@ -279,7 +287,7 @@ public sealed class FullPlayBackdrop : Control
             _frameRequested = false;
         }
         else if (_currentTexture is not null && !_frameReady) RequestFrame();
-        if (!_animationRunning)
+        if (!_animationRunning && !WaterFlow)
         {
             _previousTexture = null;
             _previousPalette = _currentPalette;
@@ -290,12 +298,14 @@ public sealed class FullPlayBackdrop : Control
     {
         if (_animationRunning) return;
         if (TopLevel.GetTopLevel(this) is not { } topLevel) return;
+        _clock.Start();
         _animationRunning = true;
         ScheduleAnimationFrame(topLevel, ++_animationRevision);
     }
 
     private void StopAnimation()
     {
+        if (WaterFlow) _clock.Stop();
         _animationRunning = false;
         ++_animationRevision;
     }

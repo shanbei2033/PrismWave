@@ -1,10 +1,21 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-17（`main`，基于 PrismWave 2.4.0，尚未发布新版本）
+更新于 2026-12-17（`main`，PrismWave 2.5.0）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
-## 2026-12-17 交接总览
+## 2026-12-17 PrismWave 2.5.0
+
+- [发布说明](docs/releases/v2.5.0.md)沿用历版中文条目格式，包含 12 月 16 日至 17 日的播放、界面、音源、更新与 FullPlay 水流背景改动。应用、Core、安装器和中英文 README 已同步至 2.5.0。
+- Release 构建 0 警告、0 错误，Core/WinUI 702/702、Avalonia 385/385 全部通过。工作区启动后文件版本为 2.5.0.0，窗口响应正常。
+- 首次升级到支持增量更新的版本需使用完整安装器。保留 `artifacts/release-v2.5.0/payload-win-x64` 作为后续补丁的原始基线，勿覆盖重建。构建流程见[增量更新步骤](docs/qa/2026-12-16-performance-updates.md)。
+
+## 2026-12-17 FullPlay 封面水流背景
+
+- `FullPlayArtworkProcessor` 从缩略图选六个代表色，`FullPlayColorField` 用流动曲面混合色板与模糊封面、抑制歌词区高光。切歌 680 ms 缓入缓出，关闭动效或隐藏时暂停流动时钟。`RadioBackdrop` 明确设置 `WaterFlow="False"`，HITS 和歌单继续用原三色方案。
+- Release 构建 0 警告 0 错误，已启动新版；Avalonia 385/385 通过。四宽度 × 侧栏两种状态、背景耗时及预览说明见 [UI 验证](docs/qa/2026-10-10-avalonia-ui-test-findings.md)。本地 `artifacts/water-flow-1217/FullPlay-Water.mp4` 为 Headless 分帧预览，实际播放帧率待实机确认。
+
+## 2026-12-17 发布前交接总览
 
 本批改动从 `d2f7b83` 之后开始。源码、测试、[音源配置示例](docs/music-sources.example.json)、[性能对照及增量更新步骤](docs/qa/2026-12-16-performance-updates.md)和打包脚本一同提交。下方按日期保留问题复现、改动及测量条件。`artifacts/` 下的日志、截图、测试结果和本机音源配置不随代码分发。
 
@@ -14,7 +25,7 @@
 | 在线音乐 | 支持 JSON、订阅及兼容的洛雪脚本，可选歌检测。按平台和线路动态排序、故障转移并保留版本匹配。GD 使用 `.xyz`。 | 记录具体歌曲、平台、线路和失败阶段；复核中断后续播和第三方线路可用性。 |
 | HITS 与缓存 | 节目单多路并发、缓存复用及替代音源，背景按封面取色和音量变化。在线音频按音质隔离，趋势优先展示本地快照。 | 大陆跨运营商首声时间和直播长时间同步仍待实测。 |
 | 界面 | 启动动画分段；浮动 Dock 支持底边呼出、玻璃刷新和队列避让；更新设置切换、侧栏分组、流派排版和右下角歌词工具。 | 实机复核高刷新率、不同 DPI 下滚动和切页。 |
-| 更新 | 增加 Windows x64 文件级补丁构建与安装流程。 | 首次升级到带更新器的版本需全包；发布时保留原始 payload。此次不打标签、不发安装包。 |
+| 更新 | 增加 Windows x64 文件级补丁构建与安装流程。 | 首次升级到带更新器的版本需全包；发布时保留原始 payload。 |
 
 **提交前验证**：Release 应用构建 0 警告、0 错误；Core/WinUI 702/702。Avalonia 首轮 379/384，剩余 5 项仍按左下角或旧渲染帧判断。已更新 EQ 测试，使用键盘焦点唤出工具，验证右下角位置、控件不重叠、可命中和弹窗内容；980、1280、1440、1600、1920 五个宽度定向复测 5/5 通过。使用 Headless 和命令行，未控制系统鼠标。结果见本地 `artifacts/handoff-1217/`。
 
@@ -476,7 +487,7 @@ dotnet run --project src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
 
-如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号；当前安装器版本为 2.4.0。
+如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号；当前安装器版本为 2.5.0。发布过的版本不要在原位置重新打包。
 
 **历史记录**　v2.0.0 的 2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
 

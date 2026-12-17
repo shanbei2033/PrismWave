@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using PrismWave.Avalonia.Controls.Media;
 using SkiaSharp;
 using Xunit;
+using Colors = Avalonia.Media.Colors;
 
 namespace PrismWave.Avalonia.Tests;
 
@@ -21,7 +22,7 @@ public sealed class FullPlayBackgroundPerformanceTests(Xunit.Abstractions.ITestO
             pixels[y * 96 + x] = new System.Numerics.Vector3(x / 95f, y / 95f, (x + y) / 190f);
         }
         var artwork = new FullPlayBackdropArtwork(pixels, new PixelSize(96, 96));
-        var palette = new[] { global::Avalonia.Media.Colors.Coral, global::Avalonia.Media.Colors.CornflowerBlue, global::Avalonia.Media.Colors.Gold };
+        var palette = new[] { Colors.Coral, Colors.CornflowerBlue, Colors.Gold, Colors.Indigo, Colors.Teal, Colors.Salmon };
         foreach (var transition in new[] { 1d, .5 })
         {
             var bounds = new Rect(0, 0, 1440, 900);

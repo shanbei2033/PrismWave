@@ -456,6 +456,7 @@ public sealed class LyricsSceneController
             return timing.GetProgress(positionSeconds);
         }
 
+        if (line.HighlightWholeLine) return positionSeconds >= line.TimeSeconds ? 1 : 0;
         var start = line.TimeSeconds;
         var end = lineIndex + 1 < _lines.Count ? _lines[lineIndex + 1].TimeSeconds : start + 3;
         var duration = end - start;

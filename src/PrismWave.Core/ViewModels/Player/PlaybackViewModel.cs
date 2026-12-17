@@ -24,7 +24,9 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private readonly IUiDispatcher? _dispatcher;
     private string _displayLanguage = "zh-CN";
     private TrackModel? _currentTrack;
-    private string? _lyricsTrackId;
+    private bool _lookupIncomplete;
+    private bool _manualLyrics;
+    private bool _applyingLyrics;
     private int _lyricsRevision;
     private CancellationTokenSource? _lyricsCancellationSource;
     private bool _isPlaying;
@@ -87,6 +89,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
     {
         void RefreshTitle()
         {
+            OnPropertyChanged(nameof(LyricsEmptyMessage));
             var language = _settingsService?.Current.Language ?? "zh-CN";
             if (string.Equals(_displayLanguage, language, StringComparison.Ordinal))
             {
@@ -298,9 +301,11 @@ public sealed partial class PlaybackViewModel : ObservableObject
     public string QueueCountLabel => $"{QueueItems.Count} 首";
     public bool HasLyrics => Lyrics.Count > 0;
     public bool ShowLyricsEmptyState => !IsLyricsLoading && Lyrics.Count == 0;
+    public bool LyricsOnlineDisabled => _settingsService?.Current is { OnlineModeEnabled: false } or { ExperimentalFeaturesEnabled: false };
     public string LyricsEmptyMessage => CurrentTrack is null
         ? "选择一首歌曲后显示歌词"
-        : "暂未找到歌词";
+        : LyricsOnlineDisabled ? "已关闭在线模式，暂无可用的本地歌词"
+        : _lookupIncomplete ? "歌词源暂不可用，请稍后重试" : "暂未找到歌词";
     public bool HasError => !string.IsNullOrWhiteSpace(Error);
     public string ToggleGlyph => IsPlaying ? "\uE769" : "\uE768";
     public double SeekMaximum => double.IsFinite(DurationSeconds) && DurationSeconds > 0 ? DurationSeconds : 1d;
@@ -390,50 +395,22 @@ public sealed partial class PlaybackViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ToggleLyricsSourceAsync()
-    {
-        if (CurrentTrack is null)
-        {
-            return;
-        }
-
-        var previous = LyricsSource;
-        var next = LyricsSource == "local" ? "online" : "local";
-        await _lyricsService.SetPreferredSourceAsync(CurrentTrack, next);
-        if (!await LoadLyricsAsync(
-                CurrentTrack,
-                ++_lyricsRevision,
-                next,
-                preserveExistingOnEmpty: true))
-        {
-            await _lyricsService.SetPreferredSourceAsync(CurrentTrack, previous);
-            LyricsSource = previous;
-            LyricsStatus = $"No {next} lyrics available";
-        }
-    }
+    private Task ToggleLyricsSourceAsync() => ChangeLyricsSourceAsync(LyricsSource == "local" ? "online" : "local", false);
 
     [RelayCommand]
-    private async Task ReloadOnlineLyricsAsync()
-    {
-        if (CurrentTrack is null)
-        {
-            return;
-        }
+    private Task ReloadOnlineLyricsAsync() => ChangeLyricsSourceAsync("online", true);
 
-        var previous = LyricsSource;
-        await _lyricsService.SetPreferredSourceAsync(CurrentTrack, "online");
-        if (!await LoadLyricsAsync(
-                CurrentTrack,
-                ++_lyricsRevision,
-                "online",
-                forceOnline: true,
-                preserveExistingOnEmpty: true))
-        {
-            await _lyricsService.SetPreferredSourceAsync(CurrentTrack, previous);
-            LyricsSource = previous;
-            LyricsStatus = "Online lyrics unavailable";
-        }
+    private async Task ChangeLyricsSourceAsync(string source, bool refresh)
+    {
+        if (CurrentTrack is not { } track) return;
+        var revision = ++_lyricsRevision;
+        var loaded = await LoadLyricsAsync(track, revision, source, refresh, preserveExistingOnEmpty: true);
+        if (revision != _lyricsRevision || !IsCurrent(track)) return;
+        if (loaded) await _lyricsService.SetPreferredSourceAsync(track, source);
+        else LyricsStatus = $"No {source} lyrics available";
     }
+
+    internal bool IsCurrent(TrackModel track) => CurrentTrack?.Id == track.Id && CurrentTrack.Path == track.Path;
 
     [RelayCommand]
     private Task IncreaseLyricsOffsetAsync()
@@ -478,6 +455,9 @@ public sealed partial class PlaybackViewModel : ObservableObject
         var operationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _lyricsCancellationSource = operationCancellation;
         IsLyricsLoading = true;
+        _applyingLyrics = true;
+        var previousStatus = LyricsStatus;
+        var applied = false;
         LyricsStatus = $"Loading {result.Provider} lyrics...";
         try
         {
@@ -485,22 +465,31 @@ public sealed partial class PlaybackViewModel : ObservableObject
                 track,
                 result,
                 operationCancellation.Token);
-            if (revision != _lyricsRevision || CurrentTrack?.Id != track.Id || document.IsEmpty)
+            if (revision != _lyricsRevision || !IsCurrent(track) || operationCancellation.IsCancellationRequested || document.IsEmpty)
             {
                 return false;
             }
 
             ApplyLyricsDocument(document);
+            _manualLyrics = true;
+            applied = true;
             return true;
         }
         catch (OperationCanceledException) when (operationCancellation.IsCancellationRequested)
         {
             return false;
         }
+        catch (Exception error)
+        {
+            StartupLog.Write($"lyrics.selection.failed: {error.GetType().Name}");
+            return false;
+        }
         finally
         {
             if (revision == _lyricsRevision)
             {
+                _applyingLyrics = false;
+                if (!applied) LyricsStatus = previousStatus;
                 IsLyricsLoading = false;
             }
         }
@@ -642,12 +631,14 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
     private void Refresh()
     {
-        var previousTrackId = CurrentTrack?.Id;
+        var previous = CurrentTrack;
         CurrentTrack = _playbackService.CurrentTrack;
-        var trackChanged = !string.Equals(previousTrackId, CurrentTrack?.Id, StringComparison.Ordinal);
-        if (CurrentTrack?.Id != _lyricsTrackId)
+        var trackChanged = previous?.Id != CurrentTrack?.Id || previous?.Path != CurrentTrack?.Path;
+        // Resolving playback may supply an exact provider ID after the first metadata-only request.
+        var identityResolved = !_manualLyrics && !_applyingLyrics && CurrentTrack?.OnlineProviderTrackId is { Length: > 0 }
+            && (previous?.Provider != CurrentTrack.Provider || previous.OnlineProviderTrackId != CurrentTrack.OnlineProviderTrackId);
+        if (trackChanged || identityResolved)
         {
-            _lyricsTrackId = CurrentTrack?.Id;
             LyricsOffsetSeconds = CurrentTrack is null ? 0 : _lyricsService.GetOffsetSeconds(CurrentTrack);
             LyricsSource = CurrentTrack is null ? "local" : _lyricsService.GetPreferredSource(CurrentTrack);
             _ = LoadLyricsAsync(CurrentTrack, ++_lyricsRevision);
@@ -927,8 +918,12 @@ public sealed partial class PlaybackViewModel : ObservableObject
         _lyricsCancellationSource?.Dispose();
         _lyricsCancellationSource = new CancellationTokenSource();
         var cancellationToken = _lyricsCancellationSource.Token;
+        _applyingLyrics = false;
         if (!preserveExistingOnEmpty)
         {
+            _manualLyrics = false;
+            _lookupIncomplete = false;
+            LyricsProvider = "";
             Lyrics.Clear();
             CurrentLyricIndex = -1;
             OnPropertyChanged(nameof(HasLyrics));
@@ -937,6 +932,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
         if (track is null)
         {
+            IsLyricsLoading = false;
             LyricsStatus = "No track selected";
             return false;
         }
@@ -950,7 +946,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
                 sourceOverride,
                 forceOnline,
                 cancellationToken);
-            if (revision != _lyricsRevision)
+            if (revision != _lyricsRevision || !IsCurrent(track) || cancellationToken.IsCancellationRequested)
             {
                 return false;
             }
@@ -962,6 +958,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
             ApplyLyricsDocument(document);
             if (!document.IsEmpty
+                && !document.WordLookupAttempted
                 && !document.HasTimedSegments
                 && document.SelectionKind == LyricsSelectionKind.Auto
                 && string.Equals(document.Source, "online", StringComparison.OrdinalIgnoreCase))
@@ -979,7 +976,9 @@ public sealed partial class PlaybackViewModel : ObservableObject
         {
             if (revision == _lyricsRevision)
             {
-                LyricsStatus = $"Lyrics unavailable · {exception.Message}";
+                _lookupIncomplete = true;
+                LyricsStatus = "歌词加载失败，请稍后重试";
+                StartupLog.Write($"lyrics.load.failed: {exception.GetType().Name}");
             }
 
             return false;
@@ -1007,7 +1006,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
                 || upgraded.IsEmpty
                 || !upgraded.HasTimedSegments
                 || revision != _lyricsRevision
-                || CurrentTrack?.Id != track.Id)
+                || !IsCurrent(track) || cancellationToken.IsCancellationRequested)
             {
                 return;
             }
@@ -1019,8 +1018,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            StartupLog.Write(
-                $"lyrics.online.word-upgrade.failed: track=\"{track.Title}\", error={exception.Message}");
+            StartupLog.Write($"lyrics.online.word-upgrade.failed: {exception.GetType().Name}");
         }
     }
 
@@ -1028,6 +1026,8 @@ public sealed partial class PlaybackViewModel : ObservableObject
     {
         Lyrics.Clear();
         CurrentLyricIndex = -1;
+        _manualLyrics = document.SelectionKind == LyricsSelectionKind.Manual;
+        _lookupIncomplete = document.LookupIncomplete;
         LyricsSource = document.Source;
         LyricsProvider = document.Provider;
         foreach (var line in document.Lines)
@@ -1036,8 +1036,14 @@ public sealed partial class PlaybackViewModel : ObservableObject
         }
 
         LyricsStatus = document.IsEmpty
-            ? "No lyrics available"
-            : $"{document.Lines.Count} lines · {document.Provider}";
+            ? LyricsEmptyMessage
+            : $"{LyricsSourceLabel} · {document.Provider} · {document.Lines.Count} 行";
+        if (document.EntryId != null)
+        {
+            LyricsStatus += $" · #{document.EntryId}";
+            var authors = document.AuthorUsernames is { Count: > 0 } ? document.AuthorUsernames : document.AuthorIds;
+            if (authors is { Count: > 0 }) LyricsStatus += $"\n贡献者：{string.Join("、", authors)}";
+        }
         OnPropertyChanged(nameof(HasLyrics));
         NotifyLyricsEmptyStateChanged();
         UpdateCurrentLyric(
@@ -1092,6 +1098,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private double CalculateFallbackLineProgress(int lineIndex, double positionSeconds)
     {
         var start = Lyrics[lineIndex].TimeSeconds;
+        if (Lyrics[lineIndex].Line.HighlightWholeLine) return positionSeconds >= start ? 1 : 0;
         var end = lineIndex + 1 < Lyrics.Count
             ? Lyrics[lineIndex + 1].TimeSeconds
             : start + 3;

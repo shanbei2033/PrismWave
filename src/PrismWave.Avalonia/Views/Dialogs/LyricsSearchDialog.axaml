@@ -28,10 +28,10 @@
           <Grid Margin="2,8" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="12" RowSpacing="4">
             <TextBlock Text="{Binding TrackName}" FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-            <TextBlock Grid.Row="1" Text="{Binding ArtistName}" Classes="caption"
+            <TextBlock Grid.Row="1" Text="{Binding SearchDetails}" ToolTip.Tip="{Binding SearchDetails}" Classes="caption"
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-            <TextBlock Grid.Column="1" Grid.RowSpan="2" Text="{Binding Provider}" Classes="caption"
-                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding Provider}" Classes="caption" HorizontalAlignment="Right" />
+            <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding LyricsKindLabel}" Classes="caption" HorizontalAlignment="Right" />
           </Grid>
         </DataTemplate>
       </ListBox.ItemTemplate>

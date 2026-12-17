@@ -58,7 +58,7 @@
                 <Panel>
                   <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="88"
                              Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="16" DecodeMaxEdge="512" />
+                  <media:StableCoverImage x:Name="PageArtwork" SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="16" DecodeMaxEdge="512" />
                 </Panel>
               </media:CoverTiltPresenter.Artwork>
             </media:CoverTiltPresenter>
@@ -148,7 +148,7 @@
             <PathIcon Width="18" Height="18" Data="M2,3 H4 V12 H6 V15 H4 V21 H2 V15 H0 V12 H2 Z M11,3 H13 V7 H15 V10 H13 V21 H11 V10 H9 V7 H11 Z M20,3 H22 V14 H24 V17 H22 V21 H20 V17 H18 V14 H20 Z" />
           </Button>
           <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"
-                  Command="{Binding ToggleLyricsSourceCommand}" ToolTip.Tip="{Binding LyricsSourceLabel}">
+                  Command="{Binding ToggleLyricsSourceCommand}" ToolTip.Tip="{Binding LyricsStatus}">
             <TextBlock Text="&#xE8D4;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
           <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"

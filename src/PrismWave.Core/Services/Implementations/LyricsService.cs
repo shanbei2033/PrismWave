@@ -28,7 +28,7 @@ public sealed class LyricsService : ILyricsService
     public LyricsService(ISettingsService settingsService)
         : this(
             settingsService,
-            new HttpClient(),
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }),
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PrismWave",
@@ -40,6 +40,7 @@ public sealed class LyricsService : ILyricsService
     {
         _settingsService = settingsService;
         _httpClient = httpClient;
+        _amll = new(httpClient, () => CanQuery);
         _cacheDirectory = cacheDirectory;
     }
 
@@ -51,226 +52,211 @@ public sealed class LyricsService : ILyricsService
         return document.Lines;
     }
 
+    private bool CanQuery => _settingsService.Current is { OnlineModeEnabled: true, ExperimentalFeaturesEnabled: true };
+    private readonly AmllLyricsClient _amll;
+    private readonly SemaphoreSlim _cacheWriter = new(1, 1);
+    internal TimeSpan SourceBudget { get; init; } = TimeSpan.FromSeconds(8);
+
     public async Task<LyricsDocumentModel> LoadLyricsDocumentAsync(
-        TrackModel track,
-        string? sourceOverride = null,
-        bool forceOnline = false,
+        TrackModel track, string? sourceOverride = null, bool forceOnline = false,
         CancellationToken cancellationToken = default)
     {
-        var preferredSource = NormalizeSource(sourceOverride ?? GetPreferredSource(track));
-        if (track.IsRemote)
+        cancellationToken.ThrowIfCancellationRequested();
+        var preference = sourceOverride;
+        if (preference == null) _settingsService.Current.PreferredLyricsSources?.TryGetValue(GetTrackKey(track), out preference);
+        var local = LyricsDocumentModel.Empty(track.IsRemote || preference == OnlineSource ? OnlineSource : LocalSource);
+        if (preference != null) preference = NormalizeSource(preference);
+        if (!track.IsRemote && !forceOnline && preference == LocalSource)
+            return await LoadLocalLyricsAsync(track, cancellationToken);
+
+        var cached = await LoadCacheAsync(track, cancellationToken);
+        if (!forceOnline && cached.SelectionKind == LyricsSelectionKind.Manual) return cached;
+        if (!track.IsRemote && preference != OnlineSource && !forceOnline)
         {
-            preferredSource = OnlineSource;
+            local = await LoadLocalLyricsAsync(track, cancellationToken);
+            if (local.HasTimedSegments) return local;
+        }
+        if (!forceOnline && cached.HasTimedSegments) return cached;
+        var best = forceOnline ? LyricsDocumentModel.Empty(OnlineSource) : Better(local, cached);
+        if (CanQuery)
+        {
+            best = await ResolveAsync(track, best, cancellationToken);
+            if (!best.IsEmpty && best.Source == OnlineSource && !ReferenceEquals(best.Lines, cached.Lines))
+                await SaveCacheAsync(track, best, cancellationToken, forceOnline ? cached : null);
+        }
+        else best = Better(best, cached) with { LookupIncomplete = true };
+        if (best.IsEmpty && !track.IsRemote && sourceOverride == null && (preference == OnlineSource || forceOnline))
+        {
+            local = await LoadLocalLyricsAsync(track, cancellationToken);
+            if (!local.IsEmpty) return local;
+        }
+        return best;
+    }
+
+    private static int Rank(LyricsDocumentModel doc) => doc.IsEmpty ? 0 : doc.HasTimedSegments ? 3 : doc.IsSynced ? 2 : 1;
+    private static LyricsDocumentModel Better(LyricsDocumentModel current, LyricsDocumentModel? next) =>
+        next != null && Rank(next) > Rank(current) ? next : current;
+
+    // A source timeout is a partial result, never a negative cache entry. WaitAsync also
+    // bounds handlers that ignore cancellation; only the caller can commit a winner.
+    private sealed class Lookup(TimeSpan budget, CancellationToken parent) : IDisposable
+    {
+        private readonly CancellationTokenSource _race = CancellationTokenSource.CreateLinkedTokenSource(parent);
+        private int _failed;
+        public bool Incomplete => Volatile.Read(ref _failed) != 0 || _race.IsCancellationRequested;
+        public void Start() => _race.CancelAfter(DefaultRequestTimeout);
+        public void Dispose()
+        {
+            _race.Cancel();
+            _race.Dispose();
         }
 
-        if (!forceOnline && preferredSource == LocalSource)
+        public async Task<T?> Run<T>(string provider, Func<CancellationToken, Task<T?>> query) where T : class
         {
-            var local = await LoadLocalLyricsAsync(track, cancellationToken);
-            if (!local.IsEmpty)
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(_race.Token);
+            source.CancelAfter(budget);
+            try
             {
-                return local;
+                var task = query(source.Token);
+                try { return await task.WaitAsync(source.Token); }
+                finally { if (!task.IsCompletedSuccessfully) _ = ObserveAsync(task); }
+            }
+            catch (Exception error)
+            {
+                if (!_race.IsCancellationRequested && !parent.IsCancellationRequested)
+                {
+                    Interlocked.Exchange(ref _failed, 1);
+                    var reason = error is HttpRequestException { StatusCode: { } status } ? ((int)status).ToString() : error.GetType().Name;
+                    StartupLog.Write($"lyrics.source.unavailable: provider={provider}, reason={reason}");
+                }
+                return null;
             }
         }
-
-        var online = await LoadOnlineLyricsAsync(track, forceOnline, cancellationToken);
-        if (!online.IsEmpty)
-        {
-            return online;
-        }
-
-        if (!track.IsRemote && (forceOnline || preferredSource == OnlineSource))
-        {
-            var localFallback = await LoadLocalLyricsAsync(track, cancellationToken);
-            if (!localFallback.IsEmpty)
-            {
-                return localFallback;
-            }
-        }
-
-        return LyricsDocumentModel.Empty(preferredSource);
     }
 
     public async Task<IReadOnlyList<LyricsSearchResultModel>> SearchOnlineLyricsAsync(
-        TrackModel track,
-        string query,
-        CancellationToken cancellationToken = default)
+        TrackModel track, string query, CancellationToken cancellationToken = default)
     {
-        var normalizedQuery = string.IsNullOrWhiteSpace(query)
-            ? BuildDefaultQuery(track)
-            : query.Trim();
-        if (normalizedQuery.Length == 0)
-        {
-            return Array.Empty<LyricsSearchResultModel>();
-        }
-
-        var lrclibTask = RequestSearchAsync(normalizedQuery, cancellationToken);
-        var qqTask = SearchQqLyricsAsync(track, normalizedQuery, cancellationToken);
-        var neteaseTask = SearchNeteaseLyricsAsync(track, normalizedQuery, cancellationToken);
-        await Task.WhenAll(lrclibTask, qqTask, neteaseTask);
-
-        return ScoreResults(
-                lrclibTask.Result.Concat(qqTask.Result).Concat(neteaseTask.Result),
-                track,
-                normalizedQuery)
-            .Take(20)
-            .ToList();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!CanQuery) return [];
+        var text = string.IsNullOrWhiteSpace(query) ? BuildDefaultQuery(track) : query.Trim();
+        if (text.Length == 0 || text.Contains("://") || Path.IsPathRooted(text)) return [];
+        using var lookup = new Lookup(SourceBudget, cancellationToken);
+        lookup.Start();
+        var groups = await Task.WhenAll(
+            lookup.Run("lrclib", async ct => await RequestSearchAsync(text, ct)),
+            lookup.Run("qq", async ct => await SearchQqLyricsAsync(track, text, ct)),
+            lookup.Run("netease", async ct => await SearchNeteaseLyricsAsync(track, text, ct)),
+            lookup.Run("AMLL", async ct => await _amll.SearchManualAsync(text, ct)));
+        cancellationToken.ThrowIfCancellationRequested();
+        var amll = groups[3] ?? [];
+        var others = ScoreResults(groups.Take(3).SelectMany(g => g ?? []), track, text).Take(20 - amll.Count);
+        var results = ScoreResults(others.Concat(amll), track, text).ToList();
+        if (results.Count == 0 && lookup.Incomplete) throw new HttpRequestException("歌词源暂不可用，请稍后重试");
+        return results;
     }
 
     public async Task<LyricsDocumentModel> LoadSearchResultAsync(
-        TrackModel track,
-        LyricsSearchResultModel result,
-        CancellationToken cancellationToken = default)
+        TrackModel track, LyricsSearchResultModel result, CancellationToken cancellationToken = default)
     {
-        var raw = !string.IsNullOrWhiteSpace(result.SyncedLyrics)
-            ? result.SyncedLyrics
-            : result.PlainLyrics;
-        if (string.IsNullOrWhiteSpace(raw))
+        cancellationToken.ThrowIfCancellationRequested();
+        LyricsDocumentModel? document;
+        if (result.IsAmll)
         {
-            return LyricsDocumentModel.Empty(OnlineSource);
+            if (!CanQuery) return LyricsDocumentModel.Empty(OnlineSource);
+            using var lookup = new Lookup(SourceBudget, cancellationToken);
+            lookup.Start();
+            document = await lookup.Run("AMLL", ct => _amll.GetByIdAsync(result.Id, ct));
         }
-
-        var duration = track.DurationSeconds > 0 ? track.DurationSeconds : result.DurationSeconds;
-        var document = LyricsParser.Parse(raw, duration, OnlineSource, result.Provider) with
-        {
-            SelectionKind = LyricsSelectionKind.Manual
-        };
-        if (document.IsEmpty)
-        {
-            return document;
-        }
-
+        else document = ParseResult(track, result);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (document == null || document.IsEmpty) return LyricsDocumentModel.Empty(OnlineSource);
+        document = document with { SelectionKind = LyricsSelectionKind.Manual };
         await SaveCacheAsync(track, document, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         await SetPreferredSourceAsync(track, OnlineSource);
-        StartupLog.Write($"lyrics.online.selected: provider={result.Provider}, track=\"{track.Title}\", lines={document.Lines.Count}");
         return document;
+    }
+
+    private static LyricsDocumentModel? ParseResult(TrackModel track, LyricsSearchResultModel? result)
+    {
+        if (result == null) return null;
+        var raw = string.IsNullOrWhiteSpace(result.SyncedLyrics) ? result.PlainLyrics : result.SyncedLyrics;
+        return string.IsNullOrWhiteSpace(raw) ? null : LyricsParser.Parse(raw,
+            track.DurationSeconds > 0 ? track.DurationSeconds : result.DurationSeconds, OnlineSource, result.Provider);
     }
 
     public async Task<LyricsDocumentModel?> TryLoadWordSyncedLyricsDocumentAsync(
-        TrackModel track,
-        CancellationToken cancellationToken = default)
+        TrackModel track, CancellationToken cancellationToken = default)
     {
-        using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var pending = new List<Task<LyricsDocumentModel?>>
-        {
-            TryLoadNeteaseWordSyncedLyricsDocumentAsync(track, raceCancellation.Token),
-            TryLoadQqWordSyncedLyricsDocumentAsync(track, raceCancellation.Token)
-        };
-        while (pending.Count > 0)
-        {
-            var completed = await Task.WhenAny(pending);
-            pending.Remove(completed);
-            try
-            {
-                var document = await completed;
-                if (document is null || document.IsEmpty || !document.HasTimedSegments)
-                {
-                    continue;
-                }
-
-                raceCancellation.Cancel();
-                foreach (var remaining in pending)
-                {
-                    _ = ObserveAsync(remaining);
-                }
-
-                await SaveCacheAsync(track, document, cancellationToken);
-                StartupLog.Write(
-                    $"lyrics.online.word: provider={document.Provider}, track=\"{track.Title}\", lines={document.Lines.Count}");
-                return document;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                StartupLog.Write($"lyrics.online.word.provider-failed: {exception.Message}");
-            }
-        }
-
         cancellationToken.ThrowIfCancellationRequested();
-        StartupLog.Write($"lyrics.online.word.none: track=\"{track.Title}\", reason=providers-exhausted");
-        return null;
+        if (!CanQuery || (!track.IsRemote && _settingsService.Current.PreferredLyricsSources?.TryGetValue(
+                GetTrackKey(track), out var source) == true && source == LocalSource)) return null;
+        var cached = await LoadCacheAsync(track, cancellationToken);
+        if (cached.SelectionKind == LyricsSelectionKind.Manual) return null;
+        if (cached.HasTimedSegments) return cached;
+        var doc = await ResolveAsync(track, cached, cancellationToken);
+        if (!doc.HasTimedSegments) return null;
+        await SaveCacheAsync(track, doc, cancellationToken);
+        return doc;
     }
 
-    private async Task<LyricsDocumentModel?> TryLoadQqWordSyncedLyricsDocumentAsync(
-        TrackModel track,
-        CancellationToken cancellationToken)
+    private async Task<LyricsDocumentModel> ResolveAsync(TrackModel track, LyricsDocumentModel best, CancellationToken token)
     {
-        var query = BuildDefaultQuery(track);
-        var candidates = await SearchQqCandidatesAsync(query, cancellationToken);
-        var exactCandidates = candidates
-            .Where(candidate => IsExactIdentity(track.Title, candidate.Title)
-                && IsMatchingArtist(track.Artist, candidate.Artist))
-            .OrderByDescending(candidate =>
-                MatchScore(track.Title, candidate.Title, 50, 24)
-                + MatchScore(track.Artist, candidate.Artist, 35, 16))
-            .Take(8)
-            .ToList();
-        if (exactCandidates.Count == 0)
+        using var lookup = new Lookup(SourceBudget, token);
+        lookup.Start();
+        var direct = GetNeteaseCandidate(track);
+        track = track with { Title = AmllLyricsClient.Title(track) };
+        var query = string.Join(" ", new[] { track.Title, track.Artist }.Where(v => !string.IsNullOrWhiteSpace(v)));
+        var pending = new List<Task<LyricsDocumentModel?>>();
+        var netease = lookup.Run("netease", async ct =>
         {
-            return null;
+            if (direct != null) return ParseResult(track, await FetchNeteaseLyricsAsync(direct, ct));
+            var results = await SearchNeteaseLyricsAsync(track, query, ct, exactOnly: true);
+            return ParseResult(track, ScoreResults(results, track, query).FirstOrDefault());
+        });
+        if (netease.IsCompletedSuccessfully && netease.Result?.HasTimedSegments == true) return netease.Result;
+        pending.Add(netease);
+        var entryId = best.Provider == "AMLL" ? best.EntryId : null;
+        pending.Add(lookup.Run("AMLL", ct => _amll.FindAsync(track, direct?.Id, entryId, ct)));
+        pending.Add(lookup.Run("qq", async ct =>
+        {
+            var results = await SearchQqLyricsAsync(track, query, ct, exactOnly: true);
+            return ParseResult(track, results.FirstOrDefault());
+        }));
+        if (!pending.Any(t => t.IsCompletedSuccessfully && t.Result?.HasTimedSegments == true))
+        {
+            bool Matches(LyricsSearchResultModel r) => IsExactIdentity(track.Title, r.TrackName)
+                && IsMatchingArtist(track.Artist, r.ArtistName)
+                && (r.DurationSeconds <= 0 || track.DurationSeconds <= 0 || Math.Abs(r.DurationSeconds - track.DurationSeconds) <= 10);
+            pending.Add(lookup.Run("lrclib", async ct =>
+            {
+                var r = await RequestExactAsync(track, ct);
+                return r != null && Matches(r) ? ParseResult(track, r) : null;
+            }));
+            pending.Add(lookup.Run("lrclib", async ct => ParseResult(track,
+                ScoreResults((await RequestSearchAsync(query, ct)).Where(Matches), track, query).FirstOrDefault())));
         }
-
-        using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var pending = exactCandidates
-            .Select(candidate => FetchQqQrcLyricsAsync(candidate, raceCancellation.Token))
-            .ToList();
-        LyricsSearchResultModel? best = null;
         while (pending.Count > 0)
         {
-            var completed = await Task.WhenAny(pending);
-            pending.Remove(completed);
-            try
-            {
-                var result = await completed;
-                if (result?.LyricsKind == LyricsSyncKind.WordSynced)
-                {
-                    best = result;
-                    break;
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-            }
+            var task = await Task.WhenAny(pending);
+            pending.Remove(task);
+            token.ThrowIfCancellationRequested();
+            var doc = await task;
+            best = Better(best, doc);
+            if (best.HasTimedSegments) break;
         }
-
-        if (best is null || string.IsNullOrWhiteSpace(best.SyncedLyrics))
-        {
-            return null;
-        }
-
-        raceCancellation.Cancel();
-        foreach (var remaining in pending)
-        {
-            _ = ObserveAsync(remaining);
-        }
-
-        var document = LyricsParser.Parse(
-            best.SyncedLyrics,
-            track.DurationSeconds,
-            OnlineSource,
-            best.Provider);
-        if (document.IsEmpty || !document.HasTimedSegments)
-        {
-            return null;
-        }
-
-        return document;
+        return best with { WordLookupAttempted = true, LookupIncomplete = lookup.Incomplete };
     }
 
-    private static bool IsExactIdentity(string expected, string actual)
+    internal static bool IsExactIdentity(string expected, string actual)
     {
         var expectedKey = NormalizeSearchText(expected);
         var actualKey = NormalizeSearchText(actual);
         return expectedKey.Length > 0 && expectedKey == actualKey;
     }
 
-    private static bool IsMatchingArtist(string expected, string actual)
+    internal static bool IsMatchingArtist(string expected, string actual)
     {
         if (IsExactIdentity(expected, actual))
         {
@@ -365,7 +351,7 @@ public sealed class LyricsService : ILyricsService
             var document = LyricsParser.Parse(sidecar, track.DurationSeconds, LocalSource, "sidecar");
             if (!document.IsEmpty)
             {
-                StartupLog.Write($"lyrics.local.sidecar: track=\"{track.Title}\", lines={document.Lines.Count}");
+                StartupLog.Write($"lyrics.local.sidecar: lines={document.Lines.Count}");
                 return document;
             }
         }
@@ -376,173 +362,12 @@ public sealed class LyricsService : ILyricsService
             var document = LyricsParser.Parse(embedded, track.DurationSeconds, LocalSource, "embedded");
             if (!document.IsEmpty)
             {
-                StartupLog.Write($"lyrics.local.embedded: track=\"{track.Title}\", lines={document.Lines.Count}");
+                StartupLog.Write($"lyrics.local.embedded: lines={document.Lines.Count}");
                 return document;
             }
         }
 
         return LyricsDocumentModel.Empty(LocalSource);
-    }
-
-    private async Task<LyricsDocumentModel> LoadOnlineLyricsAsync(
-        TrackModel track,
-        bool forceOnline,
-        CancellationToken cancellationToken)
-    {
-        var cached = LyricsDocumentModel.Empty(OnlineSource);
-        if (!forceOnline)
-        {
-            cached = await LoadCacheAsync(track, cancellationToken);
-            if (!cached.IsEmpty && cached.HasTimedSegments)
-            {
-                StartupLog.Write($"lyrics.online.cache.word: track=\"{track.Title}\", lines={cached.Lines.Count}");
-                return cached;
-            }
-        }
-
-        // Provider IDs remain valid even when playback uses a cached audio file or
-        // the displayed metadata differs from the provider's searchable metadata.
-        var directCandidate = GetNeteaseCandidate(track);
-        if (directCandidate is not null)
-        {
-            var directResult = await FetchNeteaseLyricsAsync(directCandidate, cancellationToken);
-            if (directResult?.SyncedLyrics is { } rawLyrics)
-            {
-                var directDocument = LyricsParser.Parse(rawLyrics, track.DurationSeconds, OnlineSource, directResult.Provider);
-                if (!directDocument.IsEmpty)
-                {
-                    await SaveCacheAsync(track, directDocument, cancellationToken);
-                    return directDocument;
-                }
-            }
-        }
-
-        var wordSynced = await TryLoadWordSyncedLyricsDocumentAsync(track, cancellationToken);
-        if (wordSynced is not null && !wordSynced.IsEmpty && wordSynced.HasTimedSegments)
-        {
-            return wordSynced;
-        }
-
-        if (!cached.IsEmpty)
-        {
-            StartupLog.Write($"lyrics.online.cache.line-fallback: track=\"{track.Title}\", lines={cached.Lines.Count}");
-            return cached;
-        }
-
-        var best = await ResolveBestOnlineResultAsync(track, cancellationToken);
-        if (best is null)
-        {
-            StartupLog.Write($"lyrics.online.empty: track=\"{track.Title}\"");
-            return LyricsDocumentModel.Empty(OnlineSource);
-        }
-
-        var raw = !string.IsNullOrWhiteSpace(best.SyncedLyrics) ? best.SyncedLyrics : best.PlainLyrics;
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return LyricsDocumentModel.Empty(OnlineSource);
-        }
-
-        var document = LyricsParser.Parse(raw, track.DurationSeconds, OnlineSource, best.Provider);
-        if (document.IsEmpty)
-        {
-            return document;
-        }
-
-        await SaveCacheAsync(track, document, cancellationToken);
-        StartupLog.Write($"lyrics.online.loaded: provider={best.Provider}, track=\"{track.Title}\", lines={document.Lines.Count}");
-        return document;
-    }
-
-    private async Task<LyricsSearchResultModel?> ResolveBestOnlineResultAsync(
-        TrackModel track,
-        CancellationToken cancellationToken)
-    {
-        var query = BuildDefaultQuery(track);
-        using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var pending = new List<Task<LyricsSearchResultModel?>>
-        {
-            ResolveNeteaseLyricsAsync(track, wordOnly: false, raceCancellation.Token),
-            RequestExactAsync(track, raceCancellation.Token),
-            SearchBestOnlineResultAsync(track, query, raceCancellation.Token)
-        };
-
-        while (pending.Count > 0)
-        {
-            var completed = await Task.WhenAny(pending);
-            pending.Remove(completed);
-            LyricsSearchResultModel? result;
-            try
-            {
-                result = await completed;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                result = null;
-            }
-
-            if (result is null)
-            {
-                continue;
-            }
-
-            raceCancellation.Cancel();
-            foreach (var remaining in pending)
-            {
-                _ = ObserveAsync(remaining);
-            }
-
-            return result;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var qqResults = await SearchQqLyricsAsync(track, query, cancellationToken);
-        return qqResults.FirstOrDefault();
-    }
-
-    private async Task<LyricsSearchResultModel?> SearchBestOnlineResultAsync(
-        TrackModel track,
-        string query,
-        CancellationToken cancellationToken)
-    {
-        var results = await RequestSearchAsync(query, cancellationToken);
-        return ScoreResults(results, track, query).FirstOrDefault();
-    }
-
-    private async Task<LyricsDocumentModel?> TryLoadNeteaseWordSyncedLyricsDocumentAsync(
-        TrackModel track,
-        CancellationToken cancellationToken)
-    {
-        var best = await ResolveNeteaseLyricsAsync(track, wordOnly: true, cancellationToken);
-        if (best?.SyncedLyrics is null)
-        {
-            return null;
-        }
-
-        var document = LyricsParser.Parse(
-            best.SyncedLyrics,
-            track.DurationSeconds,
-            OnlineSource,
-            best.Provider);
-        return document.IsEmpty || !document.HasTimedSegments ? null : document;
-    }
-
-    private async Task<LyricsSearchResultModel?> ResolveNeteaseLyricsAsync(
-        TrackModel track, bool wordOnly, CancellationToken cancellationToken)
-    {
-        var direct = GetNeteaseCandidate(track);
-        if (direct is not null)
-        {
-            var result = await FetchNeteaseLyricsAsync(direct, cancellationToken);
-            return !wordOnly || result?.LyricsKind == LyricsSyncKind.WordSynced ? result : null;
-        }
-
-        var results = await SearchNeteaseLyricsAsync(track, BuildDefaultQuery(track), cancellationToken, exactOnly: true);
-        return ScoreResults(results.Where(result => !wordOnly || result.LyricsKind == LyricsSyncKind.WordSynced),
-            track, BuildDefaultQuery(track)).FirstOrDefault();
     }
 
     private static NeteaseSongCandidate? GetNeteaseCandidate(TrackModel track)
@@ -606,12 +431,38 @@ public sealed class LyricsService : ILyricsService
             return Array.Empty<LyricsSearchResultModel>();
         }
 
-        var resolved = await Task.WhenAll(candidates.Select(candidate =>
-            FetchNeteaseLyricsAsync(candidate, cancellationToken)));
-        return resolved
-            .Where(item => item is not null)
-            .Cast<LyricsSearchResultModel>()
-            .ToList();
+        return await CollectCandidatesAsync(candidates.DistinctBy(c => c.Id), FetchNeteaseLyricsAsync, exactOnly, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<LyricsSearchResultModel>> CollectCandidatesAsync<T>(
+        IEnumerable<T> candidates, Func<T, CancellationToken, Task<LyricsSearchResultModel?>> fetch,
+        bool automatic, CancellationToken token)
+    {
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pending = candidates.Select(c => fetch(c, race.Token)).ToList();
+        var results = new List<LyricsSearchResultModel>();
+        Exception? failure = null;
+        while (pending.Count > 0)
+        {
+            var completed = await Task.WhenAny(pending);
+            pending.Remove(completed);
+            try
+            {
+                if (await completed is not { } result) continue;
+                if (automatic && result.LyricsKind == LyricsSyncKind.WordSynced
+                    && LyricsParser.Parse(result.SyncedLyrics ?? "").HasTimedSegments)
+                {
+                    race.Cancel();
+                    foreach (var other in pending) _ = ObserveAsync(other);
+                    return [result];
+                }
+                results.Add(result);
+            }
+            catch (Exception ex) { failure = ex; }
+        }
+        token.ThrowIfCancellationRequested();
+        if (results.Count == 0 && failure != null) throw failure;
+        return results;
     }
 
     private async Task<LyricsSearchResultModel?> FetchNeteaseLyricsAsync(
@@ -767,7 +618,7 @@ public sealed class LyricsService : ILyricsService
     private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchQqLyricsAsync(
         TrackModel track,
         string query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool exactOnly = false)
     {
         var candidates = await SearchQqCandidatesAsync(query, cancellationToken);
         if (candidates.Count == 0)
@@ -776,14 +627,13 @@ public sealed class LyricsService : ILyricsService
         }
 
         var ordered = candidates
+            .Where(c => !exactOnly || (IsExactIdentity(track.Title, c.Title) && IsMatchingArtist(track.Artist, c.Artist)))
             .OrderByDescending(candidate =>
                 MatchScore(track.Title, candidate.Title, 50, 24)
                 + MatchScore(track.Artist, candidate.Artist, 35, 16))
             .Take(6)
             .ToList();
-        var resolved = await Task.WhenAll(ordered.Select(candidate =>
-            FetchQqLyricsAsync(candidate, cancellationToken)));
-        var usable = resolved.Where(result => result is not null).Cast<LyricsSearchResultModel>();
+        var usable = await CollectCandidatesAsync(ordered, FetchQqLyricsAsync, exactOnly, cancellationToken);
         return ScoreResults(usable, track, query).Take(20).ToList();
     }
 
@@ -793,9 +643,15 @@ public sealed class LyricsService : ILyricsService
     {
         var suggestionsTask = SearchQqSuggestionsAsync(query, cancellationToken);
         var searchTask = SearchQqCatalogAsync(query, cancellationToken);
-        await Task.WhenAll(suggestionsTask, searchTask);
-        return suggestionsTask.Result
-            .Concat(searchTask.Result)
+        try { await Task.WhenAll(suggestionsTask, searchTask); }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested &&
+            (suggestionsTask.IsCompletedSuccessfully && suggestionsTask.Result.Count > 0
+             || searchTask.IsCompletedSuccessfully && searchTask.Result.Count > 0))
+        {
+            // The two QQ catalogues are independent. Keep the usable matches.
+        }
+        return new[] { suggestionsTask, searchTask }.Where(task => task.IsCompletedSuccessfully)
+            .SelectMany(task => task.Result)
             .Where(candidate => candidate.Id.Length > 0
                 && candidate.Mid.Length > 0
                 && candidate.Title.Length > 0)
@@ -899,16 +755,24 @@ public sealed class LyricsService : ILyricsService
         QqSongCandidate candidate,
         CancellationToken cancellationToken)
     {
-        var wordSynced = await FetchQqQrcLyricsAsync(candidate, cancellationToken);
-        return wordSynced ?? await FetchQqLineLyricsAsync(candidate, cancellationToken);
-    }
-
-    private async Task<LyricsSearchResultModel?> FetchQqQrcLyricsAsync(
-        QqSongCandidate candidate,
-        CancellationToken cancellationToken)
-    {
-        return await FetchQqMusicUQrcLyricsAsync(candidate, cancellationToken)
-            ?? await FetchLegacyQqQrcLyricsAsync(candidate, cancellationToken);
+        // A failed QRC endpoint must not disable the legacy QRC and line endpoints.
+        Exception? failure = null;
+        Func<QqSongCandidate, CancellationToken, Task<LyricsSearchResultModel?>>[] endpoints =
+            [FetchQqMusicUQrcLyricsAsync, FetchLegacyQqQrcLyricsAsync, FetchQqLineLyricsAsync];
+        foreach (var fetch in endpoints)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (await fetch(candidate, cancellationToken) is { } result) return result;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException)
+            {
+                failure = ex;
+            }
+        }
+        if (failure != null) throw failure;
+        return null;
     }
 
     private async Task<LyricsSearchResultModel?> FetchQqMusicUQrcLyricsAsync(
@@ -1105,6 +969,7 @@ public sealed class LyricsService : ILyricsService
                 .Where(entry => !string.IsNullOrWhiteSpace(entry.Value))
                 .Select(entry => $"{Uri.EscapeDataString(entry.Key)}={Uri.EscapeDataString(entry.Value)}"));
         var uri = new Uri($"https://{host}{path}?{query}");
+        if (!CanQuery) throw new HttpRequestException("Offline");
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.UserAgent.ParseAdd("PrismWave/1.0.0 (+https://github.com/shanbei2033/PrismWave)");
@@ -1123,28 +988,15 @@ public sealed class LyricsService : ILyricsService
         try
         {
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             return await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            StartupLog.Write($"lyrics.online.timeout: host={host}, path={path}");
-            return null;
-        }
-        catch (HttpRequestException exception)
-        {
-            StartupLog.Write($"lyrics.online.network: {exception.Message}");
-            return null;
-        }
-        catch (JsonException exception)
-        {
-            StartupLog.Write($"lyrics.online.json: {exception.Message}");
-            return null;
+            throw new TimeoutException();
         }
     }
 
@@ -1155,6 +1007,7 @@ public sealed class LyricsService : ILyricsService
         CancellationToken cancellationToken)
     {
         var uri = new Uri($"https://{host}{path}");
+        if (!CanQuery) throw new HttpRequestException("Offline");
         using var request = new HttpRequestMessage(HttpMethod.Post, uri)
         {
             Content = new StringContent(
@@ -1178,28 +1031,15 @@ public sealed class LyricsService : ILyricsService
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             return await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            StartupLog.Write($"lyrics.online.timeout: host={host}, path={path}");
-            return null;
-        }
-        catch (HttpRequestException exception)
-        {
-            StartupLog.Write($"lyrics.online.network: {exception.Message}");
-            return null;
-        }
-        catch (JsonException exception)
-        {
-            StartupLog.Write($"lyrics.online.json: {exception.Message}");
-            return null;
+            throw new TimeoutException();
         }
     }
 
@@ -1215,6 +1055,7 @@ public sealed class LyricsService : ILyricsService
                 .Where(entry => !string.IsNullOrWhiteSpace(entry.Value))
                 .Select(entry => $"{Uri.EscapeDataString(entry.Key)}={Uri.EscapeDataString(entry.Value)}"));
         var uri = new Uri($"https://{host}{path}?{query}");
+        if (!CanQuery) throw new HttpRequestException("Offline");
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Accept.ParseAdd("*/*");
         request.Headers.UserAgent.ParseAdd("PrismWave/1.0.0 (+https://github.com/shanbei2033/PrismWave)");
@@ -1229,22 +1070,14 @@ public sealed class LyricsService : ILyricsService
         try
         {
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            response.EnsureSuccessStatusCode();
 
             return await response.Content.ReadAsStringAsync(timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            StartupLog.Write($"lyrics.online.timeout: host={host}, path={path}");
-            return null;
-        }
-        catch (HttpRequestException exception)
-        {
-            StartupLog.Write($"lyrics.online.network: {exception.Message}");
-            return null;
+            throw new TimeoutException();
         }
     }
 
@@ -1279,8 +1112,8 @@ public sealed class LyricsService : ILyricsService
         string query)
     {
         return results
-            .Where(result => !string.IsNullOrWhiteSpace(result.SyncedLyrics) || !string.IsNullOrWhiteSpace(result.PlainLyrics))
-            .DistinctBy(result => $"{result.Provider}|{result.Id}|{result.LyricsKind}", StringComparer.OrdinalIgnoreCase)
+            .Where(result => result.IsAmll || !string.IsNullOrWhiteSpace(result.SyncedLyrics) || !string.IsNullOrWhiteSpace(result.PlainLyrics))
+            .DistinctBy(result => result.IsAmll ? $"AMLL:{result.Id}" : $"{result.Provider}|{result.Id}|{result.LyricsKind}", StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(result => result.LyricsQualityRank)
             .ThenByDescending(result => ScoreResult(result, track, query));
     }
@@ -1333,11 +1166,11 @@ public sealed class LyricsService : ILyricsService
         {
             await using var stream = File.OpenRead(path);
             var document = await JsonSerializer.DeserializeAsync<LyricsDocumentModel>(stream, JsonOptions, cancellationToken);
-            return document is null || document.IsEmpty ? LyricsDocumentModel.Empty(OnlineSource) : document;
+            return document?.Lines is not { Count: > 0 } ? LyricsDocumentModel.Empty(OnlineSource) : document;
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {
-            StartupLog.Write($"lyrics.cache.readFailed: {exception.Message}");
+            StartupLog.Write($"lyrics.cache.readFailed: {exception.GetType().Name}");
             return LyricsDocumentModel.Empty(OnlineSource);
         }
     }
@@ -1345,28 +1178,37 @@ public sealed class LyricsService : ILyricsService
     private async Task SaveCacheAsync(
         TrackModel track,
         LyricsDocumentModel document,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, LyricsDocumentModel? refreshed = null)
     {
-        if (document.IsEmpty)
-        {
-            return;
-        }
-
+        if (document.IsEmpty) return;
+        await _cacheWriter.WaitAsync(cancellationToken);
+        var path = GetCachePath(track);
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            Directory.CreateDirectory(_cacheDirectory);
-            var path = GetCachePath(track);
-            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-            await using (var stream = File.Create(temporary))
+            if (document.SelectionKind == LyricsSelectionKind.Auto)
             {
-                await JsonSerializer.SerializeAsync(stream, document, JsonOptions, cancellationToken);
+                var previous = await LoadCacheAsync(track, cancellationToken);
+                if (Rank(previous) > Rank(document)) return;
+                if (previous.SelectionKind == LyricsSelectionKind.Manual &&
+                    (refreshed?.SelectionKind != LyricsSelectionKind.Manual || previous.EntryId != refreshed.EntryId
+                     || previous.Provider != refreshed.Provider || previous.RawText != refreshed.RawText)) return;
             }
-
+            Directory.CreateDirectory(_cacheDirectory);
+            await using (var stream = File.Create(temporary))
+                await JsonSerializer.SerializeAsync(stream, document, JsonOptions, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, path, overwrite: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StartupLog.Write($"lyrics.cache.writeFailed: {exception.Message}");
+            StartupLog.Write($"lyrics.cache.writeFailed: {exception.GetType().Name}");
+        }
+        finally
+        {
+            _cacheWriter.Release();
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -1466,7 +1308,7 @@ public sealed class LyricsService : ILyricsService
 
     private static string BuildDefaultQuery(TrackModel track)
     {
-        return string.Join(" ", new[] { track.Title, track.Artist }
+        return string.Join(" ", new[] { AmllLyricsClient.Title(track), track.Artist }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 

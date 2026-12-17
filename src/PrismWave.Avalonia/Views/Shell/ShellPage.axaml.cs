@@ -13,6 +13,7 @@ using FluentAvalonia.UI.Controls;
 using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Infrastructure;
 using PrismWave.Avalonia.Views.Placeholders;
+using PrismWave.Avalonia.Views.Player;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Infrastructure.Navigation;
 using PrismWave_WinUI.ViewModels.Shell;
@@ -119,6 +120,7 @@ public partial class ShellPage : UserControl
         }
 
         _isShellLoaded = false;
+        EndCoverFlight();
         MotionPreferences.Changed -= UpdateDockMotion;
         Shell.NavigationRequested -= Shell_NavigationRequested;
         Shell.PropertyChanged -= Shell_PropertyChanged;
@@ -180,7 +182,8 @@ public partial class ShellPage : UserControl
         {
             _propertiesReturn ??= CapturePropertiesReturn();
             Shell.CloseQueuePaneCommand.Execute(null);
-            HideFullPlay();
+            EndCoverFlight();
+            _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
             ShowRoute(request.Route);
             _displayedRoute = request.Route;
             SyncSelection(_propertiesReturn.Route);
@@ -238,8 +241,34 @@ public partial class ShellPage : UserControl
             TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control, scrolls);
     }
 
-    private void ShowImmersive(string route) => ShowImmersive(FullPlayOverlay, FullPlayHost,
-        _createPage(route));
+    private void ShowImmersive(string route)
+    {
+        // Reuse the exiting page so a second click does not replace its bitmap or lyrics.
+        if (route == "FullPlay" && CoverFlight.Active && FullPlayHost.Content is FullPlayPage)
+        {
+            FullPlayOverlay.IsExpanded = true;
+            return;
+        }
+        EndCoverFlight();
+        var page = _createPage(route);
+        if (page is FullPlayPage player && !FullPlayOverlay.IsVisible) BeginCoverFlight(player);
+        ShowImmersive(FullPlayOverlay, FullPlayHost, page);
+    }
+
+    private void BeginCoverFlight(FullPlayPage page)
+    {
+        if (!MotionPreferences.AnimationsEnabled || !Shell.IsPlayerExpanded || !Shell.Playback.HasTrack ||
+            !ShellBottomPlayerBar.CoverSurface.IsEffectivelyVisible || PlayerReveal.Opacity <= 0) return;
+        CoverFlight.Begin(ShellBottomPlayerBar.CoverSurface, ShellBottomPlayerBar.Artwork,
+            page.CoverSurface, page.Artwork, PlayerReveal.Opacity);
+        FullPlayOverlay.Participant = CoverFlight;
+    }
+
+    private void EndCoverFlight()
+    {
+        FullPlayOverlay.Participant = null;
+        CoverFlight.Finish();
+    }
 
     internal static void ShowImmersive(AnimatedReveal overlay, PageTransitionHost host, Control page)
     {
@@ -249,7 +278,12 @@ public partial class ShellPage : UserControl
         overlay.IsExpanded = true;
     }
 
-    private void HideFullPlay() => _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
+    private void HideFullPlay()
+    {
+        if (FullPlayOverlay.IsExpanded && FullPlayHost.Content is FullPlayPage page &&
+            FullPlayHost.TransitionTask.IsCompleted && !CoverFlight.Active) BeginCoverFlight(page);
+        _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
+    }
 
     internal static async Task HideFullPlayAsync(AnimatedReveal overlay, PageTransitionHost host)
     {

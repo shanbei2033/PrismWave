@@ -14,6 +14,7 @@ public sealed record LyricLineModel(
     string Text,
     IReadOnlyList<LyricSegmentModel>? Segments = null)
 {
+    public bool HighlightWholeLine { get; init; }
     public IReadOnlyList<LyricSegmentModel> TimedSegments => Segments ?? Array.Empty<LyricSegmentModel>();
     public bool HasTimedSegments => TimedSegments.Count > 0;
 }
@@ -32,6 +33,13 @@ public sealed record LyricsDocumentModel(
     string? RawText = null,
     LyricsSelectionKind SelectionKind = LyricsSelectionKind.Auto)
 {
+    public string? EntryId { get; init; }
+    public IReadOnlyList<string>? AuthorIds { get; init; }
+    public IReadOnlyList<string>? AuthorUsernames { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LookupIncomplete { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool WordLookupAttempted { get; init; }
     public bool IsEmpty => Lines.Count == 0;
     public bool HasTimedSegments => Lines.Any(line => line.HasTimedSegments);
 
@@ -44,6 +52,7 @@ public sealed record LyricsDocumentModel(
 
 public enum LyricsSyncKind
 {
+    Pending = -1,
     Plain,
     LineSynced,
     WordSynced
@@ -80,13 +89,17 @@ public sealed record LyricsSearchResultModel(
         ? TrackName
         : $"{TrackName} · {ArtistName}";
 
-    public LyricsSyncKind LyricsKind => string.IsNullOrWhiteSpace(SyncedLyrics)
+    public string SearchDetails => string.Join(" · ", new[] { ArtistName, AlbumName, IsAmll ? $"#{Id}" : null }
+        .Where(value => !string.IsNullOrWhiteSpace(value)));
+    public LyricsSyncKind? ParsedKind { get; init; }
+    public bool IsAmll => Provider == "AMLL";
+    public LyricsSyncKind LyricsKind => ParsedKind ?? (IsAmll ? LyricsSyncKind.Pending : string.IsNullOrWhiteSpace(SyncedLyrics)
         ? LyricsSyncKind.Plain
         : QrcWordTimingPattern.IsMatch(SyncedLyrics)
           || YrcWordTimingPattern.IsMatch(SyncedLyrics)
           || EnhancedWordTimingPattern.IsMatch(SyncedLyrics)
             ? LyricsSyncKind.WordSynced
-            : LyricsSyncKind.LineSynced;
+            : LyricsSyncKind.LineSynced);
 
     public int LyricsQualityRank => (int)LyricsKind;
 
@@ -94,6 +107,7 @@ public sealed record LyricsSearchResultModel(
     {
         LyricsSyncKind.WordSynced => "逐字",
         LyricsSyncKind.LineSynced => "逐行",
+        LyricsSyncKind.Pending => "待加载",
         _ => "纯文本"
     };
 }

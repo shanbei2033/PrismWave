@@ -50,6 +50,8 @@ public sealed partial class FullPlayPage : UserControl
     private readonly PlaybackViewModel _viewModel;
     private PlaybackViewModel ViewModel => _viewModel;
 
+    internal Border CoverSurface => FullPlayCover;
+    internal StableCoverImage Artwork => PageArtwork;
     private readonly ISettingsService? _lyricsSettings;
 
     public FullPlayPage() : this(App.Services.Playback, App.Services.SettingsService) { }

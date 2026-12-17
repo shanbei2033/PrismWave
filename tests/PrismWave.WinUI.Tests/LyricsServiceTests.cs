@@ -18,7 +18,7 @@ public sealed class LyricsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadLyricsDocumentAsync_PrefersMatchingSidecarForLocalTrack()
+    public async Task LoadLyricsDocumentAsync_ExplicitLocalPrefersMatchingSidecarWithoutNetwork()
     {
         var audioPath = Path.Combine(_tempDirectory, "Song.mp3");
         await File.WriteAllBytesAsync(audioPath, Array.Empty<byte>());
@@ -27,7 +27,7 @@ public sealed class LyricsServiceTests : IDisposable
         var handler = new StubHttpMessageHandler(_ => throw new InvalidOperationException("Network should not be used."));
         var service = new LyricsService(settings, new HttpClient(handler), Path.Combine(_tempDirectory, "cache"));
 
-        var document = await service.LoadLyricsDocumentAsync(CreateTrack(audioPath));
+        var document = await service.LoadLyricsDocumentAsync(CreateTrack(audioPath), sourceOverride: "local");
 
         Assert.Equal("local", document.Source);
         Assert.Equal("sidecar", document.Provider);
@@ -251,6 +251,259 @@ public sealed class LyricsServiceTests : IDisposable
 
         Assert.NotNull(selectionProperty);
         Assert.Equal("Manual", selectionProperty.GetValue(document)?.ToString());
+    }
+
+    private const string Ttml = """<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="1"><span begin="1" end="2">test</span></p></body></tt>""";
+    private static HttpResponseMessage AmllGet(string lyrics = Ttml) => JsonResponse(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        status = 200, data = new { id = 8765432101234567L, format = "ttml", lyrics, authorIds = new[] { 123 }, authorUsernames = new[] { "tester" } }
+    }));
+    private static HttpResponseMessage AmllSearch(string items = "") => JsonResponse("{\"status\":200,\"data\":{\"items\":[" + items + "]}}");
+    private const string Item = """{"id":8765432101234567,"musicNames":["Song"],"artistNames":["Artist"],"albumNames":["Album"]}""";
+    private static HttpResponseMessage Miss() => new(HttpStatusCode.NotFound);
+    private sealed class Handler(Func<Uri, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<Uri> Requests = new();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests.Enqueue(request.RequestUri!);
+            return respond(request.RequestUri!, token);
+        }
+    }
+    private LyricsService Service(Handler handler, FakeSettingsService? settings = null, int milliseconds = 2000) =>
+        new(settings ?? new FakeSettingsService(CreateSettings()), new HttpClient(handler), _tempDirectory)
+        { SourceBudget = TimeSpan.FromMilliseconds(milliseconds) };
+
+    [Fact]
+    public async Task DelayedAmllWinsOverDirectNeteaseLineAndCachesOnlyWinner()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new Handler(async (uri, ct) =>
+        {
+            if (uri.Host == "music.163.com") return JsonResponse("""{"lrc":{"lyric":"[00:01]early"}}""");
+            if (uri.Host != "api.amll.dev") return Miss();
+            await release.Task.WaitAsync(ct);
+            return AmllGet();
+        });
+        var track = CreateTrack("cached.flac", true) with { OnlineProviderTrackId = "123456" };
+        var lookup = Service(handler).LoadLyricsDocumentAsync(track);
+        Assert.False(lookup.IsCompleted);
+        Assert.Empty(Directory.GetFiles(_tempDirectory));
+        release.SetResult();
+        var doc = await lookup;
+        Assert.True(doc.HasTimedSegments);
+        Assert.Equal("AMLL", doc.Provider);
+        Assert.Equal("online", doc.Source);
+        Assert.Equal("8765432101234567", doc.EntryId);
+        Assert.Equal("tester", Assert.Single(doc.AuthorUsernames!));
+        Assert.Equal("123", Assert.Single(doc.AuthorIds!));
+        Assert.Single(handler.Requests, u => u.Host == "music.163.com");
+        Assert.Contains(handler.Requests, u => u.Query == "?ncmMusicId=123456");
+        var count = handler.Requests.Count;
+        var cached = await Service(handler).LoadLyricsDocumentAsync(track);
+        Assert.True(cached.HasTimedSegments);
+        Assert.Equal(count, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task MidPreservesLeadingZeroAndFallsBackToStructuredSearchOn404()
+    {
+        var handler = new Handler((uri, _) => Task.FromResult(uri.Host != "api.amll.dev" || uri.Query.StartsWith("?qqMusicId=")
+            ? Miss() : uri.AbsolutePath.EndsWith("search") ? AmllSearch(Item) : AmllGet()));
+        var track = CreateTrack("cached.flac") with { Provider = "qq", OnlineProviderTrackId = "0032UZe62rZk9K" };
+        var doc = await Service(handler).LoadLyricsDocumentAsync(track);
+        Assert.Equal("AMLL", doc.Provider);
+        Assert.Equal(["?qqMusicId=0032UZe62rZk9K", "?musicName=Song&artistName=Artist&pageSize=5", "?id=8765432101234567"],
+            handler.Requests.Where(u => u.Host == "api.amll.dev").Select(u => u.Query));
+    }
+
+    [Theory]
+    [InlineData("01 - 1989.flac", "1989")]
+    [InlineData("2024 - Night.mp3", "2024 - Night")]
+    [InlineData("7 Rings", "7 Rings")]
+    [InlineData("1-800-123-4567.mp3", "1-800-123-4567")]
+    public async Task MissingArtistDoesNotSendPathOrLocalId(string title, string expected)
+    {
+        var handler = new Handler((u, _) => Task.FromResult(u.Host == "api.amll.dev" ? AmllSearch() : Miss()));
+        var track = CreateTrack(@"C:\private\music.mp3") with { Id = "1234", Title = title, Artist = "" };
+        var doc = await Service(handler).LoadLyricsDocumentAsync(track);
+        Assert.True(doc.IsEmpty);
+        Assert.False(doc.LookupIncomplete);
+        var url = Assert.Single(handler.Requests, u => u.Host == "api.amll.dev");
+        Assert.Equal($"?musicName={expected}&pageSize=5", Uri.UnescapeDataString(url.Query));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Artist")]
+    public async Task AmbiguousOrOtherVersionsAreManualOnly(string artist)
+    {
+        var items = Item + "," + Item.Replace("8765432101234567", "7") + "," + Item.Replace("8765432101234567", "8").Replace("Song", "Song (Live)");
+        var handler = new Handler((u, _) => Task.FromResult(u.Host == "api.amll.dev" ? AmllSearch(items) : Miss()));
+        var track = CreateTrack("local") with { Artist = artist };
+        var service = Service(handler);
+        Assert.True((await service.LoadLyricsDocumentAsync(track)).IsEmpty);
+        Assert.Equal(3, (await service.SearchOnlineLyricsAsync(track, "Song")).Count);
+        Assert.DoesNotContain(handler.Requests, u => u.Host == "api.amll.dev" && u.AbsolutePath.EndsWith("get"));
+    }
+
+    [Fact]
+    public async Task AutomaticLocalLineCanUpgradeButExplicitLocalAndOfflineStayLocal()
+    {
+        var track = CreateTrack(Path.Combine(_tempDirectory, "Song.flac"));
+        await File.WriteAllBytesAsync(track.Path, []);
+        await File.WriteAllTextAsync(Path.ChangeExtension(track.Path, ".lrc"), "[00:01]local");
+        var handler = new Handler((u, _) => Task.FromResult(u.Host != "api.amll.dev" ? Miss() : u.AbsolutePath.EndsWith("search") ? AmllSearch(Item) : AmllGet()));
+        var settings = new FakeSettingsService(CreateSettings() with { OnlineModeEnabled = false });
+        var service = Service(handler, settings);
+        Assert.Equal("local", (await service.LoadLyricsDocumentAsync(track)).Source);
+        Assert.Empty(await service.SearchOnlineLyricsAsync(track, "Song"));
+        Assert.Null(await service.TryLoadWordSyncedLyricsDocumentAsync(track));
+        Assert.True((await service.LoadSearchResultAsync(track, new("7", "Song", "", "", 0, null, null, "AMLL"))).IsEmpty);
+        Assert.Empty(handler.Requests);
+        await settings.SaveAsync(CreateSettings());
+        Assert.True((await service.LoadLyricsDocumentAsync(track)).HasTimedSegments);
+        Assert.Equal("local", (await service.LoadLyricsDocumentAsync(track, "local")).Source);
+    }
+    [Fact]
+    public async Task ManualEntryLoadsOnSelectionAndSurvivesLateAutoAndRestart()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new Handler(async (u, ct) =>
+        {
+            if (u.Host != "api.amll.dev") return Miss();
+            if (u.Query.StartsWith("?q=")) return AmllSearch(Item + "," + Item);
+            if (u.Query.StartsWith("?musicName="))
+            {
+                await release.Task.WaitAsync(ct);
+                return AmllSearch(Item);
+            }
+            return AmllGet(release.Task.IsCompleted ? Ttml : Ttml.Replace("test", "selected"));
+        });
+        var settings = new FakeSettingsService(CreateSettings());
+        var service = Service(handler, settings);
+        var track = CreateTrack("local");
+        var auto = service.LoadLyricsDocumentAsync(track);
+        var pending = Assert.Single(await service.SearchOnlineLyricsAsync(track, "a & b"));
+        Assert.Equal("待加载", pending.LyricsKindLabel);
+        Assert.Contains(handler.Requests, u => u.Query == "?q=a%20%26%20b&pageSize=5");
+        Assert.DoesNotContain(handler.Requests, u => u.Query.StartsWith("?id="));
+        var manual = await service.LoadSearchResultAsync(track, pending);
+        Assert.Equal(LyricsSelectionKind.Manual, manual.SelectionKind);
+        release.SetResult();
+        await auto;
+        var restarted = await Service(handler, settings).LoadLyricsDocumentAsync(track);
+        Assert.Equal("selected", Assert.Single(restarted.Lines).Text);
+        Assert.Equal(LyricsSelectionKind.Manual, restarted.SelectionKind);
+        Assert.Equal(1, settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task RateLimitHonorsRetryAfterAndKeepsOtherSearchResults()
+    {
+        var handler = new Handler((u, _) =>
+        {
+            var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            limited.Headers.RetryAfter = new(TimeSpan.FromMinutes(1));
+            return Task.FromResult(u.Host == "api.amll.dev" ? limited : u.Host == "lrclib.net"
+                ? JsonResponse("""[{"id":1,"trackName":"Song","artistName":"Artist","plainLyrics":"plain"}]""") : Miss());
+        });
+        var service = Service(handler);
+        for (var i = 0; i < 2; i++) Assert.Equal("lrclib", Assert.Single(await service.SearchOnlineLyricsAsync(CreateTrack("local"), "Song")).Provider);
+        Assert.Single(handler.Requests, u => u.Host == "api.amll.dev");
+    }
+
+    [Fact]
+    public async Task TimedOutAmllUsesNeteaseLineThenRetriesOnReconnect()
+    {
+        var connected = false;
+        var handler = new Handler(async (u, ct) =>
+        {
+            if (u.Host == "music.163.com") return JsonResponse("""{"lrc":{"lyric":"[00:01]line"}}""");
+            if (u.Host != "api.amll.dev") return Miss();
+            if (!connected) await Task.Delay(Timeout.Infinite, ct);
+            return AmllGet();
+        });
+        var service = Service(handler, milliseconds: 120);
+        var track = CreateTrack("remote", true) with { OnlineProviderTrackId = "12" };
+        var fallback = await service.LoadLyricsDocumentAsync(track);
+        Assert.Equal("netease", fallback.Provider);
+        Assert.False(fallback.HasTimedSegments);
+        Assert.True(fallback.LookupIncomplete);
+        connected = true;
+        Assert.Equal("AMLL", (await service.LoadLyricsDocumentAsync(track)).Provider);
+    }
+
+    [Fact]
+    public async Task CancellationAndBadXmlNeverPinOrReplaceLyrics()
+    {
+        var block = true;
+        var handler = new Handler(async (u, ct) =>
+        {
+            if (u.Host != "api.amll.dev") return Miss();
+            if (block) await Task.Delay(Timeout.Infinite, ct);
+            return AmllGet("<tt");
+        });
+        var settings = new FakeSettingsService(CreateSettings());
+        var service = Service(handler, settings);
+        var track = CreateTrack("local");
+        using var cts = new CancellationTokenSource();
+        var load = service.LoadLyricsDocumentAsync(track, cancellationToken: cts.Token);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load);
+        block = false;
+        var failed = await service.LoadSearchResultAsync(track, new("8765432101234567", "Song", "", "", 0, null, null, "AMLL"));
+        Assert.True(failed.IsEmpty);
+        Assert.Equal(0, settings.SaveCount);
+        Assert.Empty(Directory.GetFiles(_tempDirectory));
+    }
+
+    [Theory]
+    [InlineData("Song (Live)")]
+    [InlineData("Song Remix")]
+    [InlineData("Song 翻唱")]
+    public async Task AliasCannotHideDifferentRecording(string variant)
+    {
+        var item = Item.Replace("[\"Song\"]", $"[\"Song\",\"{variant}\"]");
+        var handler = new Handler((u, _) => Task.FromResult(u.Host != "api.amll.dev" ? Miss()
+            : u.AbsolutePath.EndsWith("search") ? AmllSearch(item) : AmllGet()));
+        Assert.True((await Service(handler).LoadLyricsDocumentAsync(CreateTrack("local"))).IsEmpty);
+        Assert.Single(handler.Requests, u => u.Host == "api.amll.dev");
+    }
+
+    [Fact]
+    public async Task LegacyCacheStillLoadsWhileOfflineAndOnlineLineBeatsPlain()
+    {
+        var track = CreateTrack("legacy");
+        var key = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("LEGACY"));
+        var cache = Path.Combine(_tempDirectory, Convert.ToHexString(key).ToLowerInvariant() + ".json");
+        await File.WriteAllTextAsync(cache, """{"lines":[{"timeSeconds":0,"timeLabel":"00:00","text":"old"}],"source":"online","provider":"lrclib","isSynced":false}""");
+        var settings = new FakeSettingsService(CreateSettings() with { OnlineModeEnabled = false });
+        var handler = new Handler((u, _) => Task.FromResult(u.Host == "lrclib.net" && u.AbsolutePath == "/api/get"
+            ? JsonResponse("""{"id":1,"trackName":"Song","artistName":"Artist","syncedLyrics":"[00:01]new"}""") : Miss()));
+        var service = Service(handler, settings);
+        Assert.Equal("old", Assert.Single((await service.LoadLyricsDocumentAsync(track)).Lines).Text);
+        Assert.Empty(handler.Requests);
+        await settings.SaveAsync(CreateSettings());
+        Assert.Equal("new", Assert.Single((await service.LoadLyricsDocumentAsync(track)).Lines).Text);
+    }
+
+    [Fact]
+    public async Task QqLineSurvivesUnavailableAmllAndQrcEndpoints()
+    {
+        var handler = new Handler((u, _) => Task.FromResult(u.Host switch
+        {
+            "api.amll.dev" => JsonResponse("""{"status":503}"""),
+            "c.y.qq.com" when u.AbsolutePath.Contains("smartbox") => JsonResponse(
+                """{"data":{"song":{"itemlist":[{"id":1,"mid":"qqmid","name":"Song","singer":"Artist"}]}}}"""),
+            "c.y.qq.com" when u.AbsolutePath.Contains("fcg_query_lyric") => JsonResponse("""{"lyric":"[00:01]fallback"}"""),
+            "u.y.qq.com" or "c.y.qq.com" => new HttpResponseMessage(HttpStatusCode.BadGateway),
+            _ => Miss()
+        }));
+        var doc = await Service(handler).LoadLyricsDocumentAsync(CreateTrack("local"));
+        Assert.Equal("qqmusic", doc.Provider);
+        Assert.Equal("fallback", Assert.Single(doc.Lines).Text);
+        Assert.True(doc.LookupIncomplete);
     }
 
     public void Dispose()

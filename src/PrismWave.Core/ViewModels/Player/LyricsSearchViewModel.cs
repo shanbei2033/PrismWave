@@ -8,15 +8,17 @@ namespace PrismWave_WinUI.ViewModels.Player;
 public sealed partial class LyricsSearchViewModel : ObservableObject
 {
     private readonly PlaybackViewModel _playback;
+    private readonly TrackModel? _track;
     private CancellationTokenSource? _searchCancellation;
     private string _query;
     private bool _isSearching;
     private bool _isApplying;
-    private string _status = "Search LRCLIB for another lyrics version.";
+    private string _status = "Search for another lyrics version.";
 
     public LyricsSearchViewModel(PlaybackViewModel playback)
     {
         _playback = playback;
+        _track = playback.CurrentTrack;
         _query = string.Join(" ", new[]
         {
             playback.CurrentTrack?.Title,
@@ -55,6 +57,7 @@ public sealed partial class LyricsSearchViewModel : ObservableObject
     [RelayCommand]
     private async Task SearchAsync()
     {
+        if (_track == null || !_playback.IsCurrent(_track)) return;
         var query = Query.Trim();
         if (query.Length == 0)
         {
@@ -72,7 +75,7 @@ public sealed partial class LyricsSearchViewModel : ObservableObject
         try
         {
             var results = await _playback.SearchOnlineLyricsAsync(query, operation.Token);
-            if (operation.IsCancellationRequested)
+            if (operation.IsCancellationRequested || !_playback.IsCurrent(_track))
             {
                 return;
             }
@@ -105,7 +108,7 @@ public sealed partial class LyricsSearchViewModel : ObservableObject
     [RelayCommand]
     private async Task SelectResultAsync(LyricsSearchResultModel? result)
     {
-        if (result is null || IsApplying)
+        if (result is null || IsApplying || _track == null || !_playback.IsCurrent(_track))
         {
             return;
         }

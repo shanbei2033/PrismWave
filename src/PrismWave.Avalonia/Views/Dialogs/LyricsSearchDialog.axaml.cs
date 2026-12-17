@@ -64,6 +64,11 @@ public sealed partial class LyricsSearchDialog : UserControl, IDisposable
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _searchCancellation = cancellation;
         ResultsList.ItemsSource = null;
+        if (_playback.LyricsOnlineDisabled)
+        {
+            StatusText.Text = "请先在设置中开启在线模式";
+            return;
+        }
         StatusText.Text = "正在搜索…";
         try
         {

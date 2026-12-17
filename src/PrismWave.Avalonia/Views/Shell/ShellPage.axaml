@@ -78,5 +78,7 @@
     <media:AnimatedReveal x:Name="FullPlayOverlay" Grid.Row="0" Grid.RowSpan="2" Margin="0" ClosedOffsetY="10" ExitDuration="0:0:0.28">
       <media:PageTransitionHost x:Name="FullPlayHost" />
     </media:AnimatedReveal>
+    <media:SharedCoverLayer x:Name="CoverFlight" Grid.RowSpan="2" IsHitTestVisible="False"
+                            Width="420" Height="420" HorizontalAlignment="Left" VerticalAlignment="Top" RenderTransformOrigin="0%,0%" />
   </Grid>
 </UserControl>

@@ -7,7 +7,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource PrismCardBorderBrush}" />
     </Style>
     <Style Selector="playback|BottomPlayerBar.floating Border#PlayerSurface">
-      <Setter Property="Background" Value="#4223232D" />
+      <Setter Property="Background" Value="#3823232D" />
       <Setter Property="BorderBrush" Value="#1FFFFFFF" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="BoxShadow" Value="0 7 24 -3 #40000000" />
@@ -34,7 +34,7 @@
       <Button x:Name="TrackRegion" Classes="flat" Padding="0" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" Command="{Binding #PlayerRoot.FullPlayCommand}">
         <Grid x:Name="TrackLayout" ColumnDefinitions="54,*" ColumnSpacing="12">
           <media:RoundedSurface x:Name="CoverButton" Width="54" Height="54" CornerRadius="9" Background="{StaticResource PrismSurfaceStrongBrush}">
-            <Grid><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="23" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /><media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="160" /></Grid>
+            <Grid><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="23" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /><media:StableCoverImage x:Name="BarArtwork" SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="160" /></Grid>
           </media:RoundedSurface>
           <StackPanel Grid.Column="1" x:Name="TrackTextStack" VerticalAlignment="Center" Spacing="3">
             <TextBlock Text="{Binding CurrentTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />

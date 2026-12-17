@@ -5,6 +5,14 @@ using Avalonia.Threading;
 
 namespace PrismWave.Avalonia.Controls.Media;
 
+// A participant is painted outside the fading subtree, but shares the same frame and lifetime.
+internal interface IRevealParticipant
+{
+    double DurationMilliseconds(bool expanding, double distance);
+    double Advance(double progress, double from, double to, double seconds);
+    void Finish();
+}
+
 /// <summary>A reversible reveal driven by animation frames, retaining its last frame on interruption.</summary>
 public sealed class AnimatedReveal : Decorator
 {
@@ -58,6 +66,7 @@ public sealed class AnimatedReveal : Decorator
             if (!(value ?? MotionPreferences.AnimationsEnabled)) Settle();
         }
     }
+    internal IRevealParticipant? Participant { get; set; }
     internal Task TransitionTask { get; private set; } = Task.CompletedTask;
     internal Action<Action<TimeSpan>>? AnimationFrameSchedulerOverride { get; set; }
     public bool IsExpanded { get => GetValue(IsExpandedProperty); set => SetValue(IsExpandedProperty, value); }
@@ -115,7 +124,8 @@ public sealed class AnimatedReveal : Decorator
         _toOpacity = IsExpanded ? 1 : 0;
         _toX = IsExpanded ? 0 : ClosedOffsetX;
         _toY = IsExpanded ? 0 : ClosedOffsetY;
-        _durationMilliseconds = (IsExpanded ? EnterDuration : ExitDuration).TotalMilliseconds;
+        _durationMilliseconds = Participant?.DurationMilliseconds(IsExpanded, Math.Abs(_toOpacity - _fromOpacity))
+            ?? (IsExpanded ? EnterDuration : ExitDuration).TotalMilliseconds;
         IsVisible = true;
         _completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         TransitionTask = _completion.Task;
@@ -148,7 +158,8 @@ public sealed class AnimatedReveal : Decorator
         // Ease-out is appropriate on entry, but on exit it leaves only 16% opacity
         // after 100ms of 220ms. Smoothstep keeps a readable middle and a soft tail.
         var eased = _expanding ? 1 - Math.Pow(1 - progress, 3) : progress * progress * (3 - 2 * progress);
-        Opacity = _fromOpacity + (_toOpacity - _fromOpacity) * eased;
+        Opacity = Participant?.Advance(progress, _fromOpacity, _toOpacity, _durationMilliseconds / 1000)
+            ?? _fromOpacity + (_toOpacity - _fromOpacity) * eased;
         UpdateScale();
         _offset.X = _fromX + (_toX - _fromX) * eased;
         _offset.Y = _fromY + (_toY - _fromY) * eased;
@@ -173,6 +184,8 @@ public sealed class AnimatedReveal : Decorator
         _offset.Y = IsExpanded ? 0 : ClosedOffsetY;
         IsHitTestVisible = IsExpanded;
         IsVisible = IsExpanded || KeepVisibleWhenCollapsed;
+        Participant?.Finish();
+        Participant = null;
         CompleteMotion();
     }
 }

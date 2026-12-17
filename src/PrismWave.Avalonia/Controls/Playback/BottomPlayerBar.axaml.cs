@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using PrismWave.Avalonia.Controls.Media;
 using PrismWave_WinUI.ViewModels.Player;
 
 namespace PrismWave.Avalonia.Controls.Playback;
@@ -27,6 +28,9 @@ public partial class BottomPlayerBar : UserControl
     public ICommand? DockCommand { get => GetValue(DockCommandProperty); set => SetValue(DockCommandProperty, value); }
     public string? DockLabel { get => GetValue(DockLabelProperty); set => SetValue(DockLabelProperty, value); }
 
+    internal RoundedSurface CoverSurface => CoverButton;
+    internal StableCoverImage Artwork => BarArtwork;
+
     internal void RefreshBackdrop()
     {
         if (Glass.IsEffectivelyVisible) Glass.InvalidateVisual();
@@ -43,6 +47,7 @@ public partial class BottomPlayerBar : UserControl
         Glass.CornerRadius = DockGlass.Radius * progress;
         PlayerSurface.CornerRadius = new CornerRadius(Glass.CornerRadius);
         CoverButton.CornerRadius = new CornerRadius(9 + 3 * progress);
+        BarArtwork.CornerRadius = 9 + 3 * progress;
         VolumeDivider.Opacity = 1 - .45 * progress;
         TransportControls.Spacing = 12 - 2 * progress;
     }

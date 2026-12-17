@@ -164,6 +164,17 @@ public sealed class StableCoverImage : Panel
         _ = LoadBitmapAsync(source, revision, maxEdge, _loadCancellation.Token);
     }
 
+    // A shared transition borrows the existing cache reference. If the destination is still
+    // decoding, keep this preview under its normal fade instead of exposing a placeholder.
+    internal Bitmap? Artwork => (_pendingImage ?? _currentImage).Source as Bitmap;
+
+    internal void AdoptPreview(Bitmap? bitmap)
+    {
+        if (bitmap is null || string.IsNullOrWhiteSpace(SourcePath)) return;
+        if (_pendingImage != null) PromotePendingImage();
+        _currentImage.Source ??= bitmap;
+    }
+
     private void CancelLoad()
     {
         _loadCancellation?.Cancel();

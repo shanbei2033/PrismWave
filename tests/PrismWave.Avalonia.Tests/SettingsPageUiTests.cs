@@ -42,7 +42,7 @@ public sealed class SettingsPageUiTests
         using var glass = new DockGlass.Frost(new Rect(0, 0, 640, 92));
         surface.Canvas.Clear(new SkiaSharp.SKColor(red, green, blue));
         glass.Paint(surface, surface.Canvas, 1);
-        using var tint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("4223232D") };
+        using var tint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("3823232D") };
         surface.Canvas.DrawRect(0, 0, 640, 92, tint);
         using var frame = surface.Snapshot();
         using var bitmap = SkiaSharp.SKBitmap.FromImage(frame);

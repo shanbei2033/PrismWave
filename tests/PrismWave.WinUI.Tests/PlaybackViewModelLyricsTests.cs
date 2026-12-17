@@ -452,6 +452,44 @@ public sealed class PlaybackViewModelLyricsTests
     }
 
     [Fact]
+    public async Task LateProviderIdentityAndRapidSwitchesCannotDisplaceManualLyrics()
+    {
+        var track = CreateTrack();
+        var playback = new FakePlaybackService(track);
+        var pending = new List<(CancellationToken Token, TaskCompletionSource<LyricsDocumentModel> Result)>();
+        var lyrics = new FakeLyricsService(LyricsDocumentModel.Empty())
+        {
+            Load = token =>
+            {
+                var response = new TaskCompletionSource<LyricsDocumentModel>();
+                pending.Add((token, response));
+                return response.Task;
+            }
+        };
+        var player = new PlaybackViewModel(playback, lyrics);
+        playback.CurrentTrack = track with { Provider = "qq", OnlineProviderTrackId = "0032UZe62rZk9K" };
+        playback.RaiseStateChanged();
+        Assert.Equal(2, pending.Count);
+        foreach (var id in new[] { "B", "C", track.Id })
+        {
+            playback.CurrentTrack = track with { Id = id };
+            playback.RaiseStateChanged();
+        }
+        Assert.Equal(5, pending.Count);
+        Assert.True(await player.ApplyLyricsSearchResultAsync(new("1", "Song", "Artist", "", 120, null, null, "AMLL")));
+        foreach (var (token, response) in pending.AsEnumerable().Reverse())
+        {
+            Assert.True(token.IsCancellationRequested);
+            response.SetResult(new([new(0, "00:00", "stale")], "online", "netease", true));
+        }
+        playback.CurrentTrack = track with { Provider = "netease", OnlineProviderTrackId = "123" };
+        playback.RaiseStateChanged();
+        Assert.Equal("Selected line", Assert.Single(player.Lyrics).Text);
+        Assert.Equal("AMLL", player.LyricsProvider);
+        Assert.False(player.IsLyricsLoading);
+    }
+
+    [Fact]
     public async Task SearchAndApplyLyricsResult_ReplacesDisplayedDocument()
     {
         var track = CreateTrack();
@@ -764,6 +802,7 @@ public sealed class PlaybackViewModelLyricsTests
     {
         public string PreferredSource { get; private set; } = "local";
         public double OffsetSeconds { get; set; }
+        public Func<CancellationToken, Task<LyricsDocumentModel>>? Load { get; init; }
         public bool OnlineMissing { get; set; }
         public IReadOnlyList<LyricsSearchResultModel> SearchResults { get; set; } = Array.Empty<LyricsSearchResultModel>();
         public LyricsDocumentModel? WordSyncedUpgrade { get; set; }
@@ -776,6 +815,7 @@ public sealed class PlaybackViewModelLyricsTests
 
         public Task<LyricsDocumentModel> LoadLyricsDocumentAsync(TrackModel track, string? sourceOverride = null, bool forceOnline = false, CancellationToken cancellationToken = default)
         {
+            if (Load != null) return Load(cancellationToken);
             var source = sourceOverride ?? PreferredSource;
             if (source == "online")
             {

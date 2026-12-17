@@ -136,18 +136,42 @@ public sealed class PlaybackButtonIcon : Control
         {
             var width = size * .19;
             var height = size * .64;
-            context.DrawRectangle(brush, null, new Rect(center.X - size * .27, center.Y - height / 2, width, height), .65, .65);
-            context.DrawRectangle(brush, null, new Rect(center.X + size * .08, center.Y - height / 2, width, height), .65, .65);
+            var radius = Math.Min(width / 2, size * .07);
+            context.DrawRectangle(brush, null, new Rect(center.X - size * .27, center.Y - height / 2, width, height), radius, radius);
+            context.DrawRectangle(brush, null, new Rect(center.X + size * .08, center.Y - height / 2, width, height), radius, radius);
             return;
         }
+        var vertices = new[]
+        {
+            new Point(center.X - size * .20, center.Y - size * .34),
+            new Point(center.X + size * .34, center.Y),
+            new Point(center.X - size * .20, center.Y + size * .34)
+        };
+        var cornerRadius = Math.Min(size * .065, 1.6);
         var triangle = new StreamGeometry();
         using (var path = triangle.Open())
         {
-            path.BeginFigure(new Point(center.X - size * .20, center.Y - size * .34), true);
-            path.LineTo(new Point(center.X + size * .34, center.Y));
-            path.LineTo(new Point(center.X - size * .20, center.Y + size * .34));
+            path.BeginFigure(OffsetToward(vertices[0], vertices[1], cornerRadius), true);
+            for (var i = 1; i < vertices.Length; i++)
+            {
+                var previous = vertices[i - 1];
+                var current = vertices[i];
+                var next = vertices[(i + 1) % vertices.Length];
+                path.LineTo(OffsetToward(current, previous, cornerRadius));
+                path.QuadraticBezierTo(current, OffsetToward(current, next, cornerRadius));
+            }
+            path.LineTo(OffsetToward(vertices[0], vertices[2], cornerRadius));
+            path.QuadraticBezierTo(vertices[0], OffsetToward(vertices[0], vertices[1], cornerRadius));
             path.EndFigure(true);
         }
         context.DrawGeometry(brush, null, triangle);
+    }
+
+    private static Point OffsetToward(Point origin, Point target, double distance)
+    {
+        var dx = target.X - origin.X;
+        var dy = target.Y - origin.Y;
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        return new Point(origin.X + dx / length * distance, origin.Y + dy / length * distance);
     }
 }

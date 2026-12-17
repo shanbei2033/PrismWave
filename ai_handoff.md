@@ -1,8 +1,60 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-17（`main`，PrismWave 2.5.1）
+更新于 2026-12-18（`main`，PrismWave 2.5.2，已发布）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
+
+## 2026-12-18 · PrismWave 2.5.2 发布
+
+- 当前 Avalonia 改动包含 FullPlay 封面无投影实体厚度转场和更圆滑的播放/暂停图标。版本标记已更新至 2.5.2，中文发布说明为 `docs/releases/v2.5.2.md`；README 已同步指向 2.5.2。
+- Windows x64 完整安装包、校验文件及 2.5.1 → 2.5.2 增量补丁位于 `artifacts/release-v2.5.2/`。完整包 `PrismWave-Setup-2.5.2.exe` 为 67,255,473 字节，SHA-256 `E465B81E5069604B065CAF0C93E76634BD11DE1B00CBCD576D4A5E0AC58DA916`；补丁 `PrismWave-Patch-2.5.1-2.5.2.exe` 为 2,854,778 字节，SHA-256 `961986EAD76784DFC2F1984456DB3FC9F7E26DC8EB40815A7621172510DADA0C`。补丁对比 233 个基线文件，只包含 4 个变更文件，低于客户端 128 MiB 限制。保留的 2.5.1 payload 未覆盖。
+- 回归：Avalonia 410/410、共享 Core 726/726；结果分别位于 `.tmp/fullplay-thickness-only-1218/test-results/avalonia-2.5.2.trx` 和 `core-2.5.2.trx`。Windows x64 self-contained Release 发布与 Inno Setup 打包成功；两个安装包的 SHA-256 文件均已复核。GitHub Release `v2.5.2` 已创建并上传完整包、增量包和校验文件。
+
+## 2026-12-18 · FullPlay 封面无投影实体厚度版（当前）
+
+本节取代下方 2026-12-17 的 FullPlay 阴影版记录。负责人明确取消所有转场投影方案：**不要恢复投影阴影、接触影或阴影模糊；当前目标只有封面本体的实体厚度。** 本轮只维护 Avalonia，未构建或启动旧 WinUI；未提交、未推送、未对外发布，也未改动最近播放隔离分支。现有 `artifacts/`、`pics/` 和 `.tmp/` 均保留。
+
+### 当前实现
+
+- `SharedCoverLayer` 通过 Skia 透视绘制正反纹理面和连续圆角挤出侧壁。侧壁保持 13 DIP 的显示厚度，按转场中的封面尺寸换算模型深度；侧面渐变和内侧薄缝只表达卡片材质，封面面部暗化也已移除。共享转场没有背景投影、接触影、阴影模糊或阴影缓存，Pose 中无用的 lift 状态也已删除。
+- FullPlay 自身的 `CoverTiltPresenter` 使用局部 `ShadowOnHover="False"` 策略；专辑、艺术家和歌单卡片仍沿用默认悬停阴影。共享转场开始时继续暂停 FullPlay 倾斜层，避免悬停投影穿透。
+- 连续大幅 retarget、快速反向、长帧恢复和自然落位保持原实现。
+
+### 验证与体验入口
+
+- FullPlay/共享层定向回归 **29/29 通过，0 跳过**：`.tmp/fullplay-thickness-only-1218/test-results/fullplay-thickness-final.trx`。包含实际 Skia 前后面、45°/75°/90°/135°两方向、背面切换、四角闭合、透明封面外无投影像素、悬停无阴影、反向及自然落位。
+- 使用本机已有 `pics/07-fullplay-lyrics.png` 中《无条件》封面裁图验证真实素材，专项测试 1/1 通过：`.tmp/fullplay-thickness-only-1218/test-results/fullplay-real-art-final.trx`。两方向 45°/75°/90° 的 **Headless Skia 模型帧**位于 `.tmp/fullplay-thickness-only-1218/headless-real-art-final/cover-thickness-real-art-*.png`。这些是渲染像素证据，不是实际窗口截图；几何测试帧和状态记录位于 `.tmp/fullplay-thickness-only-1218/headless-final-ours/`。
+- Avalonia Release `dotnet publish` 成功。最终体验目录为 `F:\Project\PrismWave\.tmp\fullplay-thickness-only-1218\publish-final\PrismWave.Avalonia.exe`，文件版本 `2.5.1.0`。最终进程 PID **47680**，窗口标题 `PrismWave`，`Responding=True`。旧窗口 PID **46736** 和前一版体验进程 **13500** 均保留，未关闭，也未覆盖它们的发布目录。
+- 三个窗口均保持运行；未手动操作 FullPlay 真实窗口，未测显示器帧率、实际鼠标悬停手感或高 DPI 实机效果。负责人可在 PID 47680 的最终窗口体验。
+
+## 2026-12-17 · FullPlay 封面翻转、实时阴影与连续落位修复（已取消，历史记录）
+
+历史阴影版记录，已由 2026-12-18 顶部的“无投影实体厚度版”取代。下述阴影像素结论和体验入口仅保留作历史追溯，不是当前要求；后续不得继续完善或恢复该投影方案。
+
+### 已完成的改动
+
+- 重写 `src/PrismWave.Avalonia/Controls/Media/SharedCoverLayer.cs`：封面作为有厚度的实体绕自身竖直中心轴翻转，正面与镜像背面通过 Skia 纹理网格投影绘制；侧边沿同一圆角轮廓挤出，避免直角尖端和切面闪动。
+- 新增 `src/PrismWave.Avalonia/Controls/Media/CoverFlightMotion.cs`：提供透视投影、阴影参数、平滑曲线和带起始速度的标量/二维 Hermite 插值。中心位置、尺寸、圆角、翻转角度和抬升都保留当前姿态与速度，快速反向不会突然折角或丢失角速度。
+- 修复固定大矩形阴影：原阴影只按旋转角缩窄宽度，高度仍固定为封面边长的 92%，与侧转后的图面轮廓不匹配。现在阴影直接复用带厚度封面的透视圆角轮廓，偏移、柔化、透明度和接触影随姿态/抬升更新；Headless Skia 透明封面像素证明正面阴影近似方形、侧转时阴影随封面变窄，动画结束后无残留阴影。
+- 共享封面开始转场时清除并暂停 FullPlay 悬停倾斜层的旧 `BoxShadow`/动画帧，确保只显示共享层的实时投影；转场结束、中断或脱离时恢复该层，避免隐藏封面旧影穿透或落位跳接。
+- 封面缓存替换使用先创建后交换；Skia 图像、着色器、绘制操作都有引用计数和异常清理。Skia 创建失败时保留 Avalonia 位图平面回退，不阻断整段转场。
+- 修复连续窗口重排冻帧：目标每帧移动超过 12 DIP 时，旧逻辑把新段开始时间设为本帧进度，导致新段每帧都从局部进度 0 开始。现在先按本帧时间推进旧段，连同当前速度建立新段，再接入移动后的目标。
+- 快速反向和重排不再重放已计入当前姿态/速度的飞行弧线；只在首次连续段绘制弧线，新段从当前完整姿态与速度自然续接。`AnimatedReveal` 的长帧限幅保留，长停顿恢复后仍按显示帧逐步收敛。
+- `ShellPage.axaml` 的共享图层扩大到 560×560，为透视边缘和柔和阴影留出边界。
+
+### 当前验证
+
+- Avalonia 定向回归：28/28 通过，覆盖实际 SharedCoverLayer/Skia 前面、侧转阴影像素、Finish 清影、反向及窗口重排速度、连续 16 DIP × 4 帧的目标移动与自然落位、FullPlay 实际 Shell 转场矩阵，以及打开中途快速关闭/重开时的姿态保持与自然收敛。定向结果分别见 `.tmp/fullplay-shadow-fix/cover-shadow-transition-targeted.trx` 和 `.tmp/fullplay-shadow-fix/quick-close-open.trx`。
+- Avalonia 全量测试：410/410 通过，0 失败、0 跳过，包含全部 UI 测试和新增转场用例。结果：`.tmp/fullplay-shadow-fix/final-avalonia/avalonia-final.trx`。
+- 真实 Shell/Headless Skia 矩阵覆盖 1280、1440、1600、1920 × 侧栏两态；每种布局中途将窗口增宽 80 DIP 并注入 1 秒帧间隔，封面仍在后续显示帧自然落到最终封面，participant 清空、两端源图恢复且图层中心误差 ≤1 DIP。没有手动调用终点姿态代替自然调度。
+- 阴影像素证据：`.tmp/fullplay-shadow-fix/cover-flight-shadow-front.png`、`cover-flight-shadow-side.png`、`cover-flight-shadow-finished.png`；另保留反向/重排帧与 TRX。验证为 Headless Skia，未测实机刷新率/FPS。
+- `dotnet publish src/PrismWave.Avalonia/PrismWave.Avalonia.csproj --configuration Release --no-restore --output .tmp/fullplay-shadow-fix/publish` 成功。最新 Avalonia 已启动并响应，PID 46736，标题 `PrismWave`，入口 `.tmp/fullplay-shadow-fix/publish/PrismWave.Avalonia.exe`。接手初次检查曾看到旧 Release PID 40784；随后复查时它已不存在，本轮没有手动结束任何窗口。未启动或构建旧 WinUI。
+
+### 接手注意
+
+- 只继续维护 Avalonia 主线及必要的共享 Core，不构建、不启动旧 WinUI。
+- 不要清理现有 `artifacts/`、`pics/` 或任一 `.tmp/` 证据目录。
+- 用户体验当前修复版：`F:\Project\PrismWave\.tmp\fullplay-shadow-fix\publish\PrismWave.Avalonia.exe`（PID 46736）。后续操作前先核对实际进程与路径，不要默认结束已有窗口。
 
 ## 2026-12-17 · Avalonia：AMLL 逐字歌词、浮动栏透明度与 FullPlay 共享封面
 

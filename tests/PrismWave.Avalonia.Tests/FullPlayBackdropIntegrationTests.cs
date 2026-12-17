@@ -8,6 +8,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.Styling;
+using PrismWave.Avalonia.Controls.Playback;
 using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Controls.Lyrics;
 using PrismWave.Avalonia.Views.Player;
@@ -23,6 +24,270 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class FullPlayBackdropIntegrationTests
 {
+    [AvaloniaTheory]
+    [InlineData(1280, true)]
+    [InlineData(1280, false)]
+    [InlineData(1440, true)]
+    [InlineData(1440, false)]
+    [InlineData(1600, true)]
+    [InlineData(1600, false)]
+    [InlineData(1920, true)]
+    [InlineData(1920, false)]
+    public async Task SharedCoverFlightLandsOnTheLiveFullPlayCoverAcrossWindowLayouts(int width, bool sidebarExpanded)
+    {
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.Mode = PageMotionMode.Enabled;
+        var coverPath = Path.Combine(Path.GetTempPath(), "prismwave-cover-flight-" + Guid.NewGuid().ToString("N") + ".png");
+        using (var artwork = new SKBitmap(420, 420))
+        using (var canvas = new SKCanvas(artwork))
+        using (var blue = new SKPaint { Color = SKColors.Blue })
+        {
+            canvas.Clear(SKColors.Red);
+            canvas.DrawRect(210, 0, 210, 420, blue);
+            using var data = artwork.Encode(SKEncodedImageFormat.Png, 100);
+            using var file = File.Create(coverPath);
+            data.SaveTo(file);
+        }
+
+        var playback = new PlaybackStub(coverPath);
+        var viewModel = new PlaybackViewModel(playback, new LyricsStub());
+        var shellViewModel = new ShellViewModel(
+            new MemorySettings(),
+            SettingsPageUiTests.Stub<ILibraryService>.Create(),
+            viewModel);
+        var shell = new ShellPage(shellViewModel,
+            route => route == "FullPlay" ? new FullPlayPage(viewModel) : new Panel());
+        var callbacks = new Queue<Action<TimeSpan>>();
+        var playerReveal = shell.FindControl<AnimatedReveal>("PlayerReveal")!;
+        playerReveal.AnimationsEnabledOverride = false;
+        var reveal = shell.FindControl<AnimatedReveal>("FullPlayOverlay")!;
+        reveal.AnimationFrameSchedulerOverride = callbacks.Enqueue;
+        var window = CreateWindow(shell, width);
+
+        try
+        {
+            shell.FindControl<SplitView>("Nav")!.IsPaneOpen = sidebarExpanded;
+            Render(window);
+            var dock = shell.FindControl<BottomPlayerBar>("ShellBottomPlayerBar")!;
+            for (var attempt = 0; attempt < 100 && dock.Artwork.Artwork is null; attempt++)
+            {
+                await Task.Delay(10);
+                Render(window);
+            }
+            Assert.NotNull(dock.Artwork.Artwork);
+
+            shellViewModel.Navigate("FullPlay");
+            Render(window);
+            var page = Assert.IsType<FullPlayPage>(shell.FindControl<PageTransitionHost>("FullPlayHost")!.Content);
+            var source = dock.CoverSurface;
+            var target = page.CoverSurface;
+            var layer = shell.FindControl<SharedCoverLayer>("CoverFlight")!;
+            Assert.True(layer.Active);
+            for (var attempt = 0; attempt < 100 && page.Artwork.Artwork is null; attempt++)
+            {
+                await Task.Delay(10);
+                Render(window);
+            }
+            Assert.NotNull(page.Artwork.Artwork);
+
+            Assert.Single(callbacks);
+            callbacks.Dequeue()(TimeSpan.Zero);
+            Render(window);
+            var sourceCenter = source.TranslatePoint(
+                new Point(source.Bounds.Width / 2, source.Bounds.Height / 2), window)!.Value;
+            var layerCenter = layer.TranslatePoint(new Point(layer.Width / 2, layer.Height / 2), window)!.Value;
+            Assert.InRange(((Vector)(layerCenter - sourceCenter)).Length, 0, 1);
+
+            Point targetCenter = default;
+            var timestampMilliseconds = 0d;
+            for (var frame = 1; frame <= 60 && callbacks.Count > 0; frame++)
+            {
+                // A one-second dispatcher stall may consume only the bounded recovery
+                // step. Later display frames continue the same flight to its endpoint.
+                timestampMilliseconds += frame == 20 ? 1000 : 16;
+                callbacks.Dequeue()(TimeSpan.FromMilliseconds(timestampMilliseconds));
+                Render(window);
+                if (frame == 12)
+                {
+                    // Force a live destination re-layout during the flight. The next
+                    // sampled frame must continue from the retained pose.
+                    window.Width = width + 80;
+                    Render(window);
+                }
+                if (frame == 12 && Environment.GetEnvironmentVariable("PRISMWAVE_UI_EVIDENCE") is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    using var image = window.CaptureRenderedFrame();
+                    Assert.NotNull(image);
+                    image.Save(Path.Combine(folder, $"cover-flight-shell-{width}-{(sidebarExpanded ? "open" : "closed")}.png"));
+                }
+                if (frame == 36)
+                {
+                    targetCenter = target.TranslatePoint(
+                        new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+                    layerCenter = layer.TranslatePoint(
+                        new Point(layer.Width / 2, layer.Height / 2), window)!.Value;
+                    Assert.InRange(((Vector)(layerCenter - targetCenter)).Length, 0, 5);
+                    Assert.NotNull(layer.Current);
+                    Assert.InRange(Math.Abs(layer.Current!.Value.Angle - Math.Tau), 0, .1);
+                }
+            }
+
+            Assert.True(reveal.TransitionTask.IsCompletedSuccessfully);
+            Assert.Empty(callbacks);
+            Assert.False(layer.Active);
+            Assert.Equal(1, source.Opacity);
+            Assert.Equal(1, target.Opacity);
+            targetCenter = target.TranslatePoint(
+                new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+            layerCenter = layer.TranslatePoint(
+                new Point(layer.Width / 2, layer.Height / 2), window)!.Value;
+            Assert.InRange(((Vector)(layerCenter - targetCenter)).Length, 0, 1);
+        }
+        finally
+        {
+            window.Close();
+            File.Delete(coverPath);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task QuickCloseAndReopenRetainsTheLiveCoverPoseAndSettlesThroughTheShell()
+    {
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.Mode = PageMotionMode.Enabled;
+        var coverPath = Path.Combine(Path.GetTempPath(), "prismwave-cover-reverse-" + Guid.NewGuid().ToString("N") + ".png");
+        using (var artwork = new SKBitmap(420, 420))
+        using (var canvas = new SKCanvas(artwork))
+        using (var blue = new SKPaint { Color = SKColors.Blue })
+        {
+            canvas.Clear(SKColors.Red);
+            canvas.DrawRect(210, 0, 210, 420, blue);
+            using var data = artwork.Encode(SKEncodedImageFormat.Png, 100);
+            using var file = File.Create(coverPath);
+            data.SaveTo(file);
+        }
+
+        var playback = new PlaybackStub(coverPath);
+        var viewModel = new PlaybackViewModel(playback, new LyricsStub());
+        var shellViewModel = new ShellViewModel(
+            new MemorySettings(),
+            SettingsPageUiTests.Stub<ILibraryService>.Create(),
+            viewModel);
+        var shell = new ShellPage(shellViewModel,
+            route => route == "FullPlay" ? new FullPlayPage(viewModel) : new Panel());
+        var callbacks = new Queue<Action<TimeSpan>>();
+        shell.FindControl<AnimatedReveal>("PlayerReveal")!.AnimationsEnabledOverride = false;
+        var reveal = shell.FindControl<AnimatedReveal>("FullPlayOverlay")!;
+        reveal.AnimationFrameSchedulerOverride = callbacks.Enqueue;
+        var window = CreateWindow(shell, 1280);
+
+        try
+        {
+            Render(window);
+            var dock = shell.FindControl<BottomPlayerBar>("ShellBottomPlayerBar")!;
+            for (var attempt = 0; attempt < 100 && dock.Artwork.Artwork is null; attempt++)
+            {
+                await Task.Delay(10);
+                Render(window);
+            }
+            Assert.NotNull(dock.Artwork.Artwork);
+
+            shellViewModel.Navigate("FullPlay");
+            Render(window);
+            var page = Assert.IsType<FullPlayPage>(shell.FindControl<PageTransitionHost>("FullPlayHost")!.Content);
+            for (var attempt = 0; attempt < 100 && page.Artwork.Artwork is null; attempt++)
+            {
+                await Task.Delay(10);
+                Render(window);
+            }
+            Assert.NotNull(page.Artwork.Artwork);
+            var layer = shell.FindControl<SharedCoverLayer>("CoverFlight")!;
+            Assert.Single(callbacks);
+            callbacks.Dequeue()(TimeSpan.Zero);
+            Render(window);
+
+            var timestamp = 0d;
+            for (var frame = 1; frame <= 12; frame++)
+            {
+                timestamp += 16;
+                Assert.Single(callbacks);
+                callbacks.Dequeue()(TimeSpan.FromMilliseconds(timestamp));
+                Render(window);
+            }
+            var beforeClose = Assert.IsType<SharedCoverLayer.Pose>(layer.Current);
+
+            shellViewModel.Navigate("Search");
+            Render(window);
+            Assert.True(layer.Active);
+            DrainPendingFrames(callbacks, TimeSpan.FromMilliseconds(timestamp));
+            Render(window);
+            for (var frame = 0; frame < 5; frame++)
+            {
+                timestamp += 16;
+                DrainPendingFrames(callbacks, TimeSpan.FromMilliseconds(timestamp));
+                Render(window);
+            }
+            var beforeReopen = Assert.IsType<SharedCoverLayer.Pose>(layer.Current);
+            Assert.NotEqual(beforeClose, beforeReopen);
+
+            shellViewModel.Navigate("FullPlay");
+            Render(window);
+            Assert.True(reveal.IsExpanded);
+            Assert.Same(page, shell.FindControl<PageTransitionHost>("FullPlayHost")!.Content);
+            AssertPoseNear(beforeReopen, layer.Current!.Value);
+
+            DrainPendingFrames(callbacks, TimeSpan.FromMilliseconds(timestamp));
+            Render(window);
+            AssertPoseNear(beforeReopen, layer.Current!.Value);
+            timestamp += 16;
+            DrainPendingFrames(callbacks, TimeSpan.FromMilliseconds(timestamp));
+            Render(window);
+            var continued = layer.Current!.Value;
+            Assert.True(
+                ((Vector)(continued.Center - beforeReopen.Center)).Length > .001 ||
+                Math.Abs(continued.Angle - beforeReopen.Angle) > .001,
+                "The reopened FullPlay cover must resume moving on the next display frame.");
+
+            for (var frame = 0; frame < 60 && !reveal.TransitionTask.IsCompleted; frame++)
+            {
+                timestamp += 16;
+                DrainPendingFrames(callbacks, TimeSpan.FromMilliseconds(timestamp));
+                Render(window);
+            }
+
+            Assert.True(reveal.TransitionTask.IsCompletedSuccessfully);
+            Assert.Empty(callbacks);
+            Assert.False(layer.Active);
+            Assert.Equal(1, dock.CoverSurface.Opacity);
+            Assert.Equal(1, page.CoverSurface.Opacity);
+            var targetCenter = page.CoverSurface.TranslatePoint(
+                new Point(page.CoverSurface.Bounds.Width / 2, page.CoverSurface.Bounds.Height / 2), window)!.Value;
+            var layerCenter = layer.TranslatePoint(new Point(layer.Width / 2, layer.Height / 2), window)!.Value;
+            Assert.InRange(((Vector)(layerCenter - targetCenter)).Length, 0, 1);
+        }
+        finally
+        {
+            window.Close();
+            File.Delete(coverPath);
+        }
+    }
+
+    private static void DrainPendingFrames(Queue<Action<TimeSpan>> callbacks, TimeSpan timestamp)
+    {
+        var pending = callbacks.Count;
+        Assert.True(pending > 0, "The active FullPlay reveal must request another frame.");
+        while (pending-- > 0) callbacks.Dequeue()(timestamp);
+    }
+
+    private static void AssertPoseNear(SharedCoverLayer.Pose expected, SharedCoverLayer.Pose actual)
+    {
+        Assert.InRange(((Vector)(expected.Center - actual.Center)).Length, 0, 1e-6);
+        Assert.InRange(Math.Abs(expected.Side - actual.Side), 0, 1e-6);
+        Assert.InRange(Math.Abs(expected.Radius - actual.Radius), 0, 1e-6);
+        Assert.InRange(Math.Abs(expected.Angle - actual.Angle), 0, 1e-6);
+    }
+
     [AvaloniaTheory]
     [InlineData(1280)]
     [InlineData(1440)]
@@ -67,6 +332,7 @@ public sealed class FullPlayBackdropIntegrationTests
             var scale = Assert.IsType<ScaleTransform>(Assert.IsType<Border>(cover.Parent).RenderTransform);
             var plate = cover.FindControl<Border>("Plate")!;
             var transform = Assert.IsType<MatrixTransform>(plate.RenderTransform);
+            Assert.False(cover.ShadowOnHover);
             Assert.Equal(path, image.SourcePath);
             for (var i = 0; i < 100 && !image.Children.OfType<Image>().Any(c => c.Source != null); i++)
             {
@@ -94,6 +360,7 @@ public sealed class FullPlayBackdropIntegrationTests
                 Assert.Equal(expanded ? 1 : 0.93, scale.ScaleX, 4);
                 Assert.Equal(sign, Math.Sign(transform.Matrix.M13));
                 Assert.Equal(sign, Math.Sign(transform.Matrix.M23));
+                Assert.Equal(0, plate.BoxShadow.Count);
                 var center = new Point(210, 210);
                 var delta = plate.TranslatePoint(center, window)!.Value - cover.TranslatePoint(center, window)!.Value;
                 Assert.InRange(((Vector)delta).Length, 0, 0.01);

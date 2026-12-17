@@ -79,6 +79,6 @@
       <media:PageTransitionHost x:Name="FullPlayHost" />
     </media:AnimatedReveal>
     <media:SharedCoverLayer x:Name="CoverFlight" Grid.RowSpan="2" IsHitTestVisible="False"
-                            Width="420" Height="420" HorizontalAlignment="Left" VerticalAlignment="Top" RenderTransformOrigin="0%,0%" />
+                            Width="560" Height="560" HorizontalAlignment="Left" VerticalAlignment="Top" RenderTransformOrigin="0%,0%" />
   </Grid>
 </UserControl>

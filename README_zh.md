@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.1-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.2-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -13,9 +13,14 @@
 PrismWave 是一款基于 **Avalonia 11 + Skia 和 .NET 10** 的跨平台音乐播放器，当前面向 Windows。
 支持真实本地曲库管理、在线推荐、沉浸式全屏歌词舞台、DSD HiFi 播放；服务层抽离为 UI 无关的 `PrismWave.Core`，可跨 UI 框架复用。
 
-## 2.5.1 更新
+## 2.5.2 更新
 
 后续开发只在 [`main`](https://github.com/shanbei2033/PrismWave/tree/main) 上进行。旧版 WinUI 3 的历史可通过 [`v1.1.2`](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) 查看。
+
+- 优化全屏播放页专辑封面的翻转动效，移除转场及悬停阴影，侧转时显示连续圆角实体侧边，并保持快速反向和窗口重排后的平滑落位。
+- 播放栏与 FullPlay 共用的播放和暂停图标边缘更加圆滑。
+
+### 2.5.1 更新回顾
 
 - 修复覆盖安装后开启均衡器可能导致本地和在线歌曲都无法播放的问题。WASAPI 共享、独占和兼容模式均使用随应用提供的播放引擎，无需手动删除旧文件。
 
@@ -81,12 +86,12 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## 最新正式版 v2.5.1（Avalonia 版）
+## 最新正式版 v2.5.2（Avalonia 版）
 
-下载请前往 [v2.5.1 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.1)。
+下载请前往 [v2.5.2 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.2)。
 Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
-Windows x64 安装版 2.5.0 可在应用内增量更新。首次安装或从更早版本升级，请下载完整安装包。
-完整改动请查看[版本说明](docs/releases/v2.5.1.md)。
+Windows x64 安装版 2.5.1 可在应用内增量更新。首次安装或从 2.5.0 及更早版本升级，请下载完整安装包。
+完整改动请查看[版本说明](docs/releases/v2.5.2.md)。
 
 ## 本地打包
 
@@ -96,7 +101,7 @@ Windows x64 安装版 2.5.0 可在应用内增量更新。首次安装或从更�
 .\tools\build_installer.ps1
 ```
 
-脚本读取项目版本。当前 `main` 的安装器与 SHA-256 校验文件会输出到 `artifacts/release-v2.5.1/`。
+脚本读取项目版本。安装器与 SHA-256 校验文件会输出到 `artifacts/release-v<版本号>/`。
 
 ## 音频说明
 

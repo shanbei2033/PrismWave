@@ -1,8 +1,14 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-17（`main`，PrismWave 2.5.0）
+更新于 2026-12-17（`main`，PrismWave 2.5.1）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
+
+## 2026-12-17 PrismWave 2.5.1 · 修复覆盖安装后播放失败
+
+- 发布前全量回归：Core/WinUI 703/703、Avalonia 385/385 通过。工作区 Demo 文件版本 2.5.1.0，窗口响应正常。
+- 旧安装根目录可能残留另一份 `libmpv-2.dll`。2.5.0 枚举设备时使用 `Native` 版，播放时却可能加载根目录版，开启均衡器后各输出模式都可能报 `no audio or video data played`。播放和设备枚举现统一使用应用目录下 `Native/libmpv-2.dll` 的绝对路径，不再修改进程的 DLL 搜索目录。
+- 同名 DLL 共存时已对照验证加载路径。保留均衡器，以零音量在 WASAPI 共享、独占和兼容模式下分别播放 MP3、ALAC，六次均有进度且未回退到静音设备。Release 构建 0 警告 0 错误，音频相关测试 68/68 通过（`artifacts/wasapi-fix-1217/audio.trx`）。[发布说明](docs/releases/v2.5.1.md)；完整安装包和 2.5.0 → 2.5.1 增量包位于 `artifacts/release-v2.5.1/`，保留两个版本的原始 payload。
 
 ## 2026-12-17 PrismWave 2.5.0
 
@@ -487,7 +493,7 @@ dotnet run --project src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
 
-如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号；当前安装器版本为 2.5.0。发布过的版本不要在原位置重新打包。
+如需本地打包，运行 `.\tools\build_installer.ps1`。脚本从 Avalonia 项目读取版本号；当前安装器版本为 2.5.1。发布过的版本不要在原位置重新打包。
 
 **历史记录**　v2.0.0 的 2026-12-11 验证结果：安装器构建成功，Avalonia Release 测试 `129 passed / 0 failed / 0 skipped`；GitHub Release 资产 digest 与本地安装包 SHA-256 一致。不要把 GitHub token 写入本文件或提交到仓库。
 

@@ -1,4 +1,5 @@
 ﻿using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Text;
 using System.IO.Compression;
 using System.Xml.Linq;
@@ -51,6 +52,36 @@ public sealed class BundledLibMpvCodecTests
         finally
         {
             File.Delete(mediaPath);
+        }
+    }
+
+    [Fact]
+    public async Task PlaybackUsesNativeSubdirectoryEvenWhenAnotherLibMpvIsLoaded()
+    {
+        // Simulate an older install without relying on a legacy binary or changing the test output.
+        var otherLibrary = NativeLibrary.Load(FindRepositoryFile("native", "libmpv-winui", "libmpv-2.dll"));
+        var path = WriteEac3Fixture();
+        try
+        {
+            var equalizer = new Equalizer();
+            equalizer.Apply(true, [3, 2, 1, 0, -1, -1, 0, 1, 0, 2]);
+            using var engine = new MpvPlaybackEngine(AudioOutputRoute.WasapiShared, "auto", equalizer);
+            using var process = Process.GetCurrentProcess();
+            var expected = Path.Combine(AppContext.BaseDirectory, "Native", "libmpv-2.dll");
+            Assert.Contains(process.Modules.Cast<ProcessModule>(),
+                module => string.Equals(module.FileName, expected, StringComparison.OrdinalIgnoreCase));
+
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            engine.PlaybackStarted += (_, _) => started.TrySetResult();
+            engine.PlaybackFailed += (_, _) => started.TrySetException(new InvalidOperationException(engine.Error));
+            var track = new TrackModel("test", path, "Silent", "", "", "", null);
+            Assert.True(engine.Load(track, 0, true, out var error), error);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            NativeLibrary.Free(otherLibrary);
+            File.Delete(path);
         }
     }
 

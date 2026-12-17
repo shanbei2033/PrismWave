@@ -21,13 +21,11 @@ public sealed class MpvAudioOutputDeviceEnumerator : IAudioOutputDeviceEnumerato
         cancellationToken.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows()) return Array.Empty<AudioOutputDeviceOption>();
 
-        var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "Native");
-        var libraryPath = Path.Combine(nativeDirectory, "libmpv-2.dll");
+        var libraryPath = MpvPlaybackEngine.LibraryPath;
         if (!File.Exists(libraryPath)) return Array.Empty<AudioOutputDeviceOption>();
 
         try
         {
-            SetDllDirectory(nativeDirectory);
             var library = NativeLibrary.Load(libraryPath);
             try
             {
@@ -110,9 +108,6 @@ public sealed class MpvAudioOutputDeviceEnumerator : IAudioOutputDeviceEnumerato
         public IntPtr Values;
         public IntPtr Keys;
     }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool SetDllDirectory(string path);
 
     private sealed class MpvApi(IntPtr library)
     {

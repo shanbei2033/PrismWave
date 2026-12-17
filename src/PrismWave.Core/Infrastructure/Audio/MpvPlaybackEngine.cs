@@ -8,6 +8,24 @@ namespace PrismWave_WinUI.Infrastructure.Audio;
 
 public sealed class MpvPlaybackEngine : IPlaybackEngine
 {
+    private const string LibraryName = "libmpv-2.dll";
+    internal static string LibraryPath { get; } = Path.Combine(AppContext.BaseDirectory, "Native", LibraryName);
+
+    // P/Invoke caches entry points across engine instances, so keep this handle for the process lifetime.
+    private static readonly Lazy<IntPtr> PlaybackLibrary = new(() =>
+    {
+        var library = NativeLibrary.Load(LibraryPath);
+        StartupLog.Write($"mpv library loaded: {LibraryPath}");
+        return library;
+    });
+
+    static MpvPlaybackEngine()
+    {
+        // Older installations can have a different libmpv beside the executable.
+        NativeLibrary.SetDllImportResolver(typeof(MpvPlaybackEngine).Assembly,
+            static (name, _, _) => name == LibraryName ? PlaybackLibrary.Value : IntPtr.Zero);
+    }
+
     private const int MpvFormatFlag = 3;
     private const int MpvFormatDouble = 5;
     private const int MpvEventShutdown = 1;
@@ -42,12 +60,6 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
 
     public MpvPlaybackEngine(AudioOutputRoute route, string outputDevice, Equalizer? equalizer = null)
     {
-        var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "Native");
-        if (Directory.Exists(nativeDirectory))
-        {
-            SetDllDirectory(nativeDirectory);
-        }
-
         _handle = mpv_create();
         if (_handle == IntPtr.Zero)
         {
@@ -736,51 +748,48 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         public bool Started { get; set; }
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool SetDllDirectory(string lpPathName);
-
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr mpv_create();
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern int mpv_initialize(IntPtr ctx);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern void mpv_terminate_destroy(IntPtr ctx);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr mpv_wait_event(IntPtr ctx, double timeout);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern int mpv_observe_property(IntPtr ctx, ulong userdata, string name, int format);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr mpv_get_property_string(IntPtr ctx, string name);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern void mpv_free(IntPtr pointer);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern int mpv_command(IntPtr ctx, IntPtr args);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern void mpv_wakeup(IntPtr ctx);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_set_option_string(IntPtr ctx, string name, string value);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_set_property(IntPtr ctx, string name, int format, ref int value);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_set_property(IntPtr ctx, string name, int format, ref double value);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_get_property(IntPtr ctx, string name, int format, ref int value);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_get_property(IntPtr ctx, string name, int format, ref double value);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr mpv_error_string(int error);
 }

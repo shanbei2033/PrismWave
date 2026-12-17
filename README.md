@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.0-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.1-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -14,9 +14,13 @@ PrismWave is a cross-platform music player built with **Avalonia 11 + Skia on .N
 It features real local library management, online recommendations, an immersive full-screen lyrics stage, DSD playback support,
 and a shared UI-agnostic core (`PrismWave.Core`) reused across UI frameworks.
 
-## What's new in 2.5.0
+## What's new in 2.5.1
 
 All development now takes place on [`main`](https://github.com/shanbei2033/PrismWave/tree/main). The [`v1.1.2` tag](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) preserves the legacy WinUI 3 history.
+
+- Fixed playback failures after upgrading over an older installation. WASAPI shared, WASAPI exclusive and compatibility mode now use the bundled audio engine even if an older copy is still present. You can keep the equalizer enabled.
+
+### Highlights from 2.5.0
 
 - Adjust the global ten-band equalizer in Settings or during full-screen playback. Choose from six presets, save your own or share a preset with a code.
 - Enable the floating player dock in Settings. Collapse it for more space and move the pointer back to the bottom edge to bring it up.
@@ -83,12 +87,12 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## Latest release: v2.5.0 (Avalonia edition)
+## Latest release: v2.5.1 (Avalonia edition)
 
-Download the Windows x64 installer from the [v2.5.0 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.0).
+Download the Windows x64 installer from the [v2.5.1 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.1).
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
-Use the full installer to upgrade to 2.5.0. Future releases can offer in-app updates when a matching patch is available.
-See the [release notes](docs/releases/v2.5.0.md) for the full list of changes.
+Windows x64 users on 2.5.0 can update in the app. For a new installation or an upgrade from an earlier version, use the full installer.
+See the [release notes](docs/releases/v2.5.1.md) for the full list of changes.
 
 ## Building the installer locally
 
@@ -98,7 +102,7 @@ Install the .NET 10 SDK and Inno Setup 6, then run the following command.
 .\tools\build_installer.ps1
 ```
 
-The script reads the project version. On the current `main` branch it writes the installer and SHA-256 checksum to `artifacts/release-v2.5.0/`.
+The script reads the project version. On the current `main` branch it writes the installer and SHA-256 checksum to `artifacts/release-v2.5.1/`.
 
 ## Audio notes
 

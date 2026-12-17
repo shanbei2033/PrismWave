@@ -19,6 +19,27 @@ public sealed class AnimatedReveal : Decorator
     public static readonly StyledProperty<TimeSpan> ExitDurationProperty =
         AvaloniaProperty.Register<AnimatedReveal, TimeSpan>(nameof(ExitDuration), TimeSpan.FromMilliseconds(220));
     private readonly TranslateTransform _offset = new(0, 12);
+    private ScaleTransform? _scale;
+    public double ClosedScale
+    {
+        get;
+        set
+        {
+            field = value;
+            if (_scale is null)
+            {
+                _scale = new ScaleTransform();
+                RenderTransform = new TransformGroup { Children = { _scale, _offset } };
+            }
+            UpdateScale();
+        }
+    } = 1;
+
+    private void UpdateScale()
+    {
+        if (_scale is not null) _scale.ScaleX = _scale.ScaleY = ClosedScale + (1 - ClosedScale) * Opacity;
+    }
+
     private TaskCompletionSource? _completion;
     private TimeSpan? _lastFrame;
     private double _elapsedMilliseconds;
@@ -43,6 +64,7 @@ public sealed class AnimatedReveal : Decorator
     public bool KeepVisibleWhenCollapsed { get => GetValue(KeepVisibleWhenCollapsedProperty); set => SetValue(KeepVisibleWhenCollapsedProperty, value); }
     public double ClosedOffsetX { get => GetValue(ClosedOffsetXProperty); set => SetValue(ClosedOffsetXProperty, value); }
     public double ClosedOffsetY { get => GetValue(ClosedOffsetYProperty); set => SetValue(ClosedOffsetYProperty, value); }
+    public TimeSpan EnterDuration { get; set; } = TimeSpan.FromMilliseconds(220);
     public TimeSpan ExitDuration { get => GetValue(ExitDurationProperty); set => SetValue(ExitDurationProperty, value); }
 
     public AnimatedReveal()
@@ -80,7 +102,7 @@ public sealed class AnimatedReveal : Decorator
         IsHitTestVisible = IsExpanded;
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null || !(AnimationsEnabledOverride ?? MotionPreferences.AnimationsEnabled) ||
-            (!IsExpanded && ExitDuration <= TimeSpan.Zero))
+            ((IsExpanded ? EnterDuration : ExitDuration) <= TimeSpan.Zero))
         {
             Settle();
             TransitionTask = Task.CompletedTask;
@@ -93,7 +115,7 @@ public sealed class AnimatedReveal : Decorator
         _toOpacity = IsExpanded ? 1 : 0;
         _toX = IsExpanded ? 0 : ClosedOffsetX;
         _toY = IsExpanded ? 0 : ClosedOffsetY;
-        _durationMilliseconds = IsExpanded ? 220 : ExitDuration.TotalMilliseconds;
+        _durationMilliseconds = (IsExpanded ? EnterDuration : ExitDuration).TotalMilliseconds;
         IsVisible = true;
         _completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         TransitionTask = _completion.Task;
@@ -127,6 +149,7 @@ public sealed class AnimatedReveal : Decorator
         // after 100ms of 220ms. Smoothstep keeps a readable middle and a soft tail.
         var eased = _expanding ? 1 - Math.Pow(1 - progress, 3) : progress * progress * (3 - 2 * progress);
         Opacity = _fromOpacity + (_toOpacity - _fromOpacity) * eased;
+        UpdateScale();
         _offset.X = _fromX + (_toX - _fromX) * eased;
         _offset.Y = _fromY + (_toY - _fromY) * eased;
         if (progress >= 1) Settle();
@@ -145,6 +168,7 @@ public sealed class AnimatedReveal : Decorator
     private void Settle()
     {
         Opacity = IsExpanded ? 1 : 0;
+        UpdateScale();
         _offset.X = IsExpanded ? 0 : ClosedOffsetX;
         _offset.Y = IsExpanded ? 0 : ClosedOffsetY;
         IsHitTestVisible = IsExpanded;

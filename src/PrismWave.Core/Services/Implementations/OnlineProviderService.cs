@@ -19,13 +19,17 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     private const string TaiheSignSalt = "0b50b02fd0d73a9c4c8c3a781c30845f";
     private static readonly TimeSpan ProviderSearchTimeout = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan CandidateResolutionTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan SecondCandidateDelay = TimeSpan.FromMilliseconds(350);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ResolutionLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan SearchLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan PlaybackBudget = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan ExpirationSafetyMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan AccountPreferenceGrace = TimeSpan.FromMilliseconds(250);
-    private static readonly TimeSpan FailedResolutionLifetime = TimeSpan.FromSeconds(30);
+    private long _compatibilityRetryAfter;
+    private readonly Dictionary<string, DateTimeOffset> _unsupportedGdSources = new();
+    private readonly SourcePriority _priority;
+    private readonly SemaphoreSlim _compatibilitySlots = new(2, 2);
     private static readonly IReadOnlyList<string> Providers = Array.AsReadOnly(
         new[] { "audius", "netease", "kuwo", "migu", "qq", "kugou", "taihe" });
     private static readonly Regex BracketPattern = new(
@@ -39,6 +43,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex VariantPattern = new(
         @"\b(remix|cover|edit|live|mashup|bootleg|version|vip|flip|instrumental|karaoke|nightcore|rework|(?:\d{4}\s*)?remaster(?:ed)?)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Check the unstripped text: providers often put the only version clue in parentheses.
+    private static readonly Regex AlternateMixPattern = new(
+        @"(?<![a-z])(?:dj|remix(?:ed|es)?|mix|bootleg|mashup|rework|sped[ -]?up|slowed|reverb|nightcore)(?![a-z])|混音|混剪|串烧|加速版?|慢速|降速|慢摇|慢搖|变速|变调|升调|降调|混响|翻唱|伴奏|纯音乐|現場版|现场版|改编版|电音版|電子版|(?:[（(【\[][^()（）【】\[\]]*版[）)】\]])",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex CollaborationSuffixPattern = new(
         @"\s+(?:\+|x|×|with|feat\.?|ft\.?)\s+.+$",
@@ -70,8 +78,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     private readonly IReadOnlyList<string> _providerKeys;
     private readonly OnlineProviderHealthTracker _healthTracker;
     private readonly IOnlineAccountService? _accountService;
+    public MusicSources? BackupSources { get; init; }
     private readonly Func<OnlineQualityPreference> _qualityPreference;
     private readonly object _cacheGate = new();
+    private long _accountRevision;
     private readonly Dictionary<string, CachedResolution> _resolutionCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CachedSearch> _searchCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _kuwoTokenGate = new(1, 1);
@@ -88,6 +98,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     {
         _httpClient = httpClient ?? new HttpClient();
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _priority = new SourcePriority(_timeProvider);
         _healthTracker = healthTracker ?? new OnlineProviderHealthTracker(_timeProvider);
         _accountService = accountService;
         if (_accountService is not null)
@@ -104,13 +115,13 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             .ToList();
     }
 
-    public IReadOnlyList<string> SearchProviders => _providerKeys;
+    public IReadOnlyList<string> SearchProviders => _providerKeys.OrderBy(p => _priority.Rank("search:" + p)).ToArray();
 
     public async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchAsync(
         string query,
         CancellationToken cancellationToken = default)
     {
-        return await SearchAsync(query, _providerKeys, cancellationToken);
+        return await SearchAsync(query, SearchProviders, cancellationToken);
     }
 
     public async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchAsync(
@@ -170,6 +181,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         double durationSeconds = 0,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var normalizedProvider = NormalizeProvider(provider);
         var normalizedId = providerTrackId.Trim();
         if (!_adapters.TryGetValue(normalizedProvider, out var adapter)
@@ -182,11 +194,14 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         candidateBudget.CancelAfter(CandidateResolutionTimeout);
         var operationToken = candidateBudget.Token;
         var quality = _qualityPreference();
+        var route = "play:" + normalizedProvider;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var cacheKey = $"{normalizedProvider}:{normalizedId}:{quality}:anonymous";
         OnlinePlaybackResolution? resolution;
         try
         {
-            var session = await GetSessionSafelyAsync(normalizedProvider, operationToken);
+            var session = await GetSessionSafelyAsync(normalizedProvider, operationToken).WaitAsync(operationToken);
+            operationToken.ThrowIfCancellationRequested();
             cacheKey = session is null
                 ? $"{normalizedProvider}:{normalizedId}:{quality}:anonymous"
                 : $"{normalizedProvider}:{normalizedId}:{quality}:account:{session.SessionRevision}";
@@ -195,7 +210,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 return cached;
             }
 
-            if (!_healthTracker.CanRequest(normalizedProvider))
+            if (!_healthTracker.CanRequest(normalizedProvider) || (!double.IsFinite(_priority.Rank(route)) && session is null))
             {
                 return null;
             }
@@ -203,7 +218,8 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             resolution = await ResolveWithAdapterAsync(
                 adapter,
                 new OnlineProviderResolveContext(normalizedId, coverUrl, durationSeconds, quality, session),
-                operationToken);
+                operationToken).WaitAsync(operationToken);
+            operationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -211,20 +227,21 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         catch (OperationCanceledException)
         {
-            _healthTracker.ReportFailure(normalizedProvider, OnlineProviderFailureKind.NetworkOrProtocol);
+            _priority.Failed(route);
             resolution = null;
         }
         catch (Exception exception)
         {
-            _healthTracker.ReportFailure(normalizedProvider, OnlineProviderFailureKind.NetworkOrProtocol);
+            _priority.Failed(route);
             StartupLog.Write(
                 $"online.providers.resolve.error: provider={normalizedProvider}, id={normalizedId}, {OnlineProviderLogSanitizer.Describe(exception)}");
             resolution = null;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (resolution is not null)
         {
-            _healthTracker.ReportSuccess(normalizedProvider);
+            _priority.Ready(route, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             resolution = resolution with
             {
                 CandidateKey = resolution.CandidateKey ?? OnlinePlaybackCandidateKey.Create(
@@ -306,6 +323,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(exclusions);
+        cancellationToken.ThrowIfCancellationRequested();
         var query = string.Join(
             ' ',
             new[] { track.Title, track.Artist }.Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -315,7 +333,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
 
         var preferred = NormalizeProvider(preferredProvider ?? track.Provider);
-        var cacheKey = $"search:{NormalizeText(track.Title)}:{NormalizeText(track.Artist)}:{preferred}";
+        var cacheKey = $"search:{track.Title.Trim()}:{track.Artist.Trim()}:{track.Album.Trim()}:{track.DurationSeconds:R}:{preferred}:{_qualityPreference()}:{Interlocked.Read(ref _accountRevision)}";
         if (TryGetCachedResolution(cacheKey, out var cached)
             && cached is not null
             && !exclusions.Contains(cached))
@@ -350,9 +368,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (resolution is not null)
         {
-            StoreResolution(cacheKey, resolution with { Attempt = 1 });
+            if (resolution.CandidateKey?.StartsWith("backup:", StringComparison.Ordinal) != true)
+                StoreResolution(cacheKey, resolution with { Attempt = 1 });
             resolution = resolution with { Attempt = Math.Max(1, attempt) };
         }
         else
@@ -361,6 +381,14 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
 
         return resolution;
+    }
+
+    internal void ReportPlaybackFailure(TrackModel track)
+    {
+        if (track.PlaybackSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return;
+        var provider = NormalizeProvider(track.Provider);
+        if (track.BackupSourceName is { } group) BackupSources?.PlaybackFailed(provider, group);
+        else _priority.Failed("play:" + provider);
     }
 
     public void InvalidatePlaybackUrl(string playbackUrl)
@@ -395,6 +423,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
     private void OnAccountChanged(object? sender, OnlineAccountSnapshot snapshot)
     {
+        Interlocked.Increment(ref _accountRevision);
         var provider = NormalizeProvider(snapshot.ProviderKey);
         lock (_cacheGate)
         {
@@ -420,8 +449,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var attemptBudget = new CandidateAttemptBudget(attemptedCandidates);
         var taskProviders = new Dictionary<Task<OnlinePlaybackResolution?>, string>();
-        foreach (var provider in _providerKeys)
+        var providers = _providerKeys.OrderByDescending(IsAuthenticatedProvider)
+            .ThenBy(p => _priority.Rank("play:" + p)).ThenBy(p => _priority.Rank("search:" + p));
+        foreach (var provider in providers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var task = ResolveFromProviderAsync(
                 provider,
                 query,
@@ -431,6 +463,13 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 exclusions,
                 raceCancellation.Token);
             taskProviders[task] = provider;
+            // A synchronous cache/direct hit needs no more anonymous requests.
+            // Authenticated providers are scheduled first so their grace still applies.
+            if (task.IsCompletedSuccessfully && task.Result is { } ready
+                && (!IsAuthenticatedProvider(provider) || IsAccountPreferredResolution(ready)))
+            {
+                break;
+            }
         }
         var pending = taskProviders.Keys.ToList();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -510,6 +549,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         return resolution.IsAuthenticatedSource && resolution.AccountSessionRevision is not null;
     }
 
+    internal bool IsAuthenticatedProvider(string provider) =>
+        _accountService is not null && provider is "netease" or "qq"
+        && _accountService.GetSnapshot(provider).State == OnlineProviderAuthState.Authenticated;
+
     private bool HasPendingAuthenticatedAccount(
         IReadOnlyCollection<Task<OnlinePlaybackResolution?>> pending,
         IReadOnlyDictionary<Task<OnlinePlaybackResolution?>, string> taskProviders)
@@ -519,12 +562,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             return false;
         }
 
-        return pending.Any(task =>
-        {
-            var provider = taskProviders[task];
-            return provider is "netease" or "qq"
-                && _accountService.GetSnapshot(provider).State == OnlineProviderAuthState.Authenticated;
-        });
+        return pending.Any(task => IsAuthenticatedProvider(taskProviders[task]));
     }
 
     private static string BuildCollaborationFallbackQuery(TrackModel track)
@@ -544,7 +582,12 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         OnlinePlaybackExclusions exclusions,
         CancellationToken cancellationToken)
     {
-        var candidates = await SearchProviderSafelyAsync(provider, query, cancellationToken);
+        // Do not delay an account, a preferred platform, or a cold start. Degraded
+        // alternatives get a short head start penalty while healthy results race.
+        if (provider != preferredProvider && !IsAuthenticatedProvider(provider)
+            && _priority.Rank("play:" + provider) >= 15000)
+            await Task.Delay(150, cancellationToken);
+        var candidates = await SearchProviderCoreAsync(provider, query, suppressErrors: true, cancellationToken, playback: true);
         var ranked = candidates
             .Select(candidate => new
             {
@@ -559,16 +602,44 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 item => CandidateKey(item.Candidate),
                 StringComparer.OrdinalIgnoreCase)
             .Where(item => !exclusions.ContainsCandidate(CandidateKey(item.Candidate)))
-            .Take(2);
+            .Take(2)
+            .ToArray();
 
-        foreach (var item in ranked)
+        if (ranked.Length == 0) return null;
+        if (ranked.Length == 1) return await ResolveCandidateAsync(ranked[0].Candidate, cancellationToken);
+
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var first = ResolveCandidateAsync(ranked[0].Candidate, race.Token);
+        Task<OnlinePlaybackResolution?>? second = null;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var candidate = item.Candidate;
-            if (!await attemptBudget.TryAcquireAsync(candidate, cancellationToken))
+            if (!first.IsCompleted)
             {
-                continue;
+                await Task.WhenAny(first, Task.Delay(SecondCandidateDelay, race.Token));
             }
+            if (first.IsCompleted)
+            {
+                return await first ?? await ResolveCandidateAsync(ranked[1].Candidate, race.Token);
+            }
+
+            second = ResolveCandidateAsync(ranked[1].Candidate, race.Token);
+            // Only equally ranked anonymous matches are interchangeable.
+            if (ranked[0].Score == ranked[1].Score && !IsAuthenticatedProvider(provider)
+                && await Task.WhenAny(first, second) == second && await second is { } ready)
+            {
+                return ready;
+            }
+            return await first ?? await second;
+        }
+        finally
+        {
+            race.Cancel();
+            if (second is not null) _ = ObserveProviderTasksAsync([first, second]);
+        }
+
+        async Task<OnlinePlaybackResolution?> ResolveCandidateAsync(OnlineProviderTrackModel candidate, CancellationToken token)
+        {
+            if (!attemptBudget.TryAcquire(candidate, token)) return null;
 
             if (IsDirectPlayableUrl(candidate.DirectAudioUrl))
             {
@@ -581,38 +652,19 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     candidate.DurationSeconds > 0 ? candidate.DurationSeconds : track.DurationSeconds,
                     CandidateKey(candidate),
                     ExpiresAt: _timeProvider.GetUtcNow() + ResolutionLifetime);
-                if (!exclusions.Contains(direct))
-                {
-                    return direct;
-                }
-
-                continue;
+                return exclusions.Contains(direct) ? null : direct;
             }
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(CandidateResolutionTimeout);
-            OnlinePlaybackResolution? resolved;
-            try
-            {
-                resolved = await ResolveAsync(
-                    candidate.Provider,
-                    candidate.ProviderTrackId,
-                    candidate.CoverUrl ?? track.CoverPath,
-                    candidate.DurationSeconds > 0 ? candidate.DurationSeconds : track.DurationSeconds,
-                    timeout.Token);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                continue;
-            }
-
-            if (resolved is not null && !exclusions.Contains(resolved))
-            {
-                return resolved;
-            }
+            var resolved = await ResolveAsync(
+                candidate.Provider,
+                candidate.ProviderTrackId,
+                candidate.CoverUrl ?? track.CoverPath,
+                candidate.DurationSeconds > 0 ? candidate.DurationSeconds : track.DurationSeconds,
+                token);
+            if (resolved is not null && !exclusions.Contains(resolved)) return resolved;
+            return BackupSources == null ? null : await BackupSources.ResolveAsync(track, candidate.Provider,
+                candidate.ProviderTrackId, exclusions, token);
         }
-
-        return null;
     }
 
     private static string CandidateKey(OnlineProviderTrackModel candidate)
@@ -662,14 +714,21 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         string provider,
         string query,
         bool suppressErrors,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool playback = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!_adapters.TryGetValue(provider, out var adapter))
         {
             return Array.Empty<OnlineProviderTrackModel>();
         }
 
-        if (!_healthTracker.CanRequest(provider))
+        var route = "search:" + provider;
+        var cacheKey = $"{provider}:{query.Trim()}";
+        var enrich = adapter is BuiltInOnlineMusicProviderAdapter && provider is "kuwo" or "qq";
+        var rawKey = enrich ? $"raw:{cacheKey}" : cacheKey;
+        if (TryGetCachedSearch(cacheKey, out var cached)) return cached;
+        if (!_healthTracker.CanRequest(provider) || !double.IsFinite(_priority.Rank(route)))
         {
             if (suppressErrors)
             {
@@ -679,20 +738,24 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             throw new InvalidOperationException($"Provider '{provider}' is temporarily unavailable.");
         }
 
-        var cacheKey = $"{provider}:{NormalizeText(query)}";
-        if (TryGetCachedSearch(cacheKey, out var cached))
-        {
-            return cached;
-        }
-
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ProviderSearchTimeout);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var results = await adapter.SearchAsync(query, timeout.Token);
-            _healthTracker.ReportSuccess(provider);
-            StoreSearch(cacheKey, results);
+            if (!enrich || !TryGetCachedSearch(rawKey, out var results))
+            {
+                results = await adapter.SearchAsync(query, timeout.Token).WaitAsync(timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
+                StoreSearch(rawKey, results);
+            }
+            if (enrich && !playback)
+            {
+                results = await EnrichMissingCoversAsync(results, provider, timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
+                StoreSearch(cacheKey, results);
+            }
+            if (results.Count > 0) _priority.Ready(route, stopwatch.Elapsed.TotalMilliseconds);
             stopwatch.Stop();
             StartupLog.Write(
                 $"online.providers.search.provider: provider={provider}, count={results.Count}, elapsed={stopwatch.ElapsedMilliseconds}ms");
@@ -705,7 +768,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         catch (Exception exception)
         {
-            _healthTracker.ReportFailure(provider, OnlineProviderFailureKind.NetworkOrProtocol);
+            _priority.Failed(route, threshold: 3);
             StartupLog.Write(
                 $"online.providers.search.failed: provider={provider}, query=\"{query}\", {OnlineProviderLogSanitizer.Describe(exception)}");
             if (suppressErrors)
@@ -1139,7 +1202,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             cancellationToken);
         if (compatibilityResults.Count > 0)
         {
-            return await EnrichMissingCoversAsync(compatibilityResults, "kuwo", cancellationToken);
+            return compatibilityResults;
         }
 
         var token = await GetKuwoTokenAsync(cancellationToken) ?? string.Empty;
@@ -1163,7 +1226,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             .Select(track => track!)
             .Take(10)
             .ToList();
-        return await EnrichMissingCoversAsync(results, "kuwo", cancellationToken);
+        return results;
     }
 
     private async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchMiguAsync(
@@ -1232,10 +1295,16 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             }
         }
 
+        // Keep usable smartbox results even when the legacy search endpoint stalls.
         var legacyUri = new Uri(
             "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"
             + $"?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=10&w={Uri.EscapeDataString(query)}&format=json");
-        using var legacyDocument = await GetJsonAsync(legacyUri, QqHeaders, cancellationToken);
+        using var legacyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        legacyTimeout.CancelAfter(TimeSpan.FromMilliseconds(smartboxResults.Count > 0 ? 650 : 2000));
+        JsonDocument? legacy;
+        try { legacy = await GetJsonAsync(legacyUri, QqHeaders, legacyTimeout.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return smartboxResults; }
+        using var legacyDocument = legacy;
         if (legacyDocument is not null
             && legacyDocument.RootElement.TryGetProperty("data", out var data)
             && data.TryGetProperty("song", out var song)
@@ -1250,11 +1319,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 .ToList();
             if (results.Count > 0)
             {
-                return await EnrichMissingCoversAsync(results, "qq", cancellationToken);
+                return results;
             }
         }
 
-        return await EnrichMissingCoversAsync(smartboxResults, "qq", cancellationToken);
+        return smartboxResults;
     }
 
     private async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchKugouAsync(
@@ -1355,6 +1424,8 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             {
                 var item = data.EnumerateArray().FirstOrDefault();
                 var url = NormalizeUrl(ReadString(item, "url"));
+                if (!IsDirectPlayableUrl(url) && item.ValueKind == JsonValueKind.Object)
+                    StartupLog.Write($"online.providers.no-url: provider=netease, id={trackId}, code={ReadDouble(item, "code")}, fee={ReadDouble(item, "fee")}");
                 if (IsDirectPlayableUrl(url))
                 {
                     return new OnlinePlaybackResolution(
@@ -1685,10 +1756,23 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         IReadOnlyDictionary<string, string> headers,
         CancellationToken cancellationToken)
     {
+        var compatibility = uri.Host == "music-api.gdstudio.xyz";
+        // A native endpoint can be down even when the adapter succeeds via GD.
+        // Keep the circuit local to the endpoint, without the song/query parameters.
+        var endpoint = "http:" + uri.Host + uri.AbsolutePath;
+        if (!compatibility && !double.IsFinite(_priority.Rank(endpoint))) return null;
+        if (compatibility)
+        {
+            if (GdDeferred(uri)) return null;
+            await _compatibilitySlots.WaitAsync(cancellationToken);
+        }
         try
         {
+            // All compatibility providers use the same host. Recheck after waiting
+            // so an outage does not turn one song into a burst of identical failures.
+            if (compatibility && GdDeferred(uri)) return null;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
+            timeout.CancelAfter(compatibility ? TimeSpan.FromMilliseconds(2500) : RequestTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             ApplyHeaders(request, headers);
             using var response = await _httpClient.SendAsync(
@@ -1697,11 +1781,30 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 timeout.Token);
             if (!response.IsSuccessStatusCode)
             {
+                if (!compatibility && (int)response.StatusCode is 408 or 429 or >= 500)
+                    _priority.Failed(endpoint);
+                if (compatibility && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                {
+                    var now = _timeProvider.GetUtcNow();
+                    var retry = response.Headers.RetryAfter;
+                    var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.FromSeconds(30));
+                    DeferCompatibility(until);
+                }
+                else if (compatibility && (int)response.StatusCode >= 500)
+                {
+                    DeferCompatibility(_timeProvider.GetUtcNow().AddSeconds(5));
+                }
+                else if (compatibility && response.StatusCode == HttpStatusCode.BadRequest
+                    && await UnsupportedGdSourceAsync(response.Content, timeout.Token))
+                {
+                    lock (_cacheGate) _unsupportedGdSources[GdKey(uri)] = _timeProvider.GetUtcNow().AddMinutes(10);
+                }
                 StartupLog.Write(
                     $"online.providers.http.status: host={uri.Host}, path={uri.AbsolutePath}, status={(int)response.StatusCode}");
                 return null;
             }
 
+            if (!compatibility) _priority.Reset(endpoint);
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var encoding = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant();
             if (encoding == "gzip")
@@ -1736,9 +1839,44 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
+            if (compatibility) DeferCompatibility(_timeProvider.GetUtcNow().AddSeconds(5));
+            else _priority.Failed(endpoint);
             StartupLog.Write(
                 $"online.providers.http.error: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
             return null;
+        }
+        finally
+        {
+            if (compatibility) _compatibilitySlots.Release();
+        }
+    }
+
+    private static async Task<bool> UnsupportedGdSourceAsync(HttpContent content, CancellationToken token)
+    {
+        if (content.Headers.ContentLength is > 4096) return false;
+        await using var stream = await content.ReadAsStreamAsync(token);
+        var buffer = new byte[4096];
+        var count = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, count)
+            .Contains("`source` is not supported", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GdKey(Uri uri) => string.Join('&', uri.Query.TrimStart('?').Split('&')
+        .Where(item => item.StartsWith("types=") || item.StartsWith("source=")));
+
+    private bool GdDeferred(Uri uri)
+    {
+        var now = _timeProvider.GetUtcNow();
+        if (now.UtcTicks < Interlocked.Read(ref _compatibilityRetryAfter)) return true;
+        lock (_cacheGate) return _unsupportedGdSources.GetValueOrDefault(GdKey(uri)) > now;
+    }
+
+    private void DeferCompatibility(DateTimeOffset until)
+    {
+        lock (_cacheGate)
+        {
+            if (until.UtcTicks > _compatibilityRetryAfter)
+                Interlocked.Exchange(ref _compatibilityRetryAfter, until.UtcTicks);
         }
     }
 
@@ -2107,7 +2245,8 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
         var requestedVariants = VariantKinds(requested.Title);
         var candidateVariants = VariantKinds(candidate.Title);
-        if (candidateVariants.Except(requestedVariants).Any())
+        if (!candidateVariants.SetEquals(requestedVariants)
+            || !MatchesMix(requested.Title, requested.Album, candidate.Title, candidate.Album))
         {
             return int.MinValue / 2;
         }
@@ -2130,6 +2269,19 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
 
         return score;
+    }
+
+    internal static bool MatchesMix(string title, string album, string otherTitle, string otherAlbum)
+    {
+        // Two remixes by different DJs are not interchangeable either.
+        if (AlternateMixPattern.IsMatch(title) || AlternateMixPattern.IsMatch(otherTitle))
+            return SameLabel(title, otherTitle);
+        return (!AlternateMixPattern.IsMatch(album) && !AlternateMixPattern.IsMatch(otherAlbum))
+            || SameLabel(album, otherAlbum);
+
+        static bool SameLabel(string a, string b) => string.Equals(
+            NonAlphaNumericPattern.Replace(a, string.Empty), NonAlphaNumericPattern.Replace(b, string.Empty),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static string PrimaryArtistKey(string artist)
@@ -2467,7 +2619,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         lock (_cacheGate)
         {
             var now = _timeProvider.GetUtcNow();
-            _searchCache[key] = new CachedSearch(results.ToArray(), now + SearchLifetime);
+            _searchCache[key] = new CachedSearch(results.ToArray(), now + (results.Count == 0 ? TimeSpan.FromSeconds(5) : SearchLifetime));
             TrimCaches(now);
         }
     }
@@ -2488,7 +2640,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
     private void InvalidateSearchCacheForQuery(string query)
     {
-        var suffix = $":{NormalizeText(query)}";
+        var suffix = $":{query.Trim()}";
         lock (_cacheGate)
         {
             foreach (var key in _searchCache.Keys
@@ -2781,7 +2933,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             _attempted = attempted;
         }
 
-        public Task<bool> TryAcquireAsync(
+        public bool TryAcquire(
             OnlineProviderTrackModel candidate,
             CancellationToken cancellationToken)
         {
@@ -2789,11 +2941,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
-                // Each provider already has at most two sequential candidates and a
+                // Each provider already has at most two candidates and a
                 // four-second timeout, inside the shared twelve-second race budget.
                 // A global three-candidate cap let fast unavailable providers consume
                 // every slot before a slower, healthy provider finished its search.
-                return Task.FromResult(_attempted.Add(key));
+                return _attempted.Add(key);
             }
         }
     }

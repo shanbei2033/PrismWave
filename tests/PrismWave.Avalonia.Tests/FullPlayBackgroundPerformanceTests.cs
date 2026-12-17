@@ -14,14 +14,11 @@ public sealed class FullPlayBackgroundPerformanceTests(Xunit.Abstractions.ITestO
     [AvaloniaFact]
     public void ColorFieldFrameGenerationRecordsSteadyStateAndCoverTransitionCost()
     {
-        var pixels = new float[96 * 96 * 4];
+        var pixels = new System.Numerics.Vector3[96 * 96];
         for (var y = 0; y < 96; y++)
         for (var x = 0; x < 96; x++)
         {
-            var offset = (y * 96 + x) * 4;
-            pixels[offset] = x / 95f;
-            pixels[offset + 1] = y / 95f;
-            pixels[offset + 2] = (x + y) / 190f;
+            pixels[y * 96 + x] = new System.Numerics.Vector3(x / 95f, y / 95f, (x + y) / 190f);
         }
         var artwork = new FullPlayBackdropArtwork(pixels, new PixelSize(96, 96));
         var palette = new[] { global::Avalonia.Media.Colors.Coral, global::Avalonia.Media.Colors.CornflowerBlue, global::Avalonia.Media.Colors.Gold };

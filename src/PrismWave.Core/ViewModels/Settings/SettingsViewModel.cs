@@ -23,6 +23,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _ => string.Empty
     };
     private double _lyricsFontSize = LyricsDisplayDefaults.FontSize;
+    private bool _floatingDockEnabled;
     private string _language = "zh-CN";
     private bool _experimentalFeaturesEnabled;
     private bool _onlineModeEnabled = true;
@@ -61,6 +62,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var settings = settingsService.Current;
         _language = settings.Language;
         _lyricsFontSize = LyricsDisplayDefaults.NormalizeFontSize(settings.LyricsFontSize);
+        _floatingDockEnabled = settings.FloatingDockEnabled;
         _experimentalFeaturesEnabled = settings.ExperimentalFeaturesEnabled;
         _onlineModeEnabled = settings.OnlineModeEnabled;
         _onlineQualityPreference = settings.OnlineQualityPreference;
@@ -107,6 +109,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     public OnlineAccountSettingsViewModel OnlineAccounts { get; }
     public LibraryFolderManagerViewModel LibraryFolders { get; }
     public SettingsText Text => SettingsText.For(Language);
+
+    public bool FloatingDockEnabled
+    {
+        get => _floatingDockEnabled;
+        set
+        {
+            if (SetProperty(ref _floatingDockEnabled, value)) Save();
+        }
+    }
 
     public double LyricsFontSize
     {
@@ -355,6 +366,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             Language = Language,
             LyricsFontSize = LyricsFontSize,
+            FloatingDockEnabled = FloatingDockEnabled,
             ExperimentalFeaturesEnabled = ExperimentalFeaturesEnabled,
             OnlineModeEnabled = OnlineModeEnabled,
             OnlineQualityPreference = OnlineQualityPreference,

@@ -10,10 +10,12 @@ public interface IHitsPlaybackSession
     double DurationSeconds { get; }
     bool IsLoading { get; }
     bool IsPlaying { get; }
+    double AudioLevel => 0;
     string? Error { get; }
     event EventHandler? StateChanged;
     long Begin();
     void Play(TrackModel track);
+    void PlayLive(TrackModel track, double offset) => Play(track);
     void Pause();
     void Resume();
     void Seek(double seconds);

@@ -5,10 +5,63 @@ using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
 
-public sealed class RemoteCoverStoreTests : IDisposable
+public sealed class RemoteCoverStoreTests(Xunit.Abstractions.ITestOutputHelper output) : IDisposable
 {
     private readonly string _cache = Path.Combine(Path.GetTempPath(), "prismwave-artwork-tests", Guid.NewGuid().ToString("N"));
     private static readonly Uri Cover = new("https://covers.test/album.png");
+
+    [Fact]
+    public async Task BatchOfDownloadsWithExistingDiskCacheScansOnce()
+    {
+        Directory.CreateDirectory(_cache);
+        for (var i = 0; i < 1000; i++) File.WriteAllBytes(Path.Combine(_cache, $"{i:X64}.img"), [1]);
+        using var handler = new Handler(_ => Task.FromResult(Image()));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache);
+        var before = GC.GetTotalAllocatedBytes(true);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 48; i++) await store.GetAsync(new Uri(Cover, $"{i}.png"));
+        output.WriteLine($"48 downloads: {timer.Elapsed.TotalMilliseconds:F2} ms, {GC.GetTotalAllocatedBytes(true) - before} B");
+        Assert.Equal(1048, Directory.GetFiles(_cache, "*.img").Length);
+        Assert.Equal(1, store.DirectoryScans);
+    }
+
+    [Fact]
+    public async Task ConcurrentWritesTrimOldestFirstAndLeaveRoomForMoreDownloads()
+    {
+        Directory.CreateDirectory(_cache);
+        var oldest = Path.Combine(_cache, "oldest.img");
+        var newer = Path.Combine(_cache, "newer.img");
+        File.WriteAllBytes(oldest, new byte[128]);
+        File.SetLastWriteTimeUtc(oldest, DateTime.UtcNow.AddDays(-2));
+        File.WriteAllBytes(newer, new byte[890]);
+        File.SetLastWriteTimeUtc(newer, DateTime.UtcNow.AddDays(-1));
+        using var handler = new Handler(_ => Task.FromResult(Image()));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache, cacheBudget: 1024);
+        await store.GetAsync(Cover);
+        Assert.True(File.Exists(oldest));
+        await Task.WhenAll(Enumerable.Range(0, 24).Select(i => store.GetAsync(new Uri(Cover, $"{i}.jpg"))));
+        Assert.False(File.Exists(oldest));
+        Assert.True(File.Exists(newer));
+        Assert.Equal(2, store.DirectoryScans);
+        Assert.Equal(965, new DirectoryInfo(_cache).GetFiles("*.img").Sum(file => file.Length));
+        Assert.Empty(Directory.GetFiles(_cache, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task InvalidatedCoverIsNotCountedTwiceWhenBudgetIsTight()
+    {
+        using var handler = new Handler(_ => Task.FromResult(Image()));
+        using var client = new HttpClient(handler);
+        var store = new RemoteCoverStore(client, _cache, cacheBudget: 6);
+        await store.GetAsync(Cover);
+        await store.GetAsync(new Uri(Cover, "second.png"));
+        store.Invalidate(Cover);
+        await store.GetAsync(Cover);
+        Assert.Equal(2, Directory.GetFiles(_cache, "*.img").Length);
+        Assert.Equal(3, handler.Requests);
+    }
 
     private static readonly Uri AudiusCover = new(
         "https://audius-nodes.com/content/baeaaaiqsedfvdb2cjgi4q4j7srfbqeqkraanxybuuhkg64kvo6znqxwhqmr6c/1000x1000.jpg");

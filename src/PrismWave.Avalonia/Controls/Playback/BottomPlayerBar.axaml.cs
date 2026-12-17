@@ -20,6 +20,33 @@ public partial class BottomPlayerBar : UserControl
     public static readonly StyledProperty<ICommand?> QueueCommandProperty =
         StyledProperty<ICommand?>.Register<BottomPlayerBar, ICommand?>(nameof(QueueCommand));
 
+    public static readonly StyledProperty<ICommand?> DockCommandProperty =
+        AvaloniaProperty.Register<BottomPlayerBar, ICommand?>(nameof(DockCommand));
+    public static readonly StyledProperty<string?> DockLabelProperty =
+        AvaloniaProperty.Register<BottomPlayerBar, string?>(nameof(DockLabel));
+    public ICommand? DockCommand { get => GetValue(DockCommandProperty); set => SetValue(DockCommandProperty, value); }
+    public string? DockLabel { get => GetValue(DockLabelProperty); set => SetValue(DockLabelProperty, value); }
+
+    internal void RefreshBackdrop()
+    {
+        if (Glass.IsEffectivelyVisible) Glass.InvalidateVisual();
+    }
+
+    internal void SetDockProgress(double progress)
+    {
+        Classes.Set("floating", progress > 0);
+        Glass.IsVisible = progress > 0;
+        CollapseDock.IsVisible = progress > 0;
+        Glass.Opacity = CollapseDock.Opacity = progress;
+        PlayerSurface.MinHeight = 100 - 8 * progress;
+        PlayerSurface.Padding = new Thickness(22, 10 - 2 * progress);
+        Glass.CornerRadius = DockGlass.Radius * progress;
+        PlayerSurface.CornerRadius = new CornerRadius(Glass.CornerRadius);
+        CoverButton.CornerRadius = new CornerRadius(9 + 3 * progress);
+        VolumeDivider.Opacity = 1 - .45 * progress;
+        TransportControls.Spacing = 12 - 2 * progress;
+    }
+
     public ICommand? FullPlayCommand
     {
         get => GetValue(FullPlayCommandProperty);
@@ -43,9 +70,15 @@ public partial class BottomPlayerBar : UserControl
         {
             ApplyWide();
         }
-        else if (width >= 760)
+        else if (width >= 760 || (width >= 700 && CollapseDock.IsVisible))
         {
             ApplyMedium();
+            if (width < 840 && CollapseDock.IsVisible)
+            {
+                PlayerLayout.ColumnDefinitions[1].Width = new GridLength(280);
+                VolumeSlider.Width = 54;
+                VolumeRegion.Spacing = 4;
+            }
         }
         else
         {

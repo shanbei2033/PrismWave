@@ -30,6 +30,34 @@ public sealed partial class SettingsText
     public string NoTrackSelected => T("未选择歌曲", "未選擇歌曲", "No track selected");
     public string SettingsTitle => T("设置", "設定", "Settings");
     public string BasicTab => T("基本", "基本", "Basic");
+    public string SelectAndTest => T("选歌测试", "選歌測試", "Choose track");
+    public string PickTestTrack => T("选择测试歌曲", "選擇測試歌曲", "Choose test track");
+    public string TestCurrentTrack => T("当前歌曲", "目前歌曲", "Current track");
+    public string TestSource => T("测试", "測試", "Test");
+    public string TestingSource => T("正在读取音频…", "正在讀取音訊…", "Reading audio…");
+    public string PlayingSource => T("当前播放来源", "目前播放來源", "Playback source");
+    public string CachedSource => T("本地缓存", "本機快取", "Audio cache");
+    public string SourceResult(string outcome) => outcome switch
+    {
+        "ready" => T("可读取音频", "可讀取音訊", "Audio readable"),
+        "timeout" => T("请求超时", "請求逾時", "Request timed out"),
+        "need-track" => T("请先选择该平台的歌曲", "請先選擇該平台歌曲", "Select a track from this platform first"),
+        "title-mismatch" or "id-mismatch" => T("歌曲不匹配", "歌曲不符", "Track mismatch"),
+        "short-clip" => T("疑似试听片段", "疑似試聽片段", "Possible preview"),
+        "http" => T("请求失败", "請求失敗", "Request failed"),
+        "ConnectionError" or "SecureConnectionError" or "NameResolutionError" or "HttpRequestException" => T("连接失败", "連線失敗", "Connection failed"),
+        "no-url" or "invalid-url" => T("无有效播放地址", "無有效播放網址", "No playable URL"),
+        _ => T("无法读取音频", "無法讀取音訊", "Cannot read audio")
+    };
+    public string MusicSources => T("备用音源", "備用音源", "Backup sources");
+    public string ImportSource => T("导入 JS / JSON", "匯入 JS / JSON", "Import JS / JSON");
+    public string SubscribeSource => T("添加订阅", "新增訂閱", "Subscribe");
+    public string SubscriptionUrl => T("HTTPS 订阅链接", "HTTPS 訂閱連結", "HTTPS subscription URL");
+    public string RefreshSource => T("更新", "更新", "Update");
+    public string RemoveSource => T("移除", "移除", "Remove");
+    public string SourceSaved => T("配置已保存", "設定已儲存", "Configuration saved");
+    public string SourceError => T("未保存，请检查洛雪 JS 或 JSON 格式、重名或订阅地址。", "未儲存，請檢查洛雪 JS 或 JSON 格式、重名或訂閱網址。", "Not saved. Check LX JS or JSON, duplicate names or subscription URL.");
+    public string SourcePrivacy => T("仅启用可信音源。洛雪脚本可使用歌曲信息发起网络请求。", "僅啟用可信音源。洛雪腳本可使用歌曲資訊發送網路請求。", "Enable trusted sources only. LX scripts can send track details over the network.");
     public string OnlineTab => T("在线", "線上", "Online");
     public string PlaybackTab => T("播放", "播放", "Playback");
     public string DeveloperTab => T("开发者", "開發者", "Developer");
@@ -39,6 +67,7 @@ public sealed partial class SettingsText
     public string LocalLibrary => T("本地曲库", "本機音樂庫", "Local library");
     public string LanguageAndTheme => T("语言与主题", "語言與主題", "Language and theme");
     public string PageMotion => T("页面动效", "頁面動效", "Page animations");
+    public string FloatingDock => T("浮动播放栏", "浮動播放列", "Floating player dock");
     public string MotionEnabled => T("流畅转场（默认）", "流暢轉場（預設）", "Smooth transitions (default)");
     public string MotionFollowSystem => T("跟随系统", "跟隨系統", "Follow system");
     public string MotionOff => T("关闭动画", "關閉動畫", "Off");

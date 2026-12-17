@@ -25,7 +25,13 @@ public sealed class CoverLoadingTests
             Assert.Same(bitmap, Assert.IsType<Image>(Assert.Single(control.Children)).Source);
             window.Content = null;
             Assert.Null(Assert.IsType<Image>(Assert.Single(control.Children)).Source);
+            var replacement = Pixel();
+            CoverBitmapCache.Put(source + "-new", 1600, replacement);
+            control.SourcePath = source + "-new";
+            Assert.Null(Assert.IsType<Image>(Assert.Single(control.Children)).Source);
             window.Content = control;
+            Assert.Same(replacement, Assert.IsType<Image>(Assert.Single(control.Children)).Source);
+            control.SourcePath = source;
             Assert.Same(bitmap, Assert.IsType<Image>(Assert.Single(control.Children)).Source);
         }
         finally { window.Close(); }

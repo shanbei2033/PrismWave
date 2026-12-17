@@ -28,6 +28,7 @@ public sealed class StableCoverImage : Panel
         StableCoverImage, int>(nameof(DecodeMaxEdge), 1600);
 
     private bool _attached;
+    private bool _detached;
     private CancellationTokenSource? _loadCancellation;
     private readonly Image _currentImage;
     private Image? _pendingImage;
@@ -45,12 +46,14 @@ public sealed class StableCoverImage : Panel
         AttachedToVisualTree += (_, _) =>
         {
             _attached = true;
+            _detached = false;
             MotionPreferences.Changed += MotionPreferences_Changed;
             LoadSource(SourcePath);
         };
         DetachedFromVisualTree += (_, _) =>
         {
             _attached = false;
+            _detached = true;
             CancelLoad();
             MotionPreferences.Changed -= MotionPreferences_Changed;
             ++_loadRevision;
@@ -120,6 +123,9 @@ public sealed class StableCoverImage : Panel
 
     private void LoadSource(string? source)
     {
+        // A retained page can still receive binding changes after unloading. Re-read
+        // the latest source on attachment instead of pinning a cached bitmap here.
+        if (_detached) return;
         var maxEdge = DecodeMaxEdge;
         if (_requestedMaxEdge == maxEdge && string.Equals(_requestedSource, source, StringComparison.Ordinal))
         {

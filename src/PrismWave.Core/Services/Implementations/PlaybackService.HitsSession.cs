@@ -27,6 +27,8 @@ public sealed partial class PlaybackService
     double IHitsPlaybackSession.DurationSeconds => _hitsDurationSeconds;
     bool IHitsPlaybackSession.IsLoading => _hitsIsLoading;
     bool IHitsPlaybackSession.IsPlaying => _hitsIsPlaying;
+    double IHitsPlaybackSession.AudioLevel => IsHitsSessionActive && _hitsIsPlaying && _mpvHost.EngineIfCreated is MpvPlaybackEngine engine
+        ? engine.ReadHitsLevel() : 0;
     string? IHitsPlaybackSession.Error => _hitsError;
 
     event EventHandler? IHitsPlaybackSession.StateChanged
@@ -37,6 +39,8 @@ public sealed partial class PlaybackService
 
     long IHitsPlaybackSession.Begin() => BeginHitsSession();
     void IHitsPlaybackSession.Play(TrackModel track) => PlayHitsTrack(track);
+    void IHitsPlaybackSession.PlayLive(TrackModel track, double offset) =>
+        PlayHitsTrack(track with { LiveStartSeconds = offset });
     void IHitsPlaybackSession.Pause() => PauseHitsPlayback();
     void IHitsPlaybackSession.Resume() => ResumeHitsPlayback();
     void IHitsPlaybackSession.Seek(double seconds) => SeekHitsPlayback(seconds);
@@ -102,7 +106,7 @@ public sealed partial class PlaybackService
             autoplay: true,
             loadContext.Sequence,
             loadContext.SourceKey,
-            out var error))
+            out var error, hitsMeter: true))
         {
             SetHitsPlaybackFailed(
                 revision,

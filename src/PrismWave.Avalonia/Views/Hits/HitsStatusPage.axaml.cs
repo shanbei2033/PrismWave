@@ -20,6 +20,9 @@ public partial class HitsStatusPage : UserControl
     private DispatcherTimer? _tickTimer;
     private CancellationTokenSource? _loadCancellation;
     private readonly ScaleTransform _coverScale = new();
+    private readonly ScaleTransform _pulseScale = new();
+    private readonly DispatcherTimer _pulseTimer;
+    private double _pulse;
 
     public HitsStatusPage() : this(App.Services.Hits) { }
 
@@ -28,6 +31,10 @@ public partial class HitsStatusPage : UserControl
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = _viewModel;
+        RadioBackdrop.RenderTransform = _pulseScale;
+        RadioBackdrop.MotionActive = false;
+        _pulseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _pulseTimer.Tick += (_, _) => PulseFrame();
         ConfigureCoverTransitions();
         CoverButton.RenderTransform = _coverScale;
         Loaded += HitsStatusPage_Loaded;
@@ -81,12 +88,15 @@ public partial class HitsStatusPage : UserControl
         MotionPreferences.Changed -= CoverMotionPreferences_Changed;
         _tickTimer?.Stop();
         _tickTimer = null;
+        UpdatePulseState();
     }
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(HitsStatusViewModel.IsPaused) or nameof(HitsStatusViewModel.IsSessionActive))
             Dispatcher.UIThread.Post(UpdateCoverScale);
+        if (e.PropertyName is nameof(HitsStatusViewModel.ShowLiveDot) or nameof(HitsStatusViewModel.CurrentCoverPath))
+            Dispatcher.UIThread.Post(UpdatePulseState);
     }
 
     private void ConfigureCoverTransitions()
@@ -116,9 +126,36 @@ public partial class HitsStatusPage : UserControl
 
     private void UpdateCoverScale()
     {
+        UpdatePulseState();
         var scale = _viewModel.IsSessionActive && !_viewModel.IsPaused ? 1.0 : 0.93;
         _coverScale.ScaleX = scale;
         _coverScale.ScaleY = scale;
+    }
+
+    private void UpdatePulseState()
+    {
+        var active = _loadCancellation is not null && _viewModel.ShowLiveDot && !_viewModel.HasSessionError
+            && MotionPreferences.AnimationsEnabled && !string.IsNullOrWhiteSpace(_viewModel.CurrentCoverPath);
+        RadioBackdrop.MotionActive = active;
+        if (active)
+        {
+            if (!_pulseTimer.IsEnabled) _pulseTimer.Start();
+            return;
+        }
+        _pulseTimer.Stop();
+        _pulse = 0;
+        _pulseScale.ScaleX = _pulseScale.ScaleY = 1;
+        RadioBackdrop.Opacity = .82;
+    }
+
+    private void PulseFrame()
+    {
+        if (!RadioBackdrop.IsEffectivelyVisible || !RadioBackdrop.IsArtworkLoaded) return;
+        var level = _viewModel.AudioLevel;
+        // Short attack and a longer release keep the artwork responsive without flashing.
+        _pulse += (level - _pulse) * (level > _pulse ? .58 : .16);
+        _pulseScale.ScaleX = _pulseScale.ScaleY = 1 + .065 * _pulse;
+        RadioBackdrop.Opacity = .82 + .16 * _pulse;
     }
 
     private void BackButton_Click(object? sender, RoutedEventArgs e)

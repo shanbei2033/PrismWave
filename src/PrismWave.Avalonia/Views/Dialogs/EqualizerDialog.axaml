@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PrismWave.Avalonia.Views.Dialogs.EqualizerDialog">
+  <StackPanel Width="480" Spacing="14">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+      <ComboBox x:Name="Presets" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"
+                PlaceholderText="{Binding EqCustom}" AutomationProperties.Name="{Binding EqPreset}" />
+      <ToggleSwitch Grid.Column="1" x:Name="EnabledToggle" IsCheckedChanged="EnabledChanged"
+                    AutomationProperties.Name="{Binding EqualizerTitle}" OnContent="{Binding On}" OffContent="{Binding Off}"/>
+    </Grid>
+    <Border Background="{StaticResource PrismSurfaceBrush}" BorderBrush="{StaticResource PrismCardBorderBrush}"
+            BorderThickness="1" CornerRadius="10" Padding="6,12">
+      <UniformGrid x:Name="Bands" Rows="1" Columns="10" />
+    </Border>
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBox x:Name="PresetName" Watermark="{Binding EqName}" AutomationProperties.Name="{Binding EqName}" MaxLength="24"/>
+      <Button Grid.Column="1" x:Name="SavePreset" Content="{Binding EqSave}" Click="SaveClicked"/>
+      <Button Grid.Column="2" x:Name="DeletePreset" Click="DeleteClicked"/>
+    </Grid>
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <Button Content="{Binding EqShare}" Click="ShareClicked"/>
+      <Button Content="{Binding EqImport}" Click="ImportClicked"/>
+    </StackPanel>
+    <TextBlock x:Name="Status" Classes="caption" MinHeight="18" TextWrapping="Wrap"/>
+  </StackPanel>
+</UserControl>

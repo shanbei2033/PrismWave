@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 
@@ -13,22 +14,33 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     private const int MpvEventEndFileId = 7;
     private const int MpvEventFileLoadedId = 8;
     private const int MpvEventPlaybackRestartId = 21;
+    private const int MpvEventPropertyChangeId = 22;
+    private const ulong DevicesChanged = 1;
+    private const ulong OutputChanged = 2;
     private const int MpvEndFileReasonEof = 0;
     private const int MpvEndFileReasonStop = 2;
 
     private readonly object _gate = new();
+    private readonly object _eventReadGate = new();
     private readonly object _loadContextGate = new();
     private readonly Queue<EngineLoadContext> _pendingLoadContexts = new();
     private readonly Thread _eventThread;
     private IntPtr _handle;
-    private bool _disposed;
-    private bool _loaded;
+    private volatile bool _disposed;
+    private volatile bool _loaded;
+    private volatile bool _silentOutput;
+    private volatile bool _hasPhysicalOutput;
+    private long _nextOutputRetry;
+    public bool IsUsingSilentOutput => _silentOutput;
+    public bool HasPhysicalOutput => _hasPhysicalOutput;
     private int _suppressedStopEvents;
     private long _nextInternalLoadSequence;
     private long _latestLoadSequence;
     private EngineLoadContext? _openedLoadContext;
 
-    public MpvPlaybackEngine(AudioOutputRoute route, string outputDevice)
+    private readonly Equalizer? _equalizer;
+
+    public MpvPlaybackEngine(AudioOutputRoute route, string outputDevice, Equalizer? equalizer = null)
     {
         var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "Native");
         if (Directory.Exists(nativeDirectory))
@@ -53,6 +65,9 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         SetOption("cache-on-disk", "no");
         SetOption("network-timeout", "20");
         SetOption("audio-client-name", "PrismWave");
+        // mpv's timed null sink keeps the decoder, media clock and EOF active.
+        // It is selected only if opening the requested real output failed.
+        SetOption("audio-fallback-to-null", "yes");
         ApplyOutputOptions(route, outputDevice);
 
         var initializeResult = mpv_initialize(_handle);
@@ -61,12 +76,49 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
             throw new InvalidOperationException($"mpv_initialize failed: {ErrorString(initializeResult)}");
         }
 
+        mpv_observe_property(_handle, DevicesChanged, "audio-device-list", 0);
+        mpv_observe_property(_handle, OutputChanged, "current-ao", 0);
         _eventThread = new Thread(EventLoop)
         {
             IsBackground = true,
             Name = "PrismWave mpv event loop"
         };
         _eventThread.Start();
+        _equalizer = equalizer;
+        if (_equalizer is not null)
+        {
+            _equalizer.FilterChanged += SetEqualizer;
+            if (_equalizer.Filter is { Length: > 0 } filter) SetEqualizer(filter);
+        }
+    }
+
+    private bool _meterEnabled;
+    internal void SetHitsMeter(bool enabled)
+    {
+        if (_meterEnabled == enabled) return;
+        _meterEnabled = enabled;
+        SetEqualizer(_equalizer?.Filter ?? "");
+    }
+
+    internal double ReadHitsLevel()
+    {
+        if (!_meterEnabled || _disposed || !_loaded) return 0;
+        var value = ReadProperty("af-metadata/hits/by-key/lavfi.astats.Overall.RMS_level");
+        return double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var db) && double.IsFinite(db)
+            ? Math.Clamp((db + 46) / 39, 0, 1) : 0;
+    }
+
+    private void SetEqualizer(string filter)
+    {
+        const string meter = "@hits:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]";
+        var chain = !_meterEnabled ? filter : filter.Length == 0 ? meter : filter + "," + meter;
+        var result = Command("set", "af", chain);
+        if (result < 0 && _meterEnabled)
+        {
+            _meterEnabled = false;
+            result = Command("set", "af", filter);
+        }
+        if (result < 0) StartupLog.Write($"mpv equalizer failed: {ErrorString(result)}");
     }
 
     public double PositionSeconds => GetDouble("time-pos");
@@ -115,7 +167,12 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
             SetFlag("pause", !autoplay);
             Interlocked.Increment(ref _suppressedStopEvents);
             loadContext = RegisterPendingLoad(loadSequence, sourceKey);
-            var result = Command("loadfile", source, "replace");
+            // Per-file option: start at the live position without first buffering
+            // the intro. Never carry the offset into the restored library queue.
+            var result = track.LiveStartSeconds > 0 && double.IsFinite(track.LiveStartSeconds)
+                ? Command("loadfile", source, "replace", "-1",
+                    FormattableString.Invariant($"start={track.LiveStartSeconds:F3}"))
+                : Command("loadfile", source, "replace");
             if (result < 0)
             {
                 loadContext.Cancelled = true;
@@ -182,19 +239,20 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
 
     public void Dispose()
     {
-        if (_disposed)
+        IntPtr handle;
+        lock (_gate)
         {
-            return;
+            if (_disposed) return;
+            _disposed = true;
+            _loaded = false;
+            handle = _handle;
+            mpv_wakeup(handle);
+            // Wait only for the native event copy, never for a managed callback
+            // (a callback can itself replace this engine).
+            lock (_eventReadGate) _handle = IntPtr.Zero;
         }
-
-        _disposed = true;
-        var handle = _handle;
-        _handle = IntPtr.Zero;
-        if (handle != IntPtr.Zero)
-        {
-            mpv_command_string(handle, "quit");
-            mpv_terminate_destroy(handle);
-        }
+        if (_equalizer is not null) _equalizer.FilterChanged -= SetEqualizer;
+        mpv_terminate_destroy(handle);
     }
 
     private void EventLoop()
@@ -203,25 +261,28 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         {
             try
             {
-                var handle = _handle;
-                if (handle == IntPtr.Zero)
+                int eventId;
+                ulong replyUserData;
+                MpvEventEndFile? endFile = null;
+                lock (_eventReadGate)
                 {
-                    return;
+                    if (_disposed) return;
+                    var eventPointer = mpv_wait_event(_handle, 0.25);
+                    if (_disposed) return;
+                    if (eventPointer == IntPtr.Zero) continue;
+                    // Both the event and its payload belong to the mpv handle.
+                    var evt = Marshal.PtrToStructure<MpvEvent>(eventPointer);
+                    eventId = evt.EventId;
+                    replyUserData = evt.ReplyUserData;
+                    if (eventId == MpvEventEndFileId && evt.Data != IntPtr.Zero)
+                        endFile = Marshal.PtrToStructure<MpvEventEndFile>(evt.Data);
                 }
-
-                var eventPointer = mpv_wait_event(handle, 0.25);
-                if (eventPointer == IntPtr.Zero)
-                {
-                    continue;
-                }
-
-                var evt = Marshal.PtrToStructure<MpvEvent>(eventPointer);
-                if (evt.EventId == MpvEventShutdown)
-                {
-                    return;
-                }
-
-                HandleEvent(evt);
+                if (_disposed || eventId == MpvEventShutdown) return;
+                HandleEvent(eventId, replyUserData, endFile);
+                if (_disposed) return;
+                // An occupied endpoint can become available without a hotplug.
+                if (_silentOutput && _hasPhysicalOutput && _loaded && Environment.TickCount64 >= _nextOutputRetry)
+                    RetryAudioOutput();
                 StateChanged?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception exception)
@@ -231,13 +292,18 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         }
     }
 
-    private void HandleEvent(MpvEvent evt)
+    private void HandleEvent(int eventId, ulong replyUserData, MpvEventEndFile? payload)
     {
-        if (evt.EventId == MpvEventEndFileId)
+        if (eventId == MpvEventPropertyChangeId)
         {
-            if (evt.Data != IntPtr.Zero)
+            UpdateOutputState(replyUserData == DevicesChanged);
+            return;
+        }
+
+        if (eventId == MpvEventEndFileId)
+        {
+            if (payload is { } endFile)
             {
-                var endFile = Marshal.PtrToStructure<MpvEventEndFile>(evt.Data);
                 if (endFile.Reason == MpvEndFileReasonStop && TryConsumeSuppressedStop())
                 {
                     DiscardStoppedLoadContext();
@@ -283,7 +349,7 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
             }
         }
 
-        if (evt.EventId == MpvEventFileLoadedId)
+        if (eventId == MpvEventFileLoadedId)
         {
             var openedContext = TakeOpenedLoadContext();
             if (openedContext is not null
@@ -294,8 +360,9 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
             }
         }
 
-        if (evt.EventId == MpvEventPlaybackRestartId)
+        if (eventId == MpvEventPlaybackRestartId)
         {
+            UpdateOutputState(devicesChanged: false);
             var startedContext = TakePlaybackStartedContext();
             if (startedContext is not null)
             {
@@ -311,6 +378,60 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
                         startedContext.LoadSequence,
                         startedContext.SourceKey));
             }
+        }
+    }
+
+    private void UpdateOutputState(bool devicesChanged)
+    {
+        lock (_gate)
+        {
+            if (_handle == IntPtr.Zero) return;
+            var silent = ReadProperty("current-ao") == "null";
+            if (silent && !_silentOutput) _nextOutputRetry = Environment.TickCount64 + 8000;
+            _silentOutput = silent;
+            if (devicesChanged)
+            {
+                _hasPhysicalOutput = HasWindowsOutput(ReadProperty("audio-device-list"));
+                if (_silentOutput && _hasPhysicalOutput) RetryAudioOutput();
+            }
+        }
+    }
+
+    private void RetryAudioOutput()
+    {
+        // Reopen just the output, not the media. Do not interrupt an audible
+        // stream or change pause, EQ or device settings.
+        _nextOutputRetry = Environment.TickCount64 + 8000;
+        var result = Command("ao-reload");
+        if (result < 0) StartupLog.Write($"mpv output reload failed: {ErrorString(result)}");
+    }
+
+    internal static bool HasWindowsOutput(string? devices)
+    {
+        if (string.IsNullOrEmpty(devices)) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(devices);
+            if (json.RootElement.ValueKind != JsonValueKind.Array) return false;
+            foreach (var entry in json.RootElement.EnumerateArray())
+                if (entry.ValueKind == JsonValueKind.Object &&
+                    entry.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+                    name.GetString()?.StartsWith("wasapi/", StringComparison.OrdinalIgnoreCase) == true)
+                    return true;
+        }
+        catch (JsonException) { }
+        return false;
+    }
+
+    private string? ReadProperty(string property)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return null;
+            var value = mpv_get_property_string(_handle, property);
+            if (value == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUTF8(value); }
+            finally { mpv_free(value); }
         }
     }
 
@@ -500,7 +621,12 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
 
     private void SetOption(string name, string value, string? safeLogValue = null)
     {
-        var result = mpv_set_option_string(_handle, name, value);
+        int result;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            result = mpv_set_option_string(_handle, name, value);
+        }
         if (result < 0)
         {
             StartupLog.Write(
@@ -532,26 +658,40 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     private void SetFlag(string name, bool value)
     {
         var flag = value ? 1 : 0;
-        mpv_set_property(_handle, name, MpvFormatFlag, ref flag);
+        lock (_gate)
+        {
+            if (!_disposed) mpv_set_property(_handle, name, MpvFormatFlag, ref flag);
+        }
     }
 
     private bool GetFlag(string name)
     {
         var flag = 0;
-        var result = mpv_get_property(_handle, name, MpvFormatFlag, ref flag);
-        return result >= 0 && flag != 0;
+        lock (_gate)
+        {
+            if (_disposed) return true;
+            var result = mpv_get_property(_handle, name, MpvFormatFlag, ref flag);
+            return result >= 0 && flag != 0;
+        }
     }
 
     private void SetDouble(string name, double value)
     {
-        mpv_set_property(_handle, name, MpvFormatDouble, ref value);
+        lock (_gate)
+        {
+            if (!_disposed) mpv_set_property(_handle, name, MpvFormatDouble, ref value);
+        }
     }
 
     private double GetDouble(string name)
     {
         var value = 0d;
-        var result = mpv_get_property(_handle, name, MpvFormatDouble, ref value);
-        return result >= 0 && !double.IsNaN(value) && !double.IsInfinity(value) ? value : 0;
+        lock (_gate)
+        {
+            if (_disposed) return 0;
+            var result = mpv_get_property(_handle, name, MpvFormatDouble, ref value);
+            return result >= 0 && !double.IsNaN(value) && !double.IsInfinity(value) ? value : 0;
+        }
     }
 
     private static string ErrorString(int error)
@@ -612,10 +752,19 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     private static extern IntPtr mpv_wait_event(IntPtr ctx, double timeout);
 
     [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int mpv_observe_property(IntPtr ctx, ulong userdata, string name, int format);
+
+    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr mpv_get_property_string(IntPtr ctx, string name);
+
+    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void mpv_free(IntPtr pointer);
+
+    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int mpv_command(IntPtr ctx, IntPtr args);
 
-    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    private static extern int mpv_command_string(IntPtr ctx, string args);
+    [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void mpv_wakeup(IntPtr ctx);
 
     [DllImport("libmpv-2.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_set_option_string(IntPtr ctx, string name, string value);

@@ -161,10 +161,6 @@ public sealed class PlaybackControlsTests
             var reveal = page.FindControl<AnimatedReveal>("LyricsToolActions")!;
             reveal.AnimationsEnabledOverride = true;
             var toggle = page.FindControl<Button>("LyricsToolsToggleButton")!;
-            var tools = page.FindControl<AnimatedReveal>("LyricsToolsReveal")!;
-            tools.AnimationsEnabledOverride = false;
-            window.MouseMove(new Point(1180, 740));
-            Render(window);
             var origin = toggle.TranslatePoint(default, window)!.Value;
             Assert.False(reveal.IsVisible);
             Click(window, toggle.TranslatePoint(new Point(22, 22), window)!.Value);

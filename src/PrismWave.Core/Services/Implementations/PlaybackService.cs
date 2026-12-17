@@ -20,6 +20,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     private readonly Random _random = new();
     private int _loadRevision;
     private CancellationTokenSource? _loadCancellationSource;
+    private (TrackModel Track, OnlinePlaybackResolution Resolution)? _pendingAudioCache;
     private CancellationTokenSource? _localStartupCancellationSource;
     private double? _pendingRecoverySeekSeconds;
     private bool _positionResetPending;
@@ -158,6 +159,15 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         if (CurrentTrack is null)
         {
+            return;
+        }
+
+        if (Status == PlaybackStatus.Resolving) return;
+        if (Status == PlaybackStatus.Failed && CurrentTrack.IsRemote)
+        {
+            StartupLog.Write($"online.retry: track={CurrentTrack.Id}");
+            _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
+            LoadCurrentTrack(autoplay: true);
             return;
         }
 
@@ -571,7 +581,12 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
                 if (resolved is null)
                 {
-                    Error = $"No playable URL resolved for {track.Provider}.";
+                    Error = _settingsService.Current.Language switch
+                    {
+                        "en-US" => "No playable source. Check your connection or account access.",
+                        "zh-TW" => "無可用音源，請檢查網路或帳號播放權限",
+                        _ => "无可用音源，请检查网络或账号播放权限"
+                    };
                     StartupLog.Write($"online.resolve.failed: provider={track.Provider}, title=\"{track.Title}\"");
                     IsLoading = false;
                     IsPlaying = false;
@@ -599,7 +614,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                     resolvedTrack = resolvedTrack with { Album = current.Album };
                 ReplaceQueuedTrack(resolvedTrack);
                 CurrentTrack = resolvedTrack;
-                _ = _onlineAudioCache.CacheAsync(track, resolved, CancellationToken.None);
+                _pendingAudioCache = (track, resolved);
                 stopwatch.Stop();
                 StartupLog.Write(
                     $"online.resolve.success: revision={revision}, provider={resolved.Provider}, candidate={candidateKey}, attempt={resolved.Attempt}, elapsed={stopwatch.ElapsedMilliseconds}ms, source={DescribeSource(resolved.PlaybackUrl)}");
@@ -722,7 +737,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             args.SourceKey,
             _loadRevision,
             currentSourceKey,
-            out _))
+            out var startedLoad))
         {
             StartupLog.Write(
                 $"playback.mpv.opened-stale: revision={_loadRevision}, callbackSource={args.SourceKey}, currentSource={currentSourceKey}");
@@ -730,11 +745,24 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         CancelLocalStartupWatchdog();
+        // A null sink on a machine with real outputs may be an exclusive
+        // access conflict. Keep the normal shared/automatic retries first.
+        if (_mpvHost.EngineIfCreated is { IsUsingSilentOutput: true, HasPhysicalOutput: true }
+            && _mpvHost.ActiveRoute != AudioOutputRoute.Mpv
+            && TryFallbackAudioOutput("Audio output unavailable", CurrentTrack, startedLoad.Autoplay))
+            return;
         IsLoading = false;
         IsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         Error = null;
         Status = IsPlaying ? PlaybackStatus.Playing : PlaybackStatus.Paused;
         _remoteRecoveryPolicy.MarkOpened(CurrentTrack.Id);
+        // Avoid competing with mpv's initial stream request. Only the accepted
+        // load may start a download, and leaving this load cancels it.
+        if (_pendingAudioCache is { } cache && _loadCancellationSource is { } load)
+        {
+            _pendingAudioCache = null;
+            _ = _onlineAudioCache.CacheAsync(cache.Track, cache.Resolution, load.Token);
+        }
         _history?.ResetPosition();
         if (_pendingRecoverySeekSeconds is double resumePosition)
         {
@@ -814,12 +842,14 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
+        if (failedTrack.IsRemote && failureKind == OnlinePlaybackFailureKind.Source)
+            _onlinePlaybackResolver.ReportPlaybackFailure(failedTrack);
         var recoveryAction = _remoteRecoveryPolicy.DecideFailure(
             failedTrack.Id,
             failedTrack.IsRemote,
             failureKind);
         var candidateKey = OnlinePlaybackCandidateKey.Create(failedTrack);
-        var resumePosition = Math.Max(PositionSeconds, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
+        var resumePosition = _pendingRecoverySeekSeconds ?? Math.Max(PositionSeconds, _mpvHost.EngineIfCreated?.PositionSeconds ?? 0);
         StartupLog.Write(
             $"playback.remote.failure: kind={failureKind}, provider={failedTrack.Provider}, candidate={candidateKey}, attempt={_remoteRecoveryPolicy.SourceAttemptCount}, action={recoveryAction}, source={DescribeSource(failedTrack.PlaybackSource)}");
 
@@ -827,7 +857,6 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             or RemotePlaybackRecoveryAction.ResolveNextSourceAndResume)
         {
             _onlineAudioCache.Invalidate(failedTrack);
-            _onlinePlaybackResolver.InvalidatePlaybackUrl(failedTrack.PlaybackSource);
             BeginRemoteSourceRecovery(
                 failedTrack,
                 recoveryAction == RemotePlaybackRecoveryAction.ResolveNextSourceAndResume
@@ -925,6 +954,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                     resolvedTrack = resolvedTrack with { Album = current.Album };
                 ReplaceQueuedTrack(resolvedTrack);
                 CurrentTrack = resolvedTrack;
+                _pendingAudioCache = (track, resolved);
                 _pendingRecoverySeekSeconds = resumePosition;
                 StartupLog.Write(
                     $"playback.remote.resolve-next-ready: revision={revision}, provider={resolved.Provider}, candidate={candidateKey}, attempt={resolved.Attempt}, resume={(resumePosition.HasValue ? "yes" : "no")}, source={DescribeSource(resolved.PlaybackUrl)}");
@@ -966,7 +996,10 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return false;
         }
 
+        var pendingCache = _pendingAudioCache;
         CancelPendingLoad();
+        _loadCancellationSource = new CancellationTokenSource();
+        _pendingAudioCache = pendingCache;
         _pendingRecoverySeekSeconds = resumePosition > 0 ? resumePosition : null;
         StartupLog.Write(
             $"playback.output.fallback: preferred={_mpvHost.PreferredModeId}, active={_mpvHost.ActiveRoute}, title=\"{track.Title}\", resume={(resumePosition > 0 ? "yes" : "no")}, reason={reason}");
@@ -1164,7 +1197,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         if (CurrentTrack is not null
-            && Status is not PlaybackStatus.Resolving and not PlaybackStatus.Buffering)
+            && Status is not PlaybackStatus.Resolving and not PlaybackStatus.Buffering and not PlaybackStatus.Failed)
         {
             RefreshPlayerState();
         }
@@ -1222,6 +1255,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     {
         CancelLocalStartupWatchdog();
         _loadRevision++;
+        _pendingAudioCache = null;
         _pendingRecoverySeekSeconds = null;
         _positionResetPending = false;
         _mpvLoadEventGuard.Invalidate();

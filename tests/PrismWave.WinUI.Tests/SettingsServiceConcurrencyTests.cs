@@ -38,7 +38,7 @@ public sealed class SettingsServiceConcurrencyTests
         {
             var service = new SettingsService(new FlutterPreferencesMigrationService(), settingsPath);
             var older = service.Current with { Language = "en-US", OnlineCacheMaximumBytes = 1_000 };
-            var newest = older with { Language = "zh-CN", OnlineCacheMaximumBytes = 5_000 };
+            var newest = older with { Language = "zh-CN", OnlineCacheMaximumBytes = 5_000, FloatingDockEnabled = true };
 
             await Task.WhenAll(service.SaveAsync(older), service.SaveAsync(newest));
 
@@ -49,6 +49,8 @@ public sealed class SettingsServiceConcurrencyTests
             Assert.Equal("zh-CN", persisted.Language);
             Assert.Equal(5_000, persisted.OnlineCacheMaximumBytes);
             Assert.Equal(newest, service.Current);
+            var reopened = new SettingsService(new FlutterPreferencesMigrationService(), settingsPath);
+            Assert.True(reopened.Current.FloatingDockEnabled);
             Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
         }
         finally

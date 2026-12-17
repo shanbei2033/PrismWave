@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using PrismWave.Avalonia.Controls.Media;
+using PrismWave.Avalonia.Controls.Playback;
 using Xunit;
 
 namespace PrismWave.Avalonia.Tests;
@@ -95,6 +96,38 @@ public sealed class PageTransitionTests
             Assert.InRange(pixel.B, (byte)1, (byte)254);
             await host.TransitionTask;
             Assert.Single(host.Children);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task DockSamplesCrossfadeBeforeNavigationSettles()
+    {
+        var host = new PageTransitionHost { AnimationsEnabledOverride = true, Content = new Border { Background = Brushes.Red } };
+        var glass = new DockGlass();
+        var window = new Window { Width = 320, Height = 120, Content = new Grid { Children = { host, glass } } };
+        var updates = 0;
+        host.BackdropChanged += () => { updates++; glass.InvalidateVisual(); };
+        window.Show();
+        try
+        {
+            await Task.Delay(30);
+            using var initial = window.CaptureRenderedFrame();
+            var red = PixelAt(initial!, 160, 60).R;
+            Assert.InRange(red, (byte)100, (byte)160);
+            host.Content = new Border { Background = Brushes.Blue };
+            updates = 0;
+            await Task.Delay(75);
+            using var middle = window.CaptureRenderedFrame();
+            Assert.False(host.TransitionTask.IsCompleted);
+            Assert.True(updates > 0);
+            Assert.InRange(PixelAt(middle!, 160, 60).B, (byte)1, (byte)(red - 1));
+            await host.TransitionTask;
+            using var final = window.CaptureRenderedFrame();
+            Assert.Equal(red, PixelAt(final!, 160, 60).B);
+            var settled = updates;
+            await Task.Delay(40);
+            Assert.Equal(settled, updates);
         }
         finally { window.Close(); }
     }

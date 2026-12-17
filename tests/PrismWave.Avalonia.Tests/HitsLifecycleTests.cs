@@ -1,3 +1,7 @@
+using Avalonia.Controls;
+using Avalonia.Media;
+using PrismWave.Avalonia.Controls.Media;
+using SkiaSharp;
 using Avalonia.Headless.XUnit;
 using PrismWave.Avalonia.Views.Hits;
 using PrismWave_WinUI.Models;
@@ -9,6 +13,50 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class HitsLifecycleTests
 {
+    [AvaloniaFact]
+    public async Task RadioArtworkFollowsAudioAndSettlesOnPause()
+    {
+        using var motion = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = true;
+        var path = Path.Combine(Path.GetTempPath(), $"hits-{Guid.NewGuid():N}.png");
+        using (var image = new SKBitmap(96, 96))
+        {
+            image.Erase(SKColors.Coral);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+        var item = ScheduleItem("pulse", "Pulse", 0);
+        item = item with { Track = item.Track with { CoverPath = path } };
+        var service = new FakeHitsService(ReadySnapshot(item, 0));
+        service.Completion.SetResult();
+        var session = new FakeHitsPlaybackSession();
+        var vm = new HitsStatusViewModel(service, session);
+        var page = new HitsStatusPage(vm);
+        var window = SettingsPageUiTests.CreateWindow(page);
+        try
+        {
+            window.Show();
+            var backdrop = page.FindControl<FullPlayBackdrop>("RadioBackdrop")!;
+            var scale = Assert.IsType<ScaleTransform>(backdrop.RenderTransform);
+            for (var i = 0; i < 60 && !backdrop.IsArtworkLoaded; i++) await Task.Delay(25);
+            Assert.True(backdrop.IsArtworkLoaded);
+            Assert.Equal(1, scale.ScaleX);
+            session.AudioLevel = 1;
+            for (var i = 0; i < 30 && scale.ScaleX == 1; i++) await Task.Delay(25);
+            Assert.InRange(scale.ScaleX, 1.01, 1.065);
+            vm.ToggleLivePlaybackCommand.Execute(null);
+            await Task.Delay(80);
+            Assert.Equal(1, scale.ScaleX);
+            Assert.False(backdrop.IsAnimationRunning);
+            MotionPreferences.AnimationsEnabled = false;
+            vm.ToggleLivePlaybackCommand.Execute(null);
+            await Task.Delay(80);
+            Assert.Equal(1, scale.ScaleX);
+            Assert.False(backdrop.IsAnimationRunning);
+        }
+        finally { window.Close(); File.Delete(path); }
+    }
+
     [AvaloniaFact]
     public async Task LeavingDuringRefreshDoesNotStartPlaybackWhenRefreshCompletes()
     {
@@ -89,6 +137,7 @@ public sealed class HitsLifecycleTests
         public double DurationSeconds => CurrentTrack?.DurationSeconds ?? 0;
         public bool IsLoading => false;
         public bool IsPlaying { get; private set; }
+        public double AudioLevel { get; set; }
         public string? Error => null;
         public event EventHandler? StateChanged;
 

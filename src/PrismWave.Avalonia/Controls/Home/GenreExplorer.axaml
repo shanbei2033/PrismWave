@@ -2,6 +2,30 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PrismWave.Avalonia.Controls.Home.GenreExplorer"
              x:Name="ExplorerRoot">
+  <UserControl.Styles>
+    <Style Selector="Button.explorerEntry">
+      <Setter Property="Height" Value="46" />
+      <Setter Property="Margin" Value="0,0,8,8" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                            Background="Transparent" Padding="{TemplateBinding Padding}"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.explorerEntry:pointerover TextBlock, Button.explorerEntry:focus-visible TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource PrismAccentSoftBrush}" />
+    </Style>
+    <Style Selector="Button.explorerEntry:focus-visible TextBlock.entryTitle">
+      <Setter Property="TextDecorations" Value="Underline" />
+    </Style>
+    <Style Selector="Button.explorerEntry:pressed"><Setter Property="Opacity" Value="0.7" /></Style>
+  </UserControl.Styles>
   <StackPanel Spacing="20">
     <StackPanel Spacing="8">
       <TextBlock
@@ -16,16 +40,7 @@
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button
-                Width="170"
-                Height="46"
-                Margin="0,0,8,8"
-                Padding="12,0"
-                HorizontalContentAlignment="Stretch"
-                Background="Transparent"
-                BorderThickness="0"
-                CornerRadius="8"
-                Click="ExplorerEntry_Click">
+            <Button Classes="explorerEntry" Width="170" Click="ExplorerEntry_Click">
               <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="22" />
@@ -40,7 +55,7 @@
                     VerticalAlignment="Center" />
                 <TextBlock
                     Grid.Column="1"
-                    Text="{Binding Title}"
+                    Classes="entryTitle" Text="{Binding Title}"
                     FontSize="13"
                     FontWeight="SemiBold"
                     TextTrimming="CharacterEllipsis"
@@ -61,36 +76,22 @@
       <ItemsControl x:Name="GenreRepeater" ItemsSource="{Binding #ExplorerRoot.GenreItems}">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
-            <WrapPanel />
+            <UniformGrid Columns="4" />
           </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button
-                Width="170"
-                Height="46"
-                Margin="0,0,8,8"
-                Padding="12,0"
-                HorizontalContentAlignment="Stretch"
-                Background="Transparent"
-                BorderThickness="0"
-                CornerRadius="8"
-                Click="ExplorerEntry_Click">
-              <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="22" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock
-                    Text="{Binding IconGlyph}"
-                    FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                    FontSize="16"
-                    Foreground="{StaticResource PrismAccentSoftBrush}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center" />
+            <Button Classes="explorerEntry" HorizontalAlignment="Stretch" Click="ExplorerEntry_Click">
+              <Grid ColumnDefinitions="22,*" ColumnSpacing="10">
+                <Viewbox Width="20" Height="20">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="{Binding IconPath}" Stroke="{StaticResource PrismAccentSoftBrush}"
+                          StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Canvas>
+                </Viewbox>
                 <TextBlock
                     Grid.Column="1"
-                    Text="{Binding Title}"
+                    Classes="entryTitle" Text="{Binding Title}"
                     FontSize="13"
                     FontWeight="SemiBold"
                     TextTrimming="CharacterEllipsis"

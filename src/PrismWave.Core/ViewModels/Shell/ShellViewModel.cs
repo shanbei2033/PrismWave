@@ -25,6 +25,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private string _selectedRoute = "Library";
     private string _searchQuery = string.Empty;
     private bool _isQueuePaneOpen;
+    private bool _isPlayerExpanded = true;
     private bool _isOnlineNavigationVisible;
 
     public ShellViewModel(
@@ -38,6 +39,14 @@ public sealed partial class ShellViewModel : ObservableObject
         _settingsService.SettingsChanged += (_, _) => RefreshSettingsState();
         _libraryService.LibraryChanged += (_, _) => RefreshLibraryStats();
         Playback = playback;
+        var hasTrack = Playback.HasTrack;
+        IsPlayerExpanded = !FloatingDockEnabled || hasTrack;
+        Playback.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(Playback.CurrentTrack) || hasTrack == Playback.HasTrack) return;
+            hasTrack = Playback.HasTrack;
+            IsPlayerExpanded = !FloatingDockEnabled || hasTrack;
+        };
         IsOnlineNavigationVisible = settings.ExperimentalFeaturesEnabled && settings.OnlineModeEnabled;
         SelectedRoute = IsOnlineNavigationVisible ? "Home" : "Library";
     }
@@ -67,6 +76,25 @@ public sealed partial class ShellViewModel : ObservableObject
     public string ArtistsLabel => Localize("艺术家", "藝人", "Artists");
     public string FavoritesLabel => Localize("我最爱的", "我的最愛", "Favorites");
     public string SettingsLabel => Localize("设置", "設定", "Settings");
+    public bool FloatingDockEnabled => _settingsService.Current.FloatingDockEnabled;
+    public bool IsPlayerExpanded
+    {
+        get => _isPlayerExpanded;
+        private set
+        {
+            if (SetProperty(ref _isPlayerExpanded, value)) OnPropertyChanged(nameof(DockToggleLabel));
+        }
+    }
+
+    public string DockToggleLabel => IsPlayerExpanded
+        ? Localize("收起播放栏", "收起播放列", "Collapse player")
+        : Localize("展开播放栏", "展開播放列", "Expand player");
+
+    [RelayCommand]
+    private void ToggleDock()
+    {
+        if (FloatingDockEnabled && Playback.HasTrack) IsPlayerExpanded = !IsPlayerExpanded;
+    }
 
     public string SelectedRoute
     {
@@ -192,6 +220,9 @@ public sealed partial class ShellViewModel : ObservableObject
     private void RefreshSettingsState()
     {
         var settings = _settingsService.Current;
+        if (!settings.FloatingDockEnabled || !Playback.HasTrack) IsPlayerExpanded = !settings.FloatingDockEnabled;
+        OnPropertyChanged(nameof(FloatingDockEnabled));
+        OnPropertyChanged(nameof(DockToggleLabel));
         IsOnlineNavigationVisible = settings.ExperimentalFeaturesEnabled && settings.OnlineModeEnabled;
         NotifyLocalizedLabels();
         if (!IsOnlineNavigationVisible && SelectedRoute is "Home" or "Search" or "Hits")

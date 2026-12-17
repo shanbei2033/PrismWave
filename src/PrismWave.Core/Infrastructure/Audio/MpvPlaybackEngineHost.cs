@@ -45,7 +45,9 @@ public sealed class MpvPlaybackEngineHost : IDisposable
     public long Generation { get; private set; }
     public AudioOutputRoute ActiveRoute => _failover.ActiveRoute;
     public string ActiveRouteLabel => AudioOutputPolicy.GetRouteDisplayName(ActiveRoute);
-    public string? FallbackReason => _failover.FallbackReason;
+    public string? FallbackReason => _engine?.IsUsingSilentOutput == true
+        ? "音频输出不可用，正在静音播放。"
+        : _failover.FallbackReason;
     public string PreferredModeId => _failover.PreferredModeId;
     public string OutputDevice { get; private set; }
 
@@ -95,7 +97,8 @@ public sealed class MpvPlaybackEngineHost : IDisposable
         bool autoplay,
         long loadSequence,
         string sourceKey,
-        out string? error)
+        out string? error,
+        bool hitsMeter = false)
     {
         ThrowIfDisposed();
         // Native initialization now occurs on first play. Report an exhausted
@@ -107,6 +110,7 @@ public sealed class MpvPlaybackEngineHost : IDisposable
             error = exception.Message;
             return false;
         }
+        if (engine is MpvPlaybackEngine mpv) mpv.SetHitsMeter(hitsMeter);
         return engine.Load(track, volume, autoplay, loadSequence, sourceKey, out error);
     }
 

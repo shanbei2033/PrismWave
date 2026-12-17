@@ -4,8 +4,7 @@
              xmlns:lyrics="using:PrismWave.Avalonia.Controls.Lyrics"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
-             x:Class="PrismWave.Avalonia.Views.Player.FullPlayPage"
-             PointerMoved="FullPlayPage_PointerMoved" PointerExited="FullPlayPage_PointerExited">
+             x:Class="PrismWave.Avalonia.Views.Player.FullPlayPage">
   <UserControl.Styles>
     <!-- Let the artwork show through a soft rail instead of an opaque dark stripe. -->
     <Style Selector="Slider.filledProgress">
@@ -33,11 +32,21 @@
       <Setter Property="BorderBrush" Value="#8AB9FF" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
+    <Style Selector="Button.lyricTool:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#36FFFFFF" />
+    </Style>
+    <Style Selector="Button.lyricTool:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#18FFFFFF" />
+    </Style>
   </UserControl.Styles>
   <Grid Background="{StaticResource PrismSurfaceElevatedBrush}">
     <media:FullPlayBackdrop x:Name="FullPlayBackdrop" SourcePath="{Binding CurrentCoverPath}" />
 
-    <Grid ColumnDefinitions="42*,58*" ColumnSpacing="40" Margin="40,108,40,30">
+    <Grid ColumnSpacing="40" Margin="76,108,40,30">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="42*" MinWidth="416" />
+        <ColumnDefinition Width="58*" />
+      </Grid.ColumnDefinitions>
       <!-- 左列：播放器 -->
       <Grid RowDefinitions="*,Auto,Auto,Auto,Auto,*" RowSpacing="14" MaxWidth="520" HorizontalAlignment="Center">
         <Viewbox Grid.Row="1" MaxWidth="420" MaxHeight="420" Margin="0,0,0,4" Stretch="Uniform" ClipToBounds="False">
@@ -128,22 +137,25 @@
       </Grid>
     </Grid>
 
-    <!-- 歌词工具（右下角） -->
-    <media:AnimatedReveal x:Name="LyricsToolsReveal" KeepVisibleWhenCollapsed="True"
-                          Width="44" Margin="0,0,24,24" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                          GotFocus="LyricsToolsReveal_GotFocus" LostFocus="LyricsToolsReveal_LostFocus">
-      <StackPanel VerticalAlignment="Bottom" Spacing="8">
+    <Border x:Name="LyricsToolsZone" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Background="Transparent" Padding="24">
+      <StackPanel x:Name="LyricsTools" Width="44" Spacing="8" Opacity="0">
         <media:AnimatedReveal x:Name="LyricsToolActions">
           <StackPanel Spacing="8">
-          <Button Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8"
+          <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"
+                  x:Name="EqualizerButton" Click="EqualizerButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.EqualizerTitle}"
+                  AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.EqualizerTitle}">
+            <PathIcon Width="18" Height="18" Data="M2,3 H4 V12 H6 V15 H4 V21 H2 V15 H0 V12 H2 Z M11,3 H13 V7 H15 V10 H13 V21 H11 V10 H9 V7 H11 Z M20,3 H22 V14 H24 V17 H22 V21 H20 V17 H18 V14 H20 Z" />
+          </Button>
+          <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"
                   Command="{Binding ToggleLyricsSourceCommand}" ToolTip.Tip="{Binding LyricsSourceLabel}">
             <TextBlock Text="&#xE8D4;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8"
+          <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"
                   x:Name="LyricsSearchToolButton" Click="SearchLyricsButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SearchOnlineLyrics}">
             <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AdjustLyricsOffset}"
+          <Button Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AdjustLyricsOffset}"
                   x:Name="LyricsOffsetToolButton">
             <TextBlock Text="&#xE916;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
             <Button.Flyout>
@@ -163,12 +175,17 @@
           </Button>
           </StackPanel>
         </media:AnimatedReveal>
-        <Button x:Name="LyricsToolsToggleButton" Width="44" Height="44" Padding="0" Background="{StaticResource PrismControlBrush}" BorderThickness="0" CornerRadius="8"
+        <Button x:Name="LyricsToolsToggleButton" Width="44" Height="44" Padding="0" Classes="lyricTool" Background="#24FFFFFF" BorderThickness="0" CornerRadius="8"
                 Click="LyricsToolsToggleButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LyricsTools}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LyricsTools}">
-          <TextBlock x:Name="LyricsToolsToggleIcon" Text="&#xE713;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <Grid>
+            <PathIcon Width="19" Height="19" IsVisible="{Binding !#LyricsToolActions.IsExpanded}"
+                      Data="M2 4h14v2H2z M2 10h10v2H2z M2 16h7v2H2z M16 9v7.2a4 4 0 1 0 2 3.5V12l4-1V7.5z" />
+            <PathIcon Width="16" Height="16" IsVisible="{Binding #LyricsToolActions.IsExpanded}"
+                      Data="M2 0L9 7L16 0L18 2L11 9L18 16L16 18L9 11L2 18L0 16L7 9L0 2Z" />
+          </Grid>
         </Button>
-      </StackPanel>
-    </media:AnimatedReveal>
+    </StackPanel>
+    </Border>
 
     <!-- 返回按钮 -->
     <Button x:Name="FullPlayBackButton" Classes="flat fullPlayBack" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}" Width="40" Height="40" Margin="24,62,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"

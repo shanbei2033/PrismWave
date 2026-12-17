@@ -43,12 +43,8 @@ public sealed partial class FullPlayPage : UserControl
     private DispatcherTimer? _lyricsReturnTimer;
     private int _deferredLyricsLoadRevision;
     private bool _lyricsRefreshScheduled;
-    private bool _areLyricsToolsExpanded;
     private bool _isCoverSearchDialogOpen;
     private global::FluentAvalonia.UI.Controls.ContentDialog? _lyricsSearchDialog;
-    private bool _isPointerNearLyricsTools;
-    private bool _lyricsToolsKeyboardActive;
-    private readonly DispatcherTimer _lyricsToolsHideTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _isFullPlayQueueOpen;
     private Flyout? LyricsOffsetFlyout => LyricsOffsetToolButton.Flyout as Flyout;
     private readonly PlaybackViewModel _viewModel;
@@ -64,16 +60,32 @@ public sealed partial class FullPlayPage : UserControl
         _lyricsSettings = lyricsSettings;
         InitializeComponent();
         DataContext = ViewModel;
+        LyricsToolsZone.PointerEntered += (_, _) => UpdateToolsVisibility();
+        LyricsToolsZone.PointerExited += (_, _) => HideIdleTools();
+        if (LyricsOffsetFlyout is { } flyout) flyout.Closed += (_, _) =>
+        {
+            if (_keyboardMenu && LyricsToolActions.IsExpanded) LyricsOffsetToolButton.Focus(NavigationMethod.Tab);
+            else HideIdleTools();
+        };
+        LyricsToolsZone.GotFocus += (_, e) =>
+        {
+            _keyboardTools = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
+            UpdateToolsVisibility();
+        };
+        LyricsToolsZone.LostFocus += (_, _) => { _keyboardTools = false; UpdateToolsVisibility(); };
+        LyricsToolActions.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == AnimatedReveal.IsExpandedProperty) UpdateToolsVisibility();
+        };
         Loaded += FullPlayPage_Loaded;
         Unloaded += FullPlayPage_Unloaded;
-        _lyricsToolsHideTimer.Tick += LyricsToolsHideTimer_Tick;
-        AddHandler(KeyDownEvent, FullPlayQueue_KeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
-        foreach (var flyout in new[] { LyricsOffsetFlyout })
+        AddHandler(KeyDownEvent, FullPlay_KeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (flyout is null) continue;
-            flyout.Opened += LyricsToolFlyout_Opened;
-            flyout.Closed += LyricsToolFlyout_Closed;
-        }
+            if (LyricsToolActions.IsExpanded && e.Source is Visual target &&
+                target != LyricsTools && !LyricsTools.IsVisualAncestorOf(target))
+                CloseLyricsTools();
+        }, RoutingStrategies.Tunnel);
     }
 
     /// <summary>封面缩放过渡：暂停 0.93 ↔ 播放 1.0，270ms SplineEasing（对齐 WinUI HITS 页 CubicBezier(0.2,0.7)-(0.2,1)）。
@@ -81,6 +93,9 @@ public sealed partial class FullPlayPage : UserControl
     /// 构造期 XAML 对象树可能未完成名字注入，统一延迟到 Loaded 执行。</summary>
     private void AttachCoverScaleTransition()
     {
+        LyricsTools.Transitions = MotionPreferences.AnimationsEnabled
+            ? new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160), Easing = new CubicEaseOut() } }
+            : null;
         _coverBorder ??= FullPlayCover
             ?? this.FindControl<Border>("FullPlayCover")
             ?? this.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "FullPlayCover");
@@ -151,11 +166,7 @@ public sealed partial class FullPlayPage : UserControl
     private void FullPlayPage_Unloaded(object? sender, RoutedEventArgs e)
     {
         _lyricsSearchDialog?.Hide();
-        _lyricsToolsHideTimer.Stop();
-        _isPointerNearLyricsTools = false;
-        _lyricsToolsKeyboardActive = false;
-        SetLyricsToolsExpanded(false);
-        LyricsToolsReveal.IsExpanded = false;
+        CloseLyricsTools();
         SetFullPlayQueueOpen(false);
         ++_deferredLyricsLoadRevision;
         if (_lyricsSettings is not null) _lyricsSettings.SettingsChanged -= LyricsSettings_Changed;
@@ -360,10 +371,16 @@ public sealed partial class FullPlayPage : UserControl
         e.Handled = true;
     }
 
-    private void FullPlayQueue_KeyDown(object? sender, KeyEventArgs e)
+    private void FullPlay_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || !_isFullPlayQueueOpen) return;
-        SetFullPlayQueueOpen(false);
+        if (e.Key != Key.Escape) return;
+        if (_isFullPlayQueueOpen) SetFullPlayQueueOpen(false);
+        else if (LyricsToolActions.IsExpanded && LyricsOffsetFlyout?.IsOpen != true)
+        {
+            CloseLyricsTools();
+            LyricsToolsToggleButton.Focus(NavigationMethod.Tab);
+        }
+        else return;
         e.Handled = true;
     }
 
@@ -379,85 +396,41 @@ public sealed partial class FullPlayPage : UserControl
         else if (IsLoaded)
             QueueButton.Focus(NavigationMethod.Pointer);
     }
-    private void FullPlayPage_PointerMoved(object? sender, PointerEventArgs e)
+
+    private bool _keyboardTools, _keyboardMenu;
+    private void HideIdleTools()
     {
-        var point = e.GetPosition(this);
-        var height = _areLyricsToolsExpanded ? Math.Max(124, LyricsToolsReveal.Bounds.Height + 60) : 124;
-        _isPointerNearLyricsTools = point.X >= Math.Max(0, Bounds.Width - 160) &&
-                                   point.Y >= Math.Max(0, Bounds.Height - height) &&
-                                   point.X <= Bounds.Width && point.Y <= Bounds.Height;
-        if (_isPointerNearLyricsTools) ShowLyricsTools();
-        else ScheduleLyricsToolsHide();
+        if (!_keyboardTools && !LyricsToolsZone.IsPointerOver && LyricsOffsetFlyout?.IsOpen != true)
+            LyricsToolActions.IsExpanded = false;
+        UpdateToolsVisibility();
     }
 
-    private void FullPlayPage_PointerExited(object? sender, PointerEventArgs e)
+    private void UpdateToolsVisibility()
     {
-        _isPointerNearLyricsTools = false;
-        ScheduleLyricsToolsHide();
+        LyricsTools.Opacity = LyricsToolsZone.IsPointerOver || _keyboardTools || LyricsToolActions.IsExpanded ? 1 : 0;
     }
 
-    private void LyricsToolsReveal_GotFocus(object? sender, GotFocusEventArgs e)
+    private void CloseLyricsTools()
     {
-        if (e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional)
-        {
-            _lyricsToolsKeyboardActive = true;
-            ShowLyricsTools();
-        }
-    }
-
-    private void LyricsToolsReveal_LostFocus(object? sender, RoutedEventArgs e) => Dispatcher.UIThread.Post(() =>
-    {
-        if (LyricsToolsReveal.IsKeyboardFocusWithin) return;
-        _lyricsToolsKeyboardActive = false;
-        ScheduleLyricsToolsHide();
-    });
-
-    private void LyricsToolFlyout_Opened(object? sender, EventArgs e) => ShowLyricsTools();
-    private void LyricsToolFlyout_Closed(object? sender, EventArgs e) => ScheduleLyricsToolsHide();
-
-    private bool KeepLyricsToolsVisible => _isPointerNearLyricsTools ||
-        (_lyricsToolsKeyboardActive && LyricsToolsReveal.IsKeyboardFocusWithin) ||
-        _lyricsSearchDialog is not null || LyricsOffsetFlyout?.IsOpen == true;
-
-    private void ShowLyricsTools()
-    {
-        _lyricsToolsHideTimer.Stop();
-        LyricsToolsReveal.IsExpanded = true;
-    }
-
-    private void ScheduleLyricsToolsHide()
-    {
-        if (!IsLoaded || KeepLyricsToolsVisible || !LyricsToolsReveal.IsExpanded || _lyricsToolsHideTimer.IsEnabled) return;
-        _lyricsToolsHideTimer.Start();
-    }
-
-    private void LyricsToolsHideTimer_Tick(object? sender, EventArgs e)
-    {
-        _lyricsToolsHideTimer.Stop();
-        if (KeepLyricsToolsVisible) return;
-        SetLyricsToolsExpanded(false);
-        LyricsToolsReveal.IsExpanded = false;
-    }
-
-    private void SetLyricsToolsExpanded(bool expanding)
-    {
-        _areLyricsToolsExpanded = expanding;
-        LyricsToolActions.IsExpanded = expanding;
-        if (!expanding)
-        {
-            LyricsOffsetFlyout?.Hide();
-        }
-        LyricsToolsToggleIcon.Text = expanding ? "\uE711" : "\uE713";
+        LyricsOffsetFlyout?.Hide();
+        LyricsToolActions.IsExpanded = false;
     }
 
     private void LyricsToolsToggleButton_Click(object? sender, RoutedEventArgs e)
     {
-        ShowLyricsTools();
-        var expanding = !_areLyricsToolsExpanded;
-        SetLyricsToolsExpanded(expanding);
-        if (!expanding) LyricsToolsToggleButton.Focus(NavigationMethod.Pointer);
-        ScheduleLyricsToolsHide();
+        if (!LyricsToolActions.IsExpanded)
+        {
+            _keyboardMenu = _keyboardTools;
+            LyricsToolActions.IsExpanded = true;
+        }
+        else
+        {
+            CloseLyricsTools();
+            LyricsToolsToggleButton.Focus(NavigationMethod.Pointer);
+        }
     }
+
+    private async void EqualizerButton_Click(object? sender, RoutedEventArgs e) => await EqualizerDialog.ShowAsync(this);
 
     private async void SearchLyricsButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -466,8 +439,6 @@ public sealed partial class FullPlayPage : UserControl
             return;
         }
 
-        ShowLyricsTools();
-        SetLyricsToolsExpanded(true);
         using var content = new LyricsSearchDialog(ViewModel);
         var dialog = new global::FluentAvalonia.UI.Controls.ContentDialog
         {
@@ -484,7 +455,6 @@ public sealed partial class FullPlayPage : UserControl
         finally
         {
             _lyricsSearchDialog = null;
-            ScheduleLyricsToolsHide();
         }
     }
 

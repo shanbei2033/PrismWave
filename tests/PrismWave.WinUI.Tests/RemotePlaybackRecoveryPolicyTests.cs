@@ -52,7 +52,7 @@ public sealed class RemotePlaybackRecoveryPolicyTests
     }
 
     [Fact]
-    public void OpenedSourceFailure_ResolvesOnceWithResumeAndDoesNotChainOpeningRecovery()
+    public void OpenedSourceFailure_PreservesResumeAcrossOneFailedReplacementAndStops()
     {
         var policy = new RemotePlaybackRecoveryPolicy();
         policy.BeginTrack("rock-0");
@@ -63,11 +63,14 @@ public sealed class RemotePlaybackRecoveryPolicyTests
             RemotePlaybackRecoveryAction.ResolveNextSourceAndResume,
             policy.DecideFailure("rock-0", isRemote: true, OnlinePlaybackFailureKind.Source));
         Assert.True(policy.BeginSourceAttempt("rock-0", "qq:two"));
+        Assert.Equal(RemotePlaybackRecoveryAction.ResolveNextSourceAndResume,
+            policy.DecideFailure("rock-0", isRemote: true, OnlinePlaybackFailureKind.Source));
+        Assert.True(policy.BeginSourceAttempt("rock-0", "third"));
         Assert.Equal(
             RemotePlaybackRecoveryAction.None,
             policy.DecideFailure("rock-0", isRemote: true, OnlinePlaybackFailureKind.Source));
         Assert.Equal(
-            new[] { "netease:one", "qq:two" },
+            new[] { "netease:one", "qq:two", "third" },
             policy.ExcludedCandidateKeys.OrderBy(key => key, StringComparer.Ordinal));
     }
 

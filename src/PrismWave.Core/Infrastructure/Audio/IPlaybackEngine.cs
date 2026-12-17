@@ -18,6 +18,8 @@ public sealed class PlaybackFailedEventArgs(
 
 public interface IPlaybackEngine : IDisposable
 {
+    bool IsUsingSilentOutput => false;
+    bool HasPhysicalOutput => false;
     double PositionSeconds { get; }
     double DurationSeconds { get; }
     bool IsPlaying { get; }

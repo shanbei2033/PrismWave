@@ -10,6 +10,26 @@ namespace PrismWave_WinUI.Tests;
 
 public sealed class OnlineProviderServiceTests
 {
+    [Theory]
+    [InlineData("", " (DJ LayE版)", "", false)]
+    [InlineData("", " (DJ LayE)", "", false)]
+    [InlineData("", " (加速版)", "", false)]
+    [InlineData("", "", "DJ Mix", false)]
+    [InlineData(" (DJ LayE版)", " (DJ 阿乐版)", "", false)]
+    [InlineData(" (DJ LayE版)", " (DJ LayE版)", "", true)]
+    [InlineData("", "", "遇上你之前的我", true)]
+    public void PlaybackCandidateScore_ChecksMixBeforeRemovingBrackets(string requestedSuffix,
+        string suffix, string album, bool accepted)
+    {
+        const string title = "遇上你之前的我";
+        var request = CreateGenericOnlineTrack() with { Title = title + requestedSuffix,
+            Artist = "Gareth.T", Album = title, DurationSeconds = 215.947 };
+        var candidate = new OnlineProviderTrackModel("kugou", "candidate", title + suffix, "Gareth.T", album, 219);
+        var method = typeof(OnlineProviderService).GetMethod("ScoreCandidate",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.Equal(accepted, (int)method.Invoke(null, [request, candidate])! >= 44);
+    }
+
     [Fact]
     public void PlaybackCandidateScore_RejectsExactTitleFromWrongArtist()
     {

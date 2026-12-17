@@ -18,5 +18,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PrismWave.Core\PrismWave.Core.csproj" />
+    <Content Include="..\..\native\libmpv-winui\libmpv-2.dll" Link="Native\libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

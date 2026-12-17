@@ -12,6 +12,9 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly IPlaybackService _playbackService;
     private readonly ICoverService? _coverService;
     private readonly Dictionary<TrackCoverKey, string> _coverOverrides = new();
+    private HomeSectionModel? _sourceTop;
+    private IReadOnlyList<HomeSectionModel>? _sourceSections;
+    private IReadOnlyList<AlbumModel>? _sourceAlbums;
     private HomeSectionModel _topPlaylist = new("daily-top-100", "Trending", string.Empty, Array.Empty<HomeTrackModel>());
     private HomeSectionModel _selectedPlaylist = new("daily-top-100", "Trending", string.Empty, Array.Empty<HomeTrackModel>());
     private HomeSectionModel _editorialSection = EmptyEditorialSection();
@@ -252,8 +255,6 @@ public sealed partial class HomeViewModel : ObservableObject
 
     private void RefreshFromService()
     {
-        var selectedPlaylistId = SelectedPlaylist.Id;
-        TopPlaylist = ApplyCoverOverrides(_homeService.TopPlaylist);
         GeneratedAt = $"Generated {_homeService.GeneratedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC";
         IsRefreshing = _homeService.IsRefreshing;
         RecommendationsStatus = _homeService.RecommendationsUnavailable
@@ -262,6 +263,13 @@ public sealed partial class HomeViewModel : ObservableObject
                 ? $"Today is not generated yet · {_homeService.SourceDescription}"
                 : $"Schema 8 · {_homeService.SourceDescription}";
 
+        if (ReferenceEquals(_sourceTop, _homeService.TopPlaylist) && ReferenceEquals(_sourceSections, _homeService.Sections)
+            && ReferenceEquals(_sourceAlbums, _homeService.Albums)) return;
+        _sourceTop = _homeService.TopPlaylist;
+        _sourceSections = _homeService.Sections;
+        _sourceAlbums = _homeService.Albums;
+        var selectedPlaylistId = SelectedPlaylist.Id;
+        TopPlaylist = ApplyCoverOverrides(_sourceTop);
         Sections.Clear();
         foreach (var section in _homeService.Sections)
         {

@@ -1,9 +1,9 @@
 <UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" xmlns:playback="using:PrismWave.Avalonia.Controls.Playback" x:Class="PrismWave.Avalonia.Views.Shell.ShellPage" x:Name="ShellRoot">
-  <Grid Background="{StaticResource PrismSurfaceBrush}" RowDefinitions="*,Auto">
-    <SplitView x:Name="Nav" Grid.Row="0" DisplayMode="CompactInline" OpenPaneLength="216" CompactPaneLength="64" IsPaneOpen="True" PaneBackground="{StaticResource PrismGlassSoftBrush}">
+  <Grid Background="{StaticResource PrismSurfaceBrush}" RowDefinitions="*,100">
+    <SplitView x:Name="Nav" Grid.RowSpan="2" DisplayMode="CompactInline" OpenPaneLength="216" CompactPaneLength="64" IsPaneOpen="True" PaneBackground="{StaticResource PrismGlassSoftBrush}">
       <SplitView.Pane>
         <Border BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="0,0,1,0">
-          <Grid RowDefinitions="Auto,*,Auto" Margin="0,46,0,0">
+          <Grid x:Name="SidebarLayout" RowDefinitions="Auto,*,Auto" Margin="0,46,0,100">
             <Button x:Name="SidebarToggle" Classes="nav flat" Margin="12,10,12,18" Click="ToggleSidebar_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SidebarToggle}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SidebarToggle}">
               <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE700;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center" /><TextBlock x:Name="SidebarBrandLabel" Grid.Column="1" Text="PrismWave" FontSize="18" FontWeight="SemiBold" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
             </Button>
@@ -19,6 +19,9 @@
                 <Button x:Name="HitsNav" Classes="nav flat" Tag="Hits" Click="Nav_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" IsVisible="{Binding IsOnlineNavigationVisible}">
                 <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock x:Name="HitsNavGlyph" Text="H" FontFamily="Segoe UI,Arial,sans-serif" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.HitsRadio}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
               </Button>
+                <Panel IsVisible="{Binding IsOnlineNavigationVisible}">
+                  <Border Height="26" IsVisible="{Binding !#Nav.IsPaneOpen}" />
+                </Panel>
                 <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LibrarySection}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource PrismTextSecondaryBrush}" Margin="24,26,0,7" IsVisible="{Binding #Nav.IsPaneOpen}" />
                 <Button x:Name="LibraryNav" Classes="nav flat" Tag="Library" Click="Nav_Click" ToolTip.Tip="{Binding LibraryLabel}" AutomationProperties.Name="{Binding LibraryLabel}">
                 <Grid ColumnDefinitions="20,*" ColumnSpacing="10"><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" Foreground="{StaticResource PrismAccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding LibraryLabel}" IsVisible="{Binding #Nav.IsPaneOpen}" VerticalAlignment="Center" /></Grid>
@@ -44,9 +47,26 @@
           </Grid>
         </Border>
       </SplitView.Pane>
-      <Border Background="{StaticResource PrismSurfaceBrush}" Padding="0,46,0,0"><media:PageTransitionHost x:Name="ContentHost" /></Border>
+      <Border Background="{StaticResource PrismSurfaceBrush}" Padding="0,46,0,0">
+        <media:PageTransitionHost x:Name="ContentHost" Margin="0,0,0,100" Classes.docked="{Binding FloatingDockEnabled}">
+          <media:PageTransitionHost.Styles>
+            <Style Selector="media|PageTransitionHost.docked ScrollViewer">
+              <Setter Property="playback:DockInset.Enabled" Value="True" />
+            </Style>
+          </media:PageTransitionHost.Styles>
+        </media:PageTransitionHost>
+      </Border>
     </SplitView>
-    <playback:BottomPlayerBar x:Name="ShellBottomPlayerBar" Grid.Row="1" DataContext="{Binding Playback}" FullPlayCommand="{Binding #ShellRoot.DataContext.OpenFullPlayCommand}" QueueCommand="{Binding #ShellRoot.DataContext.ToggleQueuePaneCommand}" />
+    <Grid x:Name="PlayerLayer" Grid.RowSpan="2" VerticalAlignment="Bottom">
+      <Border x:Name="DockIndicator" Width="46" Height="4" CornerRadius="2" Background="#70FFFFFF"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" IsHitTestVisible="False" IsVisible="{Binding !IsPlayerExpanded}" />
+      <media:AnimatedReveal x:Name="PlayerReveal" EnterDuration="0:0:0.42" ExitDuration="0:0:0.26" ClosedScale="0.96" IsExpanded="{Binding IsPlayerExpanded}" ClosedOffsetY="124">
+        <playback:BottomPlayerBar x:Name="ShellBottomPlayerBar" DockCommand="{Binding #ShellRoot.DataContext.ToggleDockCommand}"
+                                  DockLabel="{Binding #ShellRoot.DataContext.DockToggleLabel}"
+                                  DataContext="{Binding Playback}" FullPlayCommand="{Binding #ShellRoot.DataContext.OpenFullPlayCommand}"
+                                  QueueCommand="{Binding #ShellRoot.DataContext.ToggleQueuePaneCommand}" />
+      </media:AnimatedReveal>
+    </Grid>
     <media:AnimatedReveal x:Name="QueueOverlay" Grid.Row="0" Margin="0,46,0,0" IsExpanded="{Binding IsQueuePaneOpen}" ClosedOffsetX="0" ClosedOffsetY="0">
       <Grid>
         <Border x:Name="QueueBackdrop" Background="#18000000" PointerPressed="QueueBackdrop_PointerPressed" />

@@ -39,7 +39,8 @@ public sealed record SettingsSnapshot(
     IReadOnlyList<OnlineLibraryTrackEntry>? OnlineLibraryTracks = null,
     bool AutoCheckUpdate = true,
     string IgnoredUpdateVersion = "",
-    double LyricsFontSize = LyricsDisplayDefaults.FontSize);
+    double LyricsFontSize = LyricsDisplayDefaults.FontSize,
+    bool FloatingDockEnabled = false);
 
 public static class LyricsDisplayDefaults
 {

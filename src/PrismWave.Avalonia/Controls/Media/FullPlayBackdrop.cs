@@ -66,6 +66,16 @@ public sealed class FullPlayBackdrop : Control
     }
 
     public string? SourcePath { get => GetValue(SourcePathProperty); set => SetValue(SourcePathProperty, value); }
+    internal bool MotionActive
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            UpdateAnimationState();
+        }
+    } = true;
     internal bool IsArtworkLoaded => _currentTexture is not null;
     internal bool IsAnimationRunning => _animationRunning;
     internal Action<Action<TimeSpan>>? AnimationFrameSchedulerOverride { get; set; }
@@ -119,7 +129,7 @@ public sealed class FullPlayBackdrop : Control
         var bounds = new Rect(Bounds.Size);
         var previous = _previousTexture; var current = _currentTexture;
         var oldPalette = _previousPalette; var palette = _currentPalette;
-        var animate = MotionPreferences.AnimationsEnabled;
+        var animate = MotionActive && MotionPreferences.AnimationsEnabled;
         var transition = animate ? Math.Clamp((_clock.ElapsedMilliseconds - _transitionStarted) / 680d, 0, 1) : 1;
         var seconds = animate ? _clock.Elapsed.TotalSeconds : 0;
         FullPlayColorFrame? generated = null;
@@ -261,7 +271,7 @@ public sealed class FullPlayBackdrop : Control
     private void UpdateAnimationState()
     {
         var visible = _attached && IsEffectivelyVisible;
-        if (visible && _currentTexture is not null && MotionPreferences.AnimationsEnabled) StartAnimation();
+        if (visible && MotionActive && _currentTexture is not null && MotionPreferences.AnimationsEnabled) StartAnimation();
         else StopAnimation();
         if (!visible)
         {

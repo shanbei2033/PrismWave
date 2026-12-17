@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -47,7 +49,25 @@ public partial class ShellPage : UserControl
         _createPage = createPage;
         StartupLog.Write("[Avalonia] ShellPage constructor");
         InitializeComponent();
+        ContentHost.BackdropChanged += ShellBottomPlayerBar.RefreshBackdrop;
+        ContentHost.AddHandler(ScrollViewer.ScrollChangedEvent, (_, e) =>
+        {
+            if (e.OffsetDelta != default) ShellBottomPlayerBar.RefreshBackdrop();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         DataContext = Shell;
+        DockProgress = Shell.FloatingDockEnabled ? 1 : 0;
+        Nav.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == SplitView.IsPaneOpenProperty) LayoutPlayer();
+        };
+        SizeChanged += (_, _) => LayoutPlayer();
+        AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (Shell.IsPlayerExpanded || e.Pointer.Type != PointerType.Mouse) return;
+            var point = e.GetPosition(this);
+            if (point.X >= 0 && point.X <= Bounds.Width && !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                RevealDockAtEdge(Bounds.Height - point.Y);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
         Loaded += ShellPage_Loaded;
         Unloaded += ShellPage_Unloaded;
     }
@@ -60,6 +80,10 @@ public partial class ShellPage : UserControl
         }
 
         _isShellLoaded = true;
+        MotionPreferences.Changed += UpdateDockMotion;
+        UpdateDockMotion(null, EventArgs.Empty);
+        DockProgress = Shell.FloatingDockEnabled ? 1 : 0;
+        LayoutPlayer();
         Shell.NavigationRequested += Shell_NavigationRequested;
         Shell.PropertyChanged += Shell_PropertyChanged;
         PlaybackQueuePane.CloseRequested += QueuePane_CloseRequested;
@@ -95,6 +119,7 @@ public partial class ShellPage : UserControl
         }
 
         _isShellLoaded = false;
+        MotionPreferences.Changed -= UpdateDockMotion;
         Shell.NavigationRequested -= Shell_NavigationRequested;
         Shell.PropertyChanged -= Shell_PropertyChanged;
         PlaybackQueuePane.CloseRequested -= QueuePane_CloseRequested;
@@ -280,6 +305,67 @@ public partial class ShellPage : UserControl
         {
             SetQueuePaneFocus(Shell.IsQueuePaneOpen);
         }
+        else if (args.PropertyName == nameof(ShellViewModel.IsPlayerExpanded))
+        {
+            _dockEdgeArmed = false;
+            _lastDockDistance = null;
+            _closestDockDistance = double.MaxValue;
+        }
+        else if (args.PropertyName == nameof(ShellViewModel.FloatingDockEnabled))
+        {
+            if (!Dispatcher.UIThread.CheckAccess())
+                Dispatcher.UIThread.Post(() => DockProgress = Shell.FloatingDockEnabled ? 1 : 0);
+            else DockProgress = Shell.FloatingDockEnabled ? 1 : 0;
+        }
+    }
+
+    private static readonly StyledProperty<double> DockProgressProperty =
+        AvaloniaProperty.Register<ShellPage, double>(nameof(DockProgress));
+    private double DockProgress { get => GetValue(DockProgressProperty); set => SetValue(DockProgressProperty, value); }
+
+    private void UpdateDockMotion(object? sender, EventArgs args)
+    {
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => UpdateDockMotion(sender, args)); return; }
+        ShellBottomPlayerBar.Classes.Set("motion", MotionPreferences.AnimationsEnabled);
+        Transitions = MotionPreferences.AnimationsEnabled
+            ? new Transitions { new DoubleTransition { Property = DockProgressProperty,
+                Duration = TimeSpan.FromMilliseconds(280), Easing = new SplineEasing(.22, .75, .25, 1) } }
+            : null;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == DockProgressProperty) LayoutPlayer();
+    }
+
+    private bool _dockEdgeArmed;
+    private double? _lastDockDistance;
+    private double _closestDockDistance = double.MaxValue;
+
+    internal void RevealDockAtEdge(double distanceFromBottom)
+    {
+        if (!Shell.Playback.HasTrack) return;
+        // A downward sweep from the collapse button must not reopen the dock.
+        var previous = _lastDockDistance;
+        _lastDockDistance = distanceFromBottom;
+        _closestDockDistance = Math.Min(_closestDockDistance, distanceFromBottom);
+        if (distanceFromBottom >= 88 || distanceFromBottom >= _closestDockDistance + 16) _dockEdgeArmed = true;
+        if (_dockEdgeArmed && distanceFromBottom < previous && distanceFromBottom is >= 0 and <= 84 && Shell.FloatingDockEnabled &&
+            !Shell.IsPlayerExpanded && !FullPlayOverlay.IsExpanded && !Shell.IsQueuePaneOpen)
+            Shell.ToggleDockCommand.Execute(null);
+    }
+
+    private void LayoutPlayer()
+    {
+        var progress = Math.Clamp(DockProgress, 0, 1);
+        var sidebar = Nav.IsPaneOpen ? Nav.OpenPaneLength : Nav.CompactPaneLength;
+        var inset = Math.Max(16, (Bounds.Width - sidebar - 1180) / 2);
+        QueueOverlay.Margin = new Thickness(0, 46, 0, 6 * progress);
+        PlayerLayer.Margin = new Thickness((sidebar + inset) * progress, 0, inset * progress, 14 * progress);
+        SidebarLayout.Margin = new Thickness(0, 46, 0, 100 * (1 - progress));
+        ContentHost.Margin = new Thickness(0, 0, 0, 100 * (1 - progress));
+        ShellBottomPlayerBar.SetDockProgress(progress);
     }
 
     private void SyncSelection(string route)

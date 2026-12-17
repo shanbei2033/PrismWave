@@ -20,24 +20,33 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
 
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly IUiDispatcher _uiDispatcher;
+    private readonly HttpClient _homeHttp;
+    private readonly string _cacheDirectory;
+    private readonly string _bundledPath;
 
     public OnlineHomeService(IUiDispatcher uiDispatcher)
+        : this(uiDispatcher, Http, CacheDirectory(), BundledHomePath()) { }
+
+    internal OnlineHomeService(IUiDispatcher uiDispatcher, HttpClient homeHttp, string cacheDirectory, string bundledPath)
     {
         _uiDispatcher = uiDispatcher;
-        if (!TryLoadHomeJson(out var jsonPath, out var document))
+        _homeHttp = homeHttp;
+        _cacheDirectory = cacheDirectory;
+        _bundledPath = bundledPath;
+        var today = BeijingDate();
+        foreach (var candidate in CandidateHomeFiles(today))
         {
-            SetUnavailable("No valid schema 8 home data is available.");
+            if (!TryLoadDocument(candidate, today, out var snapshot)) continue;
+            if (snapshot.Edition < _edition || (snapshot.Edition == _edition && snapshot.Generated <= GeneratedAt)) continue;
+            Apply(snapshot, candidate, candidate == _bundledPath ? "Bundled fallback" :
+                snapshot.Edition == today ? "Today's cache" : "Previous cache");
+            if (snapshot.Edition == today || candidate == _bundledPath) break;
         }
-        else
-        {
-            using (document)
-            {
-                ApplyDocument(document, jsonPath);
-            }
-        }
-
-        _ = RefreshAsync();
+        if (SourcePath is null) SetUnavailable("No valid schema 8 home data is available.");
+        InitialRefresh = RefreshAsync();
     }
+
+    internal Task InitialRefresh { get; }
 
     public HomeSectionModel TopPlaylist { get; private set; } = EmptyTopPlaylist();
     public IReadOnlyList<HomeSectionModel> Sections { get; private set; } = Array.Empty<HomeSectionModel>();
@@ -51,87 +60,102 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
     public string? SourceDescription { get; private set; }
     public event EventHandler? HomeChanged;
 
+    private DateOnly _edition;
+    private sealed record Snapshot(DateOnly Edition, DateTimeOffset Generated, HomeSectionModel Top,
+        IReadOnlyList<HomeSectionModel> Sections, IReadOnlyList<AlbumModel> Albums);
+    private sealed record Response(Uri Uri, Snapshot Snapshot, byte[] Json);
+    private static DateOnly BeijingDate() => DateOnly.FromDateTime(BeijingNow().Date);
+
     public async Task RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
+            var today = BeijingDate();
+            if (!force && _edition == today && SourcePath != _bundledPath) return;
             IsRefreshing = true;
+            RecommendationsPendingGeneration = _edition != today && !RecommendationsUnavailable;
             Error = null;
             Notify();
-
-            var todayCache = CacheFileForDate(BeijingNow().ToString("yyyy-MM-dd"));
-            if (!force && TryLoadDocument(todayCache, out var cached))
+            if (!force && TryLoadDocument(CacheFileForDate(today), today, out var cached) && cached.Edition == today)
             {
-                using (cached)
-                {
-                    ApplyDocument(cached, todayCache);
-                }
-                SourceDescription = "Today's cache";
-                StartupLog.Write($"online.home.cache.today: {todayCache}");
+                Apply(cached, CacheFileForDate(today), "Today's cache");
                 return;
             }
 
-            Exception? lastError = null;
-            foreach (var uri in RemoteHomeUris)
+            var result = await FetchHomeAsync(today, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result is null)
             {
-                try
-                {
-                    using var response = await Http.GetAsync(uri, cancellationToken);
-                    response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync(cancellationToken);
-                    using var remote = JsonDocument.Parse(json);
-                    if (!IsValidSchema8(remote.RootElement))
-                    {
-                        throw new InvalidDataException("Remote home payload is not a usable schema 8 document.");
-                    }
-
-                    var edition = ReadString(remote.RootElement, "editionDate") ?? BeijingNow().ToString("yyyy-MM-dd");
-                    await WriteCacheAsync(json, edition, cancellationToken);
-                    ApplyDocument(remote, uri.ToString());
-                    SourceDescription = "Remote daily home";
-                    StartupLog.Write($"online.home.remote.success: uri={uri}, edition={edition}");
-                    return;
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    lastError = exception;
-                    StartupLog.Write($"online.home.remote.failed: uri={uri}: {exception.Message}");
-                }
-            }
-
-            var yesterday = CacheFileForDate(BeijingNow().AddDays(-1).ToString("yyyy-MM-dd"));
-            if (TryLoadDocument(yesterday, out var stale))
-            {
-                using (stale)
-                {
-                    ApplyDocument(stale, yesterday);
-                }
-                RecommendationsPendingGeneration = true;
-                SourceDescription = "Yesterday's cache";
-                Error = lastError?.Message;
-                StartupLog.Write($"online.home.cache.yesterday: {yesterday}");
+                Error = "No reachable source returned a usable home edition.";
                 return;
             }
-
-            if (TryLoadDocument(BundledHomePath(), out var bundled))
+            var next = result.Snapshot;
+            if (next.Edition < _edition || (next.Edition == _edition && next.Generated <= GeneratedAt && SourcePath != _bundledPath)) return;
+            Apply(next, result.Uri.AbsoluteUri, "Remote daily home");
+            try { await WriteCacheAsync(result.Json, next.Edition, cancellationToken); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                using (bundled)
-                {
-                    ApplyDocument(bundled, BundledHomePath());
-                }
-                SourceDescription = "Bundled fallback";
-                Error = lastError?.Message;
-                return;
+                StartupLog.Write($"online.home.cache.failed: {error.Message}");
             }
-
-            SetUnavailable(lastError?.Message ?? "Online home is unavailable.");
         }
         finally
         {
+            var notify = IsRefreshing;
             IsRefreshing = false;
             _refreshGate.Release();
-            Notify();
+            if (notify) Notify();
+        }
+    }
+
+    // Both transports have the same overall deadline. A stale CDN response must
+    // leave the origin a chance to deliver today's edition, even on a forced refresh.
+    private async Task<Response?> FetchHomeAsync(DateOnly today, CancellationToken cancellationToken)
+    {
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        race.CancelAfter(TimeSpan.FromSeconds(7));
+        var pending = RemoteHomeUris.Select(uri => ReadRemoteAsync(uri, today, race.Token)).ToList();
+        Response? best = null;
+        try
+        {
+            while (pending.Count > 0)
+            {
+                var completed = await Task.WhenAny(pending).WaitAsync(race.Token).ConfigureAwait(false);
+                pending.Remove(completed);
+                if (await completed.ConfigureAwait(false) is not { } response) continue;
+                var data = response.Snapshot;
+                if (best is null || (data.Edition, data.Generated).CompareTo((best.Snapshot.Edition, best.Snapshot.Generated)) > 0)
+                    best = response;
+                if (data.Edition == today && (_edition != today || data.Generated > GeneratedAt)) break;
+                // A CDN hit matching the displayed edition gives the origin a short
+                // opportunity to return a same-day revision on manual refresh.
+                if (data.Edition == today && data.Generated == GeneratedAt && pending.Count != 0)
+                    race.CancelAfter(TimeSpan.FromMilliseconds(500));
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        finally { race.Cancel(); }
+        return best;
+    }
+
+    private const int MaxHomeBytes = 4 * 1024 * 1024;
+    private async Task<Response?> ReadRemoteAsync(Uri uri, DateOnly today, CancellationToken token)
+    {
+        try
+        {
+            using var response = await _homeHttp.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(MaxHomeBytes, token).ConfigureAwait(false);
+            var json = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            using var document = JsonDocument.Parse(json);
+            return ParseSnapshot(document.RootElement, today) is { } data ? new Response(uri, data, json) : null;
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or TimeoutException)
+        {
+            StartupLog.Write($"online.home.remote.failed: {uri.Host}: {error.Message}");
+            return null;
         }
     }
 
@@ -221,64 +245,28 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
             ProviderTrackId: id.ToString());
     }
 
-    private static bool TryLoadHomeJson(out string path, out JsonDocument document)
+    private IEnumerable<string> CandidateHomeFiles(DateOnly now)
     {
-        foreach (var candidate in CandidateHomeFiles())
-        {
-            if (!File.Exists(candidate))
-            {
-                continue;
-            }
-
-            try
-            {
-                document = JsonDocument.Parse(File.ReadAllText(candidate));
-                path = candidate;
-                return true;
-            }
-            catch
-            {
-            }
-        }
-
-        path = string.Empty;
-        document = null!;
-        return false;
-    }
-
-    private static IEnumerable<string> CandidateHomeFiles()
-    {
-        var now = BeijingNow();
-        yield return CacheFileForDate(now.ToString("yyyy-MM-dd"));
-        yield return Path.Combine(CacheDirectory(), "home.json");
-        yield return CacheFileForDate(now.AddDays(-1).ToString("yyyy-MM-dd"));
-        yield return BundledHomePath();
+        yield return CacheFileForDate(now);
+        yield return Path.Combine(_cacheDirectory, "home.json");
+        yield return CacheFileForDate(now.AddDays(-1));
+        if (SourcePath is not null) yield break;
+        yield return _bundledPath;
         yield return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "app", "assets", "home", "latest_home.json"));
         yield return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "prismwave-hits", "home", "latest_home.json"));
     }
 
-    private void ApplyDocument(JsonDocument document, string source)
+    private void Apply(Snapshot data, string source, string description)
     {
-        var root = document.RootElement;
-        if (!IsValidSchema8(root))
-        {
-            throw new InvalidDataException("Home data must use schema 8 and contain playable sections.");
-        }
-
-        GeneratedAt = ParseDate(root, "generatedAt") ?? DateTimeOffset.UtcNow;
-        var editionDate = ReadString(root, "editionDate");
-        RecommendationsPendingGeneration = IsPendingGeneration(editionDate);
-        TopPlaylist = ParseSection(root.TryGetProperty("topPlaylist", out var top) ? top : default, "Trending");
-        Sections = ParseSections(root);
-        Albums = ParseAlbums(root);
-        if (TopPlaylist.Tracks.Count == 0 && Sections.Count > 0)
-        {
-            TopPlaylist = Sections[0];
-        }
-
-        RecommendationsUnavailable = TopPlaylist.Tracks.Count == 0 && Sections.Count == 0;
+        _edition = data.Edition;
+        GeneratedAt = data.Generated;
+        RecommendationsPendingGeneration = data.Edition != BeijingDate();
+        TopPlaylist = data.Top;
+        Sections = data.Sections;
+        Albums = data.Albums;
+        RecommendationsUnavailable = false;
         SourcePath = source;
-        SourceDescription ??= source;
+        SourceDescription = description;
         Error = null;
     }
 
@@ -302,59 +290,50 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
             Array.Empty<HomeTrackModel>());
     }
 
-    private static bool TryLoadDocument(string path, out JsonDocument document)
+    private static bool TryLoadDocument(string path, DateOnly today, out Snapshot snapshot)
     {
-        if (!File.Exists(path))
-        {
-            document = null!;
-            return false;
-        }
-
+        snapshot = null!;
         try
         {
-            document = JsonDocument.Parse(File.ReadAllText(path));
-            if (IsValidSchema8(document.RootElement))
-            {
-                return true;
-            }
-
-            document.Dispose();
+            if (!File.Exists(path)) return false;
+            using var stream = File.OpenRead(path);
+            if (stream.Length > MaxHomeBytes) return false;
+            using var document = JsonDocument.Parse(stream);
+            if (ParseSnapshot(document.RootElement, today) is not { } data) return false;
+            snapshot = data;
+            return true;
         }
-        catch
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+
+    private static Snapshot? ParseSnapshot(JsonElement root, DateOnly today)
+    {
+        if (ReadNumber(root, "schemaVersion") < 8 ||
+            !DateOnly.TryParseExact(ReadString(root, "editionDate"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var edition) || edition > today) return null;
+        var top = root.TryGetProperty("topPlaylist", out var rawTop) ? ParseSection(rawTop, "Trending") : EmptyTopPlaylist();
+        var sections = ParseSections(root);
+        if (top.Tracks.Count == 0 && sections.Count == 0) return null;
+        return new Snapshot(edition, ParseDate(root, "generatedAt") ?? DateTimeOffset.MinValue,
+            top.Tracks.Count > 0 ? top : sections[0], sections, ParseAlbums(root));
+    }
+
+    private async Task WriteCacheAsync(byte[] json, DateOnly editionDate, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_cacheDirectory);
+        await WriteAtomicAsync(CacheFileForDate(editionDate), json, cancellationToken).ConfigureAwait(false);
+        await WriteAtomicAsync(Path.Combine(_cacheDirectory, "home.json"), json, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task WriteAtomicAsync(string path, byte[] content, CancellationToken cancellationToken)
+    {
+        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        try
         {
+            await File.WriteAllBytesAsync(temporary, content, cancellationToken).ConfigureAwait(false);
+            File.Move(temporary, path, overwrite: true);
         }
-
-        document = null!;
-        return false;
-    }
-
-    private static bool IsValidSchema8(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object
-            || ReadNumber(root, "schemaVersion") < 8)
-        {
-            return false;
-        }
-
-        var top = root.TryGetProperty("topPlaylist", out var rawTop)
-            ? ParseSection(rawTop, "Trending")
-            : EmptyTopPlaylist();
-        return top.Tracks.Count > 0 || ParseSections(root).Count > 0;
-    }
-
-    private static async Task WriteCacheAsync(string json, string editionDate, CancellationToken cancellationToken)
-    {
-        var directory = CacheDirectory();
-        Directory.CreateDirectory(directory);
-        await WriteAtomicAsync(CacheFileForDate(editionDate), json, cancellationToken);
-        await WriteAtomicAsync(Path.Combine(directory, "home.json"), json, cancellationToken);
-    }
-
-    private static async Task WriteAtomicAsync(string path, string content, CancellationToken cancellationToken)
-    {
-        var temporary = path + ".tmp";
-        await File.WriteAllTextAsync(temporary, content, cancellationToken);
-        File.Move(temporary, path, overwrite: true);
+        finally { File.Delete(temporary); }
     }
 
     private static string CacheDirectory()
@@ -365,9 +344,9 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
             "online_home_cache");
     }
 
-    private static string CacheFileForDate(string date)
+    private string CacheFileForDate(DateOnly date)
     {
-        return Path.Combine(CacheDirectory(), $"home-{date}.json");
+        return Path.Combine(_cacheDirectory, FormattableString.Invariant($"home-{date:yyyy-MM-dd}.json"));
     }
 
     private static string BundledHomePath()
@@ -576,16 +555,5 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
         return duration.TotalHours >= 1
             ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
             : $"{duration.Minutes:00}:{duration.Seconds:00}";
-    }
-
-    private static bool IsPendingGeneration(string? editionDate)
-    {
-        if (string.IsNullOrWhiteSpace(editionDate))
-        {
-            return false;
-        }
-
-        var chinaTime = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"));
-        return editionDate != chinaTime.ToString("yyyy-MM-dd");
     }
 }

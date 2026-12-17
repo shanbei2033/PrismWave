@@ -44,7 +44,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             return null;
         }
 
-        var key = CreateTrackKey(track);
+        var key = CreateTrackKey(track, _settingsService.Current.OnlineQualityPreference);
         var file = FindCacheFile(key);
         if (file is null || file.Length <= 0)
         {
@@ -56,6 +56,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         {
             PlaybackUrl = new Uri(file.FullName).AbsoluteUri,
             PlaybackHeaders = null,
+            BackupSourceName = null,
             OnlineCandidateKey = $"cache:{key}"
         };
     }
@@ -65,14 +66,14 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         OnlinePlaybackResolution resolution,
         CancellationToken cancellationToken = default)
     {
-        if (!track.IsRemote
+        if (cancellationToken.IsCancellationRequested || !track.IsRemote
             || !Uri.TryCreate(resolution.PlaybackUrl, UriKind.Absolute, out var source)
             || (source.Scheme != Uri.UriSchemeHttp && source.Scheme != Uri.UriSchemeHttps))
         {
             return;
         }
 
-        var key = CreateTrackKey(track);
+        var key = CreateTrackKey(track, _settingsService.Current.OnlineQualityPreference);
         long cacheRevision;
         lock (_gate)
         {
@@ -86,7 +87,6 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         }
 
         var directory = ResolveDirectory();
-        Directory.CreateDirectory(directory);
         var extension = GetSafeExtension(source.AbsolutePath);
         var finalPath = Path.Combine(directory, $"{key}{extension}");
         var temporaryPath = $"{finalPath}.{Guid.NewGuid():N}.tmp";
@@ -94,6 +94,8 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         byte[]? buffer = null;
         try
         {
+            Directory.CreateDirectory(directory);
+            cancellationToken.ThrowIfCancellationRequested();
             using var request = new HttpRequestMessage(HttpMethod.Get, source);
             foreach (var header in resolution.PlaybackHeaders ?? new Dictionary<string, string>())
             {
@@ -106,7 +108,6 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 cancellationToken);
             response.EnsureSuccessStatusCode();
 
-            Refresh();
             long writeLimit;
             lock (_gate)
             {
@@ -164,22 +165,28 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
 
             await output.FlushAsync(cancellationToken);
             output.Close();
-            if (written > 0)
+            if (written > 0 && (response.Content.Headers.ContentLength is not long length || written == length))
             {
                 lock (_gate)
                 {
-                    if (cacheRevision != _cacheRevision)
+                    if (cacheRevision != _cacheRevision || cancellationToken.IsCancellationRequested)
                     {
                         return;
                     }
 
+                    if (written > Status.MaximumBytes - Status.CurrentBytes) return;
                     File.Move(temporaryPath, finalPath, overwrite: true);
+                    var total = Status.CurrentBytes + written;
+                    Status = Status with { CurrentBytes = total, FileCount = Status.FileCount + 1, IsAtCapacity = total >= Status.MaximumBytes };
+                    _reservedBytes -= reservation;
+                    reservation = 0;
                 }
 
+                CacheChanged?.Invoke(this, EventArgs.Empty);
                 StartupLog.Write($"playback.cache.saved: key={key}, title=\"{track.Title}\", bytes={written}");
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
         }
         catch (Exception exception) when (exception is HttpRequestException
@@ -197,8 +204,6 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 _activeKeys.Remove(key);
                 _reservedBytes = Math.Max(0, _reservedBytes - reservation);
             }
-
-            Refresh();
         }
     }
 
@@ -241,6 +246,13 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
 
     public void Refresh()
     {
+        // Publish a consistent count even if another load finishes during a scan.
+        lock (_gate) ScanDirectory();
+        CacheChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ScanDirectory()
+    {
         var directory = ResolveDirectory();
         long bytes = 0;
         var count = 0;
@@ -248,10 +260,9 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         {
             if (Directory.Exists(directory))
             {
-                foreach (var file in Directory.EnumerateFiles(directory)
-                    .Where(IsOwnedFinalCacheFile))
+                foreach (var info in new DirectoryInfo(directory).EnumerateFiles())
                 {
-                    var info = new FileInfo(file);
+                    if (!IsOwnedFinalCacheFile(info.Name)) continue;
                     bytes += Math.Max(0, info.Length);
                     count++;
                 }
@@ -269,7 +280,6 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             maximum,
             count,
             maximum == 0 || bytes >= maximum);
-        CacheChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void Dispose()
@@ -281,7 +291,15 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         }
     }
 
-    private void SettingsService_SettingsChanged(object? sender, EventArgs e) => Refresh();
+    private void SettingsService_SettingsChanged(object? sender, EventArgs e)
+    {
+        if (Status.DirectoryPath != ResolveDirectory())
+        {
+            lock (_gate) _cacheRevision++;
+            Refresh();
+        }
+        else if (Status.MaximumBytes != Math.Max(0, _settingsService.Current.OnlineCacheMaximumBytes)) Refresh();
+    }
 
     private FileInfo? FindCacheFile(string key)
     {
@@ -322,17 +340,19 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         return candidate.StartsWith(directory, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CreateTrackKey(TrackModel track)
+    private static string CreateTrackKey(TrackModel track, OnlineQualityPreference preference)
     {
         var identity = string.Join("|", new[]
         {
+            // Legacy entries may contain a different mix cached under the original title.
+            "mix-v2", track.Path,
             Normalize(track.Title),
             Normalize(track.Artist),
             Normalize(track.Album),
             Math.Round(track.DurationSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)
         });
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))
-            .ToLowerInvariant();
+        if (preference != OnlineQualityPreference.Lossless) identity += "|" + preference;
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
     private static string Normalize(string value) => string.Join(

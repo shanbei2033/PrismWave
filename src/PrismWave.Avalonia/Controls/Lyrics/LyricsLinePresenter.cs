@@ -32,6 +32,8 @@ public sealed class LyricsLinePresenter : Control
     private double _horizontalOffset;
     private string _text = string.Empty;
     private LyricsKaraokeReveal? _karaokeReveal;
+    private DrawingGroup? _baseDrawing;
+    private DrawingGroup? _highlightDrawing;
 
     /// <summary>行盒高度（含行距余量），由布局缓存提供。</summary>
     public double LineHeight { get; private set; }
@@ -48,7 +50,7 @@ public sealed class LyricsLinePresenter : Control
     public void SetContent(FormattedText baseText, FormattedText highlightText, double lineHeight, string text)
     {
         _text = text;
-        _karaokeReveal = null;
+        ReleaseDrawings();
         _baseText = baseText;
         _highlightText = highlightText;
         _highlightFactory = null;
@@ -60,7 +62,7 @@ public sealed class LyricsLinePresenter : Control
     internal void SetContent(FormattedText baseText, Func<FormattedText> highlightFactory, double lineHeight, string text)
     {
         _text = text;
-        _karaokeReveal = null;
+        ReleaseDrawings();
         _baseText = baseText;
         _highlightText = null;
         _highlightFactory = highlightFactory;
@@ -75,7 +77,7 @@ public sealed class LyricsLinePresenter : Control
         _baseText = null;
         _highlightText = null;
         _highlightFactory = null;
-        _karaokeReveal = null;
+        ReleaseDrawings();
         _text = string.Empty;
         ReleaseBlurredBitmap();
         InvalidateMeasure();
@@ -88,7 +90,7 @@ public sealed class LyricsLinePresenter : Control
         if (change.Property == IsVisibleProperty && !IsVisible)
         {
             ReleaseBlurredBitmap();
-            _karaokeReveal = null;
+            ReleaseDrawings();
             if (_highlightFactory is not null) _highlightText = null;
         }
     }
@@ -173,15 +175,16 @@ public sealed class LyricsLinePresenter : Control
     {
         if (_baseText is null) return;
         using var opacityPush = context.PushOpacity(opacity);
-        context.DrawText(_baseText, new Point(0, 0));
+        (_baseDrawing ??= RecordText(_baseText)).Draw(context);
         if (_karaokeProgress > 0 && _activation > 0.001)
             _highlightText ??= _highlightFactory?.Invoke();
         if (_highlightText is not null && _karaokeProgress > 0 && _activation > 0.001)
         {
             using var highlightPush = context.PushOpacity(Math.Clamp(_activation, 0, 1));
+            var highlight = _highlightDrawing ??= RecordText(_highlightText);
             if (_karaokeProgress >= 1)
             {
-                context.DrawText(_highlightText, default);
+                highlight.Draw(context);
                 return;
             }
             _karaokeReveal ??= new LyricsKaraokeReveal(_text, _baseText);
@@ -189,14 +192,28 @@ public sealed class LyricsLinePresenter : Control
             if (reveal.Completed is { } completed)
             {
                 using var prefixClip = context.PushGeometryClip(completed);
-                context.DrawText(_highlightText, default);
+                highlight.Draw(context);
             }
             if (reveal.Partial.Width > 0)
             {
                 using var partialClip = context.PushClip(reveal.Partial);
-                context.DrawText(_highlightText, default);
+                highlight.Draw(context);
             }
         }
+    }
+
+    private static DrawingGroup RecordText(FormattedText text)
+    {
+        var drawing = new DrawingGroup();
+        using var context = drawing.Open();
+        context.DrawText(text, default);
+        return drawing;
+    }
+
+    private void ReleaseDrawings()
+    {
+        _baseDrawing = _highlightDrawing = null;
+        _karaokeReveal = null;
     }
 
     /// <summary>
@@ -232,6 +249,7 @@ public sealed class LyricsLinePresenter : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        ReleaseDrawings();
         ReleaseBlurredBitmap();
     }
 }

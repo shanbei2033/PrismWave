@@ -58,7 +58,7 @@ public sealed class AppServices
         var onlineProviderService = new OnlineProviderService(
             accountService: onlineAccountService,
             qualityPreference: () => settingsService.Current.OnlineQualityPreference);
-        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService);
+        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks);
         var onlineAudioCache = new OnlineAudioCache(settingsService);
         var playbackService = new PlaybackService(settingsService, onlinePlaybackResolver, onlineAudioCache, uiDispatcher);
         IHitsPlaybackSession hitsPlaybackSession = playbackService;

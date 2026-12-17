@@ -23,7 +23,7 @@ internal sealed class RemotePlaybackRecoveryPolicy
     private bool _currentSourceOpened;
     private bool _openingRecoveryScheduled;
     private bool _audioOutputRetryScheduled;
-    private bool _postOpenRecoveryScheduled;
+    private int _resumeAttempts;
     private bool _postOpenRecoveryInProgress;
 
     public IReadOnlyCollection<string> ExcludedCandidateKeys => _excludedCandidateKeys;
@@ -42,7 +42,7 @@ internal sealed class RemotePlaybackRecoveryPolicy
         _currentSourceOpened = false;
         _openingRecoveryScheduled = false;
         _audioOutputRetryScheduled = false;
-        _postOpenRecoveryScheduled = false;
+        _resumeAttempts = 0;
         _postOpenRecoveryInProgress = false;
         _sourceAttempts.Clear();
         _excludedCandidateKeys.Clear();
@@ -114,21 +114,19 @@ internal sealed class RemotePlaybackRecoveryPolicy
         {
             _excludedPlaybackUrls.Add(_currentPlaybackUrl);
         }
-        if (_currentSourceOpened)
+        if (_openingRecoveryScheduled) return RemotePlaybackRecoveryAction.None;
+        // If a replacement fails before opening, keep the original playhead and
+        // try one more distinct source. Never loop on a broken track.
+        if (_currentSourceOpened || _postOpenRecoveryInProgress)
         {
-            if (_postOpenRecoveryScheduled)
-            {
-                return RemotePlaybackRecoveryAction.None;
-            }
-
-            _postOpenRecoveryScheduled = true;
+            if (_resumeAttempts >= 2) return RemotePlaybackRecoveryAction.None;
+            _resumeAttempts++;
+            _openingRecoveryScheduled = true;
             _postOpenRecoveryInProgress = true;
             return RemotePlaybackRecoveryAction.ResolveNextSourceAndResume;
         }
 
-        if (_postOpenRecoveryInProgress
-            || _openingRecoveryScheduled
-            || _sourceAttempts.Count >= MaxOpeningSourceAttempts)
+        if (_sourceAttempts.Count >= MaxOpeningSourceAttempts)
         {
             return RemotePlaybackRecoveryAction.None;
         }

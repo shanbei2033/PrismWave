@@ -1,3 +1,5 @@
+using PrismWave.Avalonia.Views.Dialogs;
+using PrismWave.Avalonia.Views.Player;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -14,6 +16,10 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.Styling;
 using PrismWave.Avalonia.Controls.Media;
+using PrismWave.Avalonia.Controls.Playback;
+using PrismWave.Avalonia.Views.Shell;
+using PrismWave_WinUI.ViewModels.Player;
+using PrismWave_WinUI.ViewModels.Shell;
 using PrismWave.Avalonia.Views.Settings;
 using PrismWave_WinUI.Infrastructure.Audio;
 using PrismWave_WinUI.Models;
@@ -26,6 +32,398 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class SettingsPageUiTests
 {
+    [Theory]
+    [InlineData(29, 29, 34)]
+    [InlineData(255, 255, 255)]
+    [InlineData(255, 18, 185)]
+    public void DockKeepsLightTextReadableOverArtwork(byte red, byte green, byte blue)
+    {
+        using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(640, 92));
+        using var glass = new DockGlass.Frost(new Rect(0, 0, 640, 92));
+        surface.Canvas.Clear(new SkiaSharp.SKColor(red, green, blue));
+        glass.Paint(surface, surface.Canvas, 1);
+        using var tint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("4223232D") };
+        surface.Canvas.DrawRect(0, 0, 640, 92, tint);
+        using var frame = surface.Snapshot();
+        using var bitmap = SkiaSharp.SKBitmap.FromImage(frame);
+        static double Linear(byte v) => v <= 10 ? v / 3294.6 : Math.Pow((v / 255d + .055) / 1.055, 2.4);
+        foreach (var y in new[] { 15, 46, 77 })
+        {
+            var bg = bitmap.GetPixel(320, y);
+            var luminance = .2126 * Linear(bg.Red) + .7152 * Linear(bg.Green) + .0722 * Linear(bg.Blue);
+            Assert.True((Linear(240) + .05) / (luminance + .05) >= 4.5);
+        }
+    }
+
+    [Fact]
+    public void DockTracksPartialAlbumRepaintWithoutWaitingForFullRedraw()
+    {
+        using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(360, 150));
+        var canvas = surface.Canvas;
+        canvas.Scale(1.5f);
+        using var glass = new DockGlass.Frost(new Rect(0, 0, 240, 100));
+        canvas.Clear(SkiaSharp.SKColors.Yellow);
+        glass.Paint(surface, canvas, 1);
+        using var initial = surface.Snapshot();
+        using var original = SkiaSharp.SKBitmap.FromImage(initial);
+        foreach (var color in new[] { SkiaSharp.SKColors.Black, SkiaSharp.SKColors.Blue })
+        {
+            using var restore = new SkiaSharp.SKAutoCanvasRestore(canvas);
+            canvas.ClipRect(new SkiaSharp.SKRect(50, 0, 190, 100));
+            canvas.Clear(color);
+            glass.Paint(surface, canvas, 1);
+            using var frame = surface.Snapshot();
+            using var pixels = SkiaSharp.SKBitmap.FromImage(frame);
+            var center = pixels.GetPixel(180, 75);
+            Assert.Equal(0, center.Red);
+            Assert.Equal(0, center.Green);
+            Assert.Equal(color.Blue > 0, center.Blue > 100);
+            Assert.Equal(original.GetPixel(40, 75), pixels.GetPixel(40, 75));
+        }
+    }
+
+    [Fact]
+    public void PartialVolumeRepaintDoesNotBlurThePreviousFramesControls()
+    {
+        using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(240, 100));
+        var canvas = surface.Canvas;
+        using var glass = new DockGlass.Frost(new Rect(0, 0, 240, 100));
+        canvas.Clear(SkiaSharp.SKColors.Black);
+        glass.Paint(surface, canvas, 1);
+        using var ink = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White };
+        canvas.DrawRect(60, 10, 46, 80, ink);
+        canvas.ClipRect(new SkiaSharp.SKRect(106, 30, 144, 70));
+        glass.Paint(surface, canvas, 1);
+        using var output = surface.Snapshot();
+        using var bitmap = SkiaSharp.SKBitmap.FromImage(output);
+        Assert.Equal(SkiaSharp.SKColors.Black, bitmap.GetPixel(107, 50));
+    }
+
+    [AvaloniaFact]
+    public async Task SettingsTabsAnimateInBothDirectionsAndRespectReducedMotion()
+    {
+        using var preference = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = true;
+        var page = new SettingsPage();
+        var window = CreateWindow(page);
+        window.Show();
+        try
+        {
+            Render(window);
+            var tabs = page.FindControl<TabControl>("SettingsTabs")!;
+            Control Selected() => (Control)((TabItem)tabs.SelectedItem!).Content!;
+            foreach (var index in new[] { 1, 2, 3, 4, 5, 0 })
+            {
+                tabs.SelectedIndex = index;
+                Render(window);
+                await Task.Delay(55);
+                Render(window);
+                Assert.InRange(Selected().Opacity, .25, .9999);
+                Assert.Equal(index == 0 ? -1 : 1, Math.Sign(Assert.IsType<TranslateTransform>(Selected().RenderTransform).X));
+            }
+            MotionPreferences.AnimationsEnabled = false;
+            Render(window);
+            Assert.Equal(1, Selected().Opacity);
+            tabs.SelectedIndex = 3;
+            Render(window);
+            Assert.Equal(1, Selected().Opacity);
+            Assert.Equal(0, Assert.IsType<TranslateTransform>(Selected().RenderTransform).X);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task CompactNavigationSeparatesOnlineAndLibraryGroupsOnlyWhenOnline()
+    {
+        using var preference = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        var settings = new MemorySettings("zh-CN");
+        await settings.SaveAsync(settings.Current with { ExperimentalFeaturesEnabled = true, OnlineModeEnabled = true });
+        var vm = new ShellViewModel(settings, Stub<ILibraryService>.Create(),
+            new PlaybackViewModel(Stub<IPlaybackService>.Create(), Stub<ILyricsService>.Create()));
+        var shell = new ShellPage(vm, _ => new Border());
+        var window = CreateWindow(shell);
+        window.Show();
+        try
+        {
+            shell.FindControl<SplitView>("Nav")!.IsPaneOpen = false;
+            Render(window);
+            double Y(string name) => shell.FindControl<Button>(name)!.TranslatePoint(default, window)!.Value.Y;
+            var top = Y("HomeNav");
+            var step = Y("SearchNav") - top;
+            Assert.Equal(step, Y("HitsNav") - Y("SearchNav"));
+            Assert.Equal(step + 26, Y("LibraryNav") - Y("HitsNav"));
+            Assert.Equal(step * 4, Y("PlaylistsNav") - Y("LibraryNav"));
+            await settings.SaveAsync(settings.Current with { OnlineModeEnabled = false });
+            Render(window);
+            Assert.Equal(top, Y("LibraryNav"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void EmbeddedEqualizerAndFullPlayShareLiveChangesWithoutStaleWrites()
+    {
+        var eq = new Equalizer();
+        var embedded = new EqualizerDialog(eq);
+        var popup = new EqualizerDialog(eq);
+        var window = CreateWindow(new StackPanel { Children = { embedded, popup } });
+        window.Show();
+        try
+        {
+            Render(window);
+            embedded.FindControl<ComboBox>("Presets")!.SelectedIndex = 1;
+            Assert.Equal(1, popup.FindControl<ComboBox>("Presets")!.SelectedIndex);
+            popup.FindControl<ComboBox>("Presets")!.SelectedIndex = 3;
+            Assert.Equal(3, embedded.FindControl<ComboBox>("Presets")!.SelectedIndex);
+            Assert.True(embedded.FindControl<ToggleSwitch>("EnabledToggle")!.IsChecked);
+            Assert.Equal(3, embedded.GetVisualDescendants().OfType<Slider>().ElementAt(7).Value);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task FloatingDockKeepsSearchCompactAndGenresBalanced()
+    {
+        using var preference = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        var settings = new MemorySettings("zh-CN");
+        await settings.SaveAsync(settings.Current with { FloatingDockEnabled = true });
+        var playback = new PlaybackViewModel(Stub<IPlaybackService>.Create(), Stub<ILyricsService>.Create());
+        var vm = new ShellViewModel(settings, Stub<ILibraryService>.Create(), playback);
+        var search = new TextBox { Watermark = "Search" };
+        var genres = new PrismWave.Avalonia.Controls.Home.GenreExplorer
+        {
+            GenreSections = new[] { "pop", "rock", "electronic", "indie", "hiphop", "rnb", "jazz", "ambient" }
+                .Select(id => new HomeSectionModel("style-" + id, id, "", [])).ToArray()
+        };
+        var window = CreateWindow(new ShellPage(vm, _ => new StackPanel { Children = { search, genres } }));
+        window.Width = 980;
+        window.Show();
+        try
+        {
+            Render(window);
+            Assert.False(vm.IsPlayerExpanded);
+            Assert.InRange(search.Bounds.Height, 24, 48);
+            var rows = genres.GetVisualDescendants().OfType<Button>().GroupBy(b => b.TranslatePoint(default, genres)!.Value.Y);
+            Assert.Equal(new[] { 4, 4 }, rows.Select(row => row.Count()));
+            Save(window, "dock-search-genres.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(980)] [InlineData(1280)] [InlineData(1440)] [InlineData(1600)] [InlineData(1920)]
+    public async Task EqualizerFitsFromPlaybackSettingsAndFullPlay(int width)
+    {
+        using var preference = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        var settings = new MemorySettings("zh-CN");
+        var folders = Stub<IMusicFolderPicker>.Create();
+        var library = Stub<ILibraryService>.Create();
+        var service = Stub<IPlaybackService>.Create();
+        var vm = new SettingsViewModel(settings, new LibraryFolderManagerViewModel(library, folders, settings),
+            service, Stub<IThemeService>.Create(), Stub<IDeveloperLogService>.Create(),
+            Stub<IOnlineAccountService>.Create(), folders, Stub<IOnlineAudioCache>.Create(), new DeviceStub());
+        var page = new SettingsPage(vm);
+        var playback = new PlaybackViewModel(service, Stub<ILyricsService>.Create());
+        var shellVm = new ShellViewModel(settings, library, playback);
+        shellVm.Navigate("Settings");
+        var shell = new ShellPage(shellVm, route => route == "FullPlay" ? new FullPlayPage(playback) : page);
+        var window = CreateWindow(shell);
+        window.Width = width;
+        window.Height = 900;
+        window.Show();
+        async Task InvokeAsync(Button button)
+        {
+            // Headless hit testing can still refer to the frame before the menu opened.
+            Visual? hit = null;
+            for (var frame = 0; frame < 20; frame++)
+            {
+                Render(window);
+                var center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                hit = window.InputHitTest(center) as Visual;
+                if (hit == button || (hit != null && button.IsVisualAncestorOf(hit)))
+                {
+                    button.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    return;
+                }
+                await Task.Delay(16);
+            }
+            Assert.Fail($"{button.Name} obscured by {hit}");
+        }
+        try
+        {
+            foreach (var expanded in new[] { true, false })
+            {
+                shell.FindControl<SplitView>("Nav")!.IsPaneOpen = expanded;
+                page.FindControl<TabControl>("SettingsTabs")!.SelectedIndex = 2;
+                Render(window);
+                var editor = page.FindControl<EqualizerDialog>("PlaybackEqualizer")!;
+                var panel = page.FindControl<Border>("EqualizerPanel")!;
+                Assert.Equal(width == 980 ? 1 : 0, Grid.GetRow(panel));
+                Assert.True(editor.IsEffectivelyVisible);
+                Assert.Equal(10, editor.GetVisualDescendants().OfType<Slider>().Count());
+                Assert.True(editor.Bounds.Width <= panel.Bounds.Width);
+                Save(window, $"eq-settings-{width}-{expanded}.png");
+                shellVm.Navigate("FullPlay");
+                Render(window);
+                var full = shell.GetVisualDescendants().OfType<FullPlayPage>().Single();
+                var toggle = full.FindControl<Button>("LyricsToolsToggleButton")!;
+                Assert.True(toggle.Focus(NavigationMethod.Tab));
+                Render(window);
+                Assert.Equal(1, full.FindControl<StackPanel>("LyricsTools")!.Opacity);
+                await InvokeAsync(toggle);
+                Render(window);
+                var eq = full.FindControl<Button>("EqualizerButton")!;
+                Assert.True(eq.IsEffectivelyVisible && eq.Bounds.Width >= 40);
+                var origin = eq.TranslatePoint(default, window)!.Value;
+                Assert.InRange(window.ClientSize.Width - origin.X - eq.Bounds.Width, 0, 60);
+                Assert.InRange(origin.Y, 450, 855);
+                var controls = Assert.IsType<Grid>(full.FindControl<Button>("PlayPauseButton")!.Parent);
+                Assert.True(controls.TranslatePoint(default, window)!.Value.X + controls.Bounds.Width <= origin.X);
+                Save(window, $"eq-full-{width}-{expanded}.png");
+                await InvokeAsync(eq);
+                Render(window);
+                await Task.Delay(250);
+                Render(window);
+                var dialog = window.GetVisualDescendants().OfType<FluentAvalonia.UI.Controls.ContentDialog>().Single();
+                var popup = Assert.IsType<EqualizerDialog>(dialog.Content);
+                var bands = popup.GetVisualDescendants().OfType<Slider>().ToArray();
+                Assert.Equal(10, bands.Length);
+                foreach (var band in bands)
+                {
+                    var pos = band.TranslatePoint(default, dialog)!.Value;
+                    Assert.InRange(pos.X, 0, dialog.Bounds.Width - band.Bounds.Width);
+                    Assert.InRange(pos.Y, 0, dialog.Bounds.Height - band.Bounds.Height);
+                }
+                Save(window, $"eq-editor-{width}-{expanded}.png");
+                dialog.Hide();
+                await Task.Delay(250);
+                Render(window);
+                shellVm.Navigate("Settings");
+                Render(window);
+            }
+        }
+        finally { window.Close(); vm.OnlineAccounts.Dispose(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1280, true)] [InlineData(1280, false)]
+    [InlineData(1440, true)] [InlineData(1440, false)]
+    [InlineData(1600, true)] [InlineData(1600, false)]
+    [InlineData(1920, true)] [InlineData(1920, false)]
+    [InlineData(980, true)] [InlineData(980, false)]
+    public void FloatingDockPreservesTransportAndSidebarPosition(int width, bool sidebar)
+    {
+        using var preference = new SettingsMotionTests.IsolatedMotionPreference();
+        MotionPreferences.AnimationsEnabled = false;
+        var settings = new MemorySettings("zh-CN");
+        var folders = Stub<IMusicFolderPicker>.Create();
+        var library = Stub<ILibraryService>.Create();
+        var service = Stub<IPlaybackService>.Create();
+        var vm = new SettingsViewModel(settings, new LibraryFolderManagerViewModel(library, folders, settings),
+            service, Stub<IThemeService>.Create(), Stub<IDeveloperLogService>.Create(),
+            Stub<IOnlineAccountService>.Create(), folders, Stub<IOnlineAudioCache>.Create(), new DeviceStub());
+        var page = new SettingsPage(vm);
+        var playback = new PlaybackViewModel(service, Stub<ILyricsService>.Create());
+        var shellVm = new ShellViewModel(settings, library, playback);
+        shellVm.Navigate("Settings");
+        var shell = new ShellPage(shellVm, _ => page);
+        var window = CreateWindow(shell);
+        window.Width = width;
+        window.Height = 900;
+        window.Show();
+        try
+        {
+            var nav = shell.FindControl<SplitView>("Nav")!;
+            nav.IsPaneOpen = sidebar;
+            Render(window);
+            var toggle = page.FindControl<ToggleSwitch>("FloatingDockToggle")!;
+            Assert.Null(shell.FindControl<Button>("DockHandle"));
+            var bar = shell.FindControl<BottomPlayerBar>("ShellBottomPlayerBar")!;
+            var reveal = shell.FindControl<AnimatedReveal>("PlayerReveal")!;
+            var hide = bar.FindControl<Button>("CollapseDock")!;
+            var settingsButton = shell.FindControl<Button>("SettingsNav")!;
+            var initial = settingsButton.TranslatePoint(default, window)!.Value;
+            Assert.Equal(width, bar.Bounds.Width);
+            toggle.IsChecked = true;
+            Render(window);
+            Assert.True(settings.Current.FloatingDockEnabled);
+            var indicator = shell.FindControl<Border>("DockIndicator")!;
+            Assert.True(indicator.IsEffectivelyVisible);
+            shell.RevealDockAtEdge(150);
+            shell.RevealDockAtEdge(8);
+            Assert.False(shellVm.IsPlayerExpanded);
+            typeof(PlaybackViewModel).GetProperty(nameof(PlaybackViewModel.CurrentTrack))!.SetValue(playback,
+                new TrackModel("test", "", "Song", "Artist", "Album", "3:00", null));
+            Render(window);
+            Assert.False(indicator.IsEffectivelyVisible);
+            Assert.True(hide.IsEffectivelyVisible);
+            Assert.True(toggle.Bounds.Height > 0);
+            var left = sidebar ? 216 : 64;
+            Assert.Equal(Math.Min(1180, width - left - 32), bar.Bounds.Width);
+            Assert.Equal(92, bar.Bounds.Height);
+            Assert.Equal(new CornerRadius(26), bar.FindControl<Border>("PlayerSurface")!.CornerRadius);
+            Assert.Equal((width + left - bar.Bounds.Width) / 2, bar.TranslatePoint(default, window)!.Value.X, 1);
+            var dockPosition = settingsButton.TranslatePoint(default, window)!.Value;
+            Assert.Equal(initial.Y + 100, dockPosition.Y);
+            Assert.InRange(hide.TranslatePoint(default, bar)!.Value.X, 0, bar.Bounds.Width - hide.Bounds.Width);
+            Assert.Equal(new Thickness(0), hide.BorderThickness);
+            Assert.True(bar.FindControl<DockGlass>("Glass")!.IsEffectivelyVisible);
+            var scroller = toggle.FindAncestorOfType<ScrollViewer>()!;
+            Assert.True(((Control)scroller.Content!).Margin.Bottom >= 114);
+            Assert.Same(playback, bar.DataContext);
+            Assert.Same(shellVm.ToggleQueuePaneCommand, bar.FindControl<Button>("QueueButton")!.Command);
+            Save(window, $"dock-{width}-{sidebar}.png");
+            shellVm.ToggleQueuePaneCommand.Execute(null);
+            Render(window);
+            var queue = shell.FindControl<QueuePane>("PlaybackQueuePane")!;
+            Assert.True(queue.IsEffectivelyVisible);
+            Assert.True(queue.TranslatePoint(default, window)!.Value.Y + queue.Bounds.Height <= bar.TranslatePoint(default, window)!.Value.Y);
+            shellVm.ToggleQueuePaneCommand.Execute(null);
+            Render(window);
+            var pageSize = page.Bounds;
+            hide.Command!.Execute(null);
+            Render(window);
+            Assert.False(bar.IsEffectivelyVisible);
+            Assert.True(indicator.IsEffectivelyVisible);
+            shell.RevealDockAtEdge(40);
+            shell.RevealDockAtEdge(8);
+            Assert.False(shellVm.IsPlayerExpanded);
+            Assert.Equal(dockPosition, settingsButton.TranslatePoint(default, window)!.Value);
+            Assert.Equal(pageSize.Height, page.Bounds.Height);
+            Save(window, $"dock-hidden-{width}-{sidebar}.png");
+
+            var frames = new Queue<Action<TimeSpan>>();
+            reveal.AnimationFrameSchedulerOverride = frames.Enqueue;
+            MotionPreferences.AnimationsEnabled = true;
+            shell.RevealDockAtEdge(80);
+            Assert.False(shellVm.IsPlayerExpanded);
+            shell.RevealDockAtEdge(72);
+            Assert.True(shellVm.IsPlayerExpanded);
+            shell.RevealDockAtEdge(8);
+            Assert.True(shellVm.IsPlayerExpanded);
+            for (var i = 0; i < 4; ++i) frames.Dequeue()(TimeSpan.FromMilliseconds(16 * i));
+            var halfway = reveal.Opacity;
+            Assert.InRange(halfway, .1, .9);
+            var scale = Assert.IsType<ScaleTransform>(Assert.IsType<TransformGroup>(reveal.RenderTransform).Children[0]);
+            Assert.InRange(scale.ScaleX, .961, .999);
+            var halfwayScale = scale.ScaleX;
+            hide.Command.Execute(null);
+            Assert.Equal(halfway, reveal.Opacity);
+            Assert.Equal(halfwayScale, scale.ScaleX);
+            Assert.False(reveal.IsHitTestVisible);
+            MotionPreferences.AnimationsEnabled = false;
+            toggle.IsChecked = false;
+            Render(window);
+            Assert.Equal(initial, settingsButton.TranslatePoint(default, window)!.Value);
+            Assert.True(bar.IsEffectivelyVisible);
+            Assert.Equal(width, bar.Bounds.Width);
+        }
+        finally { window.Close(); vm.OnlineAccounts.Dispose(); }
+    }
+
     [AvaloniaFact]
     public void ClearListeningHistoryUsesDedicatedCommandAndReportsResult()
     {
@@ -299,7 +697,7 @@ public sealed class SettingsPageUiTests
             .Select(text => text.Text!)
             .ToArray();
     }
-    private static Window CreateWindow(Control content)
+    internal static Window CreateWindow(Control content)
     {
         var root = new Uri("avares://PrismWave.Avalonia/");
         if (!Application.Current!.Resources.ContainsKey("PrismTextPrimaryBrush"))

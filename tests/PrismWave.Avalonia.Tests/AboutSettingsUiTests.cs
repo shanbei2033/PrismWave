@@ -149,6 +149,48 @@ public sealed class AboutSettingsUiTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1280)]
+    [InlineData(1440)]
+    [InlineData(1600)]
+    [InlineData(1920)]
+    public async Task PatchButtonsFitAboutAndNotificationWithBothSidebarWidths(int width)
+    {
+        foreach (var pane in new[] { 216, 64 })
+        {
+            var updates = new UpdateStub();
+            updates.Result = updates.Result with { Patch = new UpdatePatch("patch", 134217728, "hash") };
+            var vm = new AboutSettingsViewModel(new MemorySettings("en-US"), updates, new UiDispatcher(), shutdown: () => Assert.Fail());
+            var panel = new AboutSettingsPanel(vm) { Margin = new Thickness(pane, 0, 0, 0) };
+            var notice = new UpdateNotification(vm) { HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Right,
+                VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Top, Margin = new Thickness(16, 58, 16, 16) };
+            var window = CreateWindow(new Panel { Children = { panel, notice } }, width, 720);
+            window.Show();
+            try
+            {
+                await vm.CheckAtStartupAsync();
+                Render(window);
+                await notice.FindControl<AnimatedReveal>("NotificationReveal")!.TransitionTask;
+                for (var step = 0; step < 2; step++)
+                {
+                    Render(window);
+                    foreach (var host in new Control[] { panel, notice })
+                    {
+                        var main = FindButton(host, vm.DownloadButtonText);
+                        var full = FindButton(host, vm.Text.FullUpdate);
+                        AssertFitsWindow(main, BoundsIn(main, window), window);
+                        AssertFitsWindow(full, BoundsIn(full, window), window);
+                        Assert.False(BoundsIn(main, window).Intersects(BoundsIn(full, window)));
+                    }
+                    Save(window, $"patch-{width}-{pane}-{step}.png");
+                    if (step == 0) await vm.DownloadUpdateCommand.ExecuteAsync(null);
+                }
+                Assert.Equal(vm.Text.RestartUpdate, vm.DownloadButtonText);
+            }
+            finally { window.Close(); }
+        }
+    }
+
     private static void AssertStateAndGeometry(Window window, AboutSettingsPanel panel, AboutSettingsViewModel vm)
     {
         var title = FindLabel(panel, vm.Text.CheckForUpdates);
@@ -245,8 +287,10 @@ public sealed class AboutSettingsUiTests
         frame?.Save(Path.Combine(folder, name));
     }
 
-    private sealed class UpdateStub : IUpdateService
+    private sealed class UpdateStub : IUpdateService, IIncrementalUpdateService
     {
+        public Task PrepareAsync(UpdateCheckResult release, IProgress<int> progress, CancellationToken token) => Task.CompletedTask;
+        public Task StartInstallerAsync(UpdateCheckResult release, CancellationToken token) => throw new NotSupportedException();
         private TaskCompletionSource<UpdateCheckResult>? _nextCheck;
         public string CurrentVersion => "2.0.0";
         public UpdateCheckResult Result { get; set; } = new(UpdateCheckStatus.UpdateAvailable, "2.0.0", "2.1.0",

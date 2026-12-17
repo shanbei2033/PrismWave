@@ -9,7 +9,8 @@ using SkiaSharp;
 namespace PrismWave.Avalonia.Controls.Media;
 
 /// <summary>Shares HTTP downloads across decode sizes and retains artwork across app launches.</summary>
-internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory, TimeProvider? clock = null)
+internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory, TimeProvider? clock = null,
+    long cacheBudget = 256L * 1024 * 1024)
 {
     internal static readonly RemoteCoverStore Shared = new(new HttpClient(new SocketsHttpHandler
     {
@@ -23,7 +24,10 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     private readonly ConcurrentDictionary<string, Lazy<Task<byte[]>>> _requests = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _downloads = new(6);
     private const int MaxImageBytes = 16 * 1024 * 1024;
-    private const long CacheBudget = 256L * 1024 * 1024;
+    private readonly object _diskGate = new();
+    private long _estimatedBytes;
+    private int _writesUntilScan;
+    internal int DirectoryScans { get; private set; }
 
     // No backoff between nodes. At most 2 + 4.5 + 4.5 seconds of network time per slot.
     private static readonly TimeSpan[] CandidateTimeouts =
@@ -205,20 +209,39 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         {
             Directory.CreateDirectory(cacheDirectory);
             await File.WriteAllBytesAsync(temporary, data).ConfigureAwait(false);
-            File.Move(temporary, destination, true);
-            // Trimming only runs after a download, never on the UI thread or on a cache hit.
-            var files = new DirectoryInfo(cacheDirectory).GetFiles("*.img");
-            var bytes = files.Sum(file => file.Length);
-            foreach (var file in files.OrderBy(file => file.LastWriteTimeUtc))
+            lock (_diskGate)
             {
-                if (bytes <= CacheBudget) break;
-                var length = file.Length;
-                file.Delete();
-                bytes -= length;
+                File.Move(temporary, destination, true);
+                // Replacement and invalidation can only overestimate our own writes. Verify
+                // against disk before evicting, and periodically account for other writers.
+                _estimatedBytes += data.Length;
+                if (--_writesUntilScan <= 0 || _estimatedBytes > cacheBudget) ReconcileCache();
             }
         }
         catch (IOException) { /* A read-only/full disk must not prevent rendering. */ }
         catch (UnauthorizedAccessException) { }
         finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
+    private void ReconcileCache()
+    {
+        _writesUntilScan = 0; // Retry on the next write if enumeration or deletion fails.
+        DirectoryScans++;
+        var files = new DirectoryInfo(cacheDirectory).GetFiles("*.img");
+        var bytes = files.Sum(file => file.Length);
+        if (bytes > cacheBudget)
+        {
+            // Leave room for a batch of covers so a full cache doesn't scan on every write.
+            var target = cacheBudget - cacheBudget / 32;
+            foreach (var file in files.OrderBy(file => file.LastWriteTimeUtc))
+            {
+                var length = file.Length;
+                file.Delete();
+                bytes -= length;
+                if (bytes <= target) break;
+            }
+        }
+        _estimatedBytes = bytes;
+        _writesUntilScan = 128;
     }
 }

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using PrismWave.Avalonia.Infrastructure.Platform;
+using PrismWave_WinUI.Infrastructure.Audio;
 using PrismWave_WinUI.Infrastructure.Persistence;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.Services.Implementations;
@@ -27,11 +28,13 @@ public sealed class AppServices
         () => SettingsService.Current is { ExperimentalFeaturesEnabled: true, OnlineModeEnabled: true });
 
     public required UserPlaylistStore Playlists { get; init; }
+    public required Equalizer Equalizer { get; init; }
     public required ListeningHistoryService ListeningHistory { get; init; }
 
     public required ISettingsService SettingsService { get; init; }
     public required ILibraryService LibraryService { get; init; }
     public required IPlaybackService PlaybackService { get; init; }
+    public required MusicSources MusicSources { get; init; }
     public required IOnlineProviderService OnlineProviderService { get; init; }
     public required IOnlinePlaybackResolver OnlinePlaybackResolver { get; init; }
     public required IOnlineAudioCache OnlineAudioCache { get; init; }
@@ -68,15 +71,20 @@ public sealed class AppServices
         var musicFolderPicker = new AvaloniaMusicFolderPicker(topLevelProvider);
         var libraryService = new LibraryService(settingsService, coverService, localMusicScanner, uiDispatcher);
         var onlineAccountService = new OnlineAccountService(new JsonFileCredentialStore());
+        var musicSources = new MusicSources(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PrismWave", "music-sources.json")) { Quality = () => settingsService.Current.OnlineQualityPreference };
         var onlineProviderService = new OnlineProviderService(
             accountService: onlineAccountService,
-            qualityPreference: () => settingsService.Current.OnlineQualityPreference);
-        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService);
+            qualityPreference: () => settingsService.Current.OnlineQualityPreference) { BackupSources = musicSources };
+        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks);
         var onlineAudioCache = new OnlineAudioCache(settingsService);
         var playlists = new UserPlaylistStore();
         var history = new ListeningHistoryService();
         var recommendations = new MusicRecommendationService(history, new MusicPreferenceService(), onlineProviderService);
-        var playbackService = new PlaybackService(settingsService, onlinePlaybackResolver, onlineAudioCache, uiDispatcher, history: history);
+        var equalizer = new Equalizer(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PrismWave", "equalizer.json"));
+        var playbackService = new PlaybackService(settingsService, onlinePlaybackResolver, onlineAudioCache, uiDispatcher,
+            new MpvPlaybackEngineFactory(equalizer), history);
         IHitsPlaybackSession hitsPlaybackSession = playbackService;
         var onlineHomeService = new OnlineHomeService(uiDispatcher);
         var onlineSearchService = new OnlineSearchService(libraryService, onlineProviderService);
@@ -107,17 +115,20 @@ public sealed class AppServices
         var favorites = new FavoritesViewModel(libraryService, playbackService);
         var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache,
             clearRecommendations: home.ClearRecommendationsAsync);
-        var hits = new HitsStatusViewModel(hitsService, hitsPlaybackSession);
-        var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher);
+        var hits = new HitsStatusViewModel(hitsService, hitsPlaybackSession, onlineProviderService);
+        var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher,
+            shutdown: () => topLevelProvider()?.Close());
 
         return new AppServices
         {
             Playlists = playlists,
+            Equalizer = equalizer,
             ListeningHistory = history,
             SettingsService = settingsService,
             LibraryService = libraryService,
             PlaybackService = playbackService,
             OnlineProviderService = onlineProviderService,
+            MusicSources = musicSources,
             OnlinePlaybackResolver = onlinePlaybackResolver,
             OnlineAudioCache = onlineAudioCache,
             OnlineAccountService = onlineAccountService,

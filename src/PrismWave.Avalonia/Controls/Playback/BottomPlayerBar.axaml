@@ -1,6 +1,35 @@
 <UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:media="using:PrismWave.Avalonia.Controls.Media" xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
              x:Class="PrismWave.Avalonia.Controls.Playback.BottomPlayerBar" x:Name="PlayerRoot" SizeChanged="BottomPlayerBar_SizeChanged">
-  <Border MinHeight="100" Padding="22,10" Background="{StaticResource PrismGlassBrush}" BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="0,1,0,0">
+  <UserControl.Styles>
+    <Style Selector="Border#PlayerSurface">
+      <Setter Property="BorderThickness" Value="0,1,0,0" />
+      <Setter Property="Background" Value="{DynamicResource PrismGlassBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PrismCardBorderBrush}" />
+    </Style>
+    <Style Selector="playback|BottomPlayerBar.floating Border#PlayerSurface">
+      <Setter Property="Background" Value="#4223232D" />
+      <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BoxShadow" Value="0 7 24 -3 #40000000" />
+    </Style>
+    <Style Selector="playback|BottomPlayerBar.floating.motion Button.icon, playback|BottomPlayerBar.floating.motion Button.transportPlay">
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.14" Easing="CubicEaseOut" /></Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="playback|BottomPlayerBar.floating.motion Button.icon:pointerover, playback|BottomPlayerBar.floating.motion Button.transportPlay:pointerover">
+      <Setter Property="RenderTransform" Value="scale(1.06)" />
+    </Style>
+    <Style Selector="playback|BottomPlayerBar.floating.motion Button.icon:pressed, playback|BottomPlayerBar.floating.motion Button.transportPlay:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.94)" />
+    </Style>
+    <Style Selector="TextBlock.detail"><Setter Property="Foreground" Value="{DynamicResource PrismTextSecondaryBrush}" /></Style>
+    <Style Selector="playback|BottomPlayerBar.floating TextBlock.detail"><Setter Property="Foreground" Value="#F0F0F6" /></Style>
+  </UserControl.Styles>
+  <Grid>
+  <playback:DockGlass x:Name="Glass" IsVisible="False" IsHitTestVisible="False" />
+  <Border x:Name="PlayerSurface" MinHeight="100" Padding="22,10">
     <Grid x:Name="PlayerLayout" ColumnDefinitions="*,440,*" ColumnSpacing="26">
       <Button x:Name="TrackRegion" Classes="flat" Padding="0" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" Command="{Binding #PlayerRoot.FullPlayCommand}">
         <Grid x:Name="TrackLayout" ColumnDefinitions="54,*" ColumnSpacing="12">
@@ -9,7 +38,7 @@
           </media:RoundedSurface>
           <StackPanel Grid.Column="1" x:Name="TrackTextStack" VerticalAlignment="Center" Spacing="3">
             <TextBlock Text="{Binding CurrentTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="SubtitleText" Text="{Binding CurrentSubtitle}" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="SubtitleText" Text="{Binding CurrentSubtitle}" FontSize="12" Classes="detail" TextTrimming="CharacterEllipsis" />
             <Panel x:Name="ErrorText">
               <TextBlock Text="{Binding StatusLabel}" FontSize="11" Foreground="{StaticResource PrismTextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !HasError}" />
               <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{StaticResource PrismDangerBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasError}" />
@@ -28,17 +57,22 @@
           <Button x:Name="FavoriteButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" Command="{Binding ToggleCurrentFavoriteCommand}"><TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" /></Button>
         </StackPanel>
         <Grid Grid.Row="1" ColumnDefinitions="38,*,38" ColumnSpacing="10">
-          <TextBlock Text="{Binding PositionLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding PositionLabel}" FontSize="11" Classes="detail" TextAlignment="Right" VerticalAlignment="Center" />
           <playback:PlaybackSeekSlider x:Name="SeekSlider" Classes="filledProgress" Grid.Column="1" MinWidth="56" Minimum="0" Maximum="{Binding SeekMaximum}" IsEnabled="{Binding CanSeek}" PlaybackPosition="{Binding PositionSeconds, Mode=OneWay}" TrackIdentity="{Binding CurrentTrack, Mode=OneWay}" SeekRequested="SeekSlider_SeekRequested" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" />
-          <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="11" Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="11" Classes="detail" VerticalAlignment="Center" />
         </Grid>
       </Grid>
       <StackPanel x:Name="VolumeRegion" Grid.Column="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
-        <TextBlock Text="&#xE995;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
+        <TextBlock Text="&#xE995;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" Classes="detail" VerticalAlignment="Center" />
         <Slider x:Name="VolumeSlider" Classes="filledProgress volume" Width="108" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding Volume, Mode=OneWay}" ValueChanged="VolumeSlider_ValueChanged" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" />
-        <Border Width="1" Height="20" Background="{StaticResource PrismCardBorderBrush}" Margin="6,0" />
+        <Border Width="1" x:Name="VolumeDivider" Height="20" Background="{StaticResource PrismCardBorderBrush}" Margin="6,0" />
         <Button x:Name="QueueButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" Command="{Binding #PlayerRoot.QueueCommand}"><TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" /></Button>
+        <Button x:Name="CollapseDock" Classes="flat icon" IsVisible="False" Command="{Binding #PlayerRoot.DockCommand}"
+                ToolTip.Tip="{Binding #PlayerRoot.DockLabel}" AutomationProperties.Name="{Binding #PlayerRoot.DockLabel}">
+          <Path Width="16" Height="8" Fill="{StaticResource PrismTextPrimaryBrush}" Data="M0 1.5 L1.5 0 L8 5.25 L14.5 0 L16 1.5 L8 8 Z" />
+        </Button>
       </StackPanel>
     </Grid>
   </Border>
+  </Grid>
 </UserControl>

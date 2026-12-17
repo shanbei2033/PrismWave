@@ -42,5 +42,7 @@ public interface IOnlinePlaybackResolver
             : resolved with { CandidateKey = candidateKey, Attempt = Math.Max(1, attempt) };
     }
 
+    void ReportPlaybackFailure(TrackModel track) => InvalidatePlaybackUrl(track.PlaybackSource);
+
     void InvalidatePlaybackUrl(string playbackUrl);
 }

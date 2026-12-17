@@ -1,0 +1,13 @@
+{
+  "name": "示例 · 网易云备用线路",
+  "sources": [
+    {
+      "name": "OIAPI",
+      "provider": "netease",
+      "url": "https://oiapi.net/api/Music_163?id={id}",
+      "urlPath": "data.items.0.url",
+      "titlePath": "data.items.0.name",
+      "idPath": "data.items.0.id"
+    }
+  ]
+}

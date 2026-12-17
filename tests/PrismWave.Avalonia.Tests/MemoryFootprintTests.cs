@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -17,10 +18,99 @@ namespace PrismWave.Avalonia.Tests;
 
 public sealed class MemoryFootprintTests(ITestOutputHelper output)
 {
+    [AvaloniaFact]
+    public async Task LiveEvictedCoverCanBeReusedWithoutAnotherDecode()
+    {
+        var key = "https://covers.test/" + Guid.NewGuid();
+        var visible = Pixel();
+        CoverBitmapCache.Put(key, 128, visible);
+        for (var i = 0; i < 512; i++) CoverBitmapCache.Put(key + i, 128, Pixel());
+        var loads = 0;
+        var restored = await CoverBitmapCache.GetOrLoadAsync(key, 128, () =>
+        {
+            loads++;
+            return Task.FromResult<Bitmap?>(Pixel());
+        });
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 10000; i++) CoverBitmapCache.TryGet(key, 128, out _);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        output.WriteLine($"decode repeats={loads}, 10000 cache hits={allocated} B");
+        Assert.Same(visible, restored);
+        Assert.Equal(0, loads);
+        Assert.InRange(allocated, 0, 1024);
+    }
+
+    [AvaloniaFact]
+    public void KaraokePlaybackAllocations()
+    {
+        const string text = "中文 lyrics with wrapping and karaoke";
+        global::Avalonia.Media.FormattedText Text(global::Avalonia.Media.IBrush brush) => new(text, System.Globalization.CultureInfo.InvariantCulture,
+            global::Avalonia.Media.FlowDirection.LeftToRight, new global::Avalonia.Media.Typeface("Segoe UI"), 30, brush) { MaxTextWidth = 350 };
+        var line = new LyricsLinePresenter();
+        line.SetContent(Text(global::Avalonia.Media.Brushes.Gray), Text(global::Avalonia.Media.Brushes.White), 100, text);
+        using var target = new RenderTargetBitmap(new PixelSize(400, 130));
+        void Draw(int i)
+        {
+            line.ApplyState(0, 1, 1, 0, i / 240d, 1);
+            using var context = target.CreateDrawingContext();
+            line.Render(context);
+        }
+        for (var i = 1; i <= 12; i++) Draw(i);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (var i = 1; i <= 240; i++) Draw(i);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        output.WriteLine($"240 karaoke draws={allocated} B, {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2} ms");
+        Assert.InRange(allocated, 1, 2 * 1024 * 1024);
+    }
+
+    [AvaloniaFact]
+    public void CachedLyricsMatchDirectTextDrawingAcrossWrapAndHighlightChanges()
+    {
+        const string text = "中文 lyrics with wrapping and karaoke";
+        FormattedText Text(IBrush brush) => new(text, System.Globalization.CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight, new Typeface("Segoe UI"), 30, brush) { MaxTextWidth = 220 };
+        var normal = Text(Brushes.Gray);
+        var highlight = Text(Brushes.White);
+        var line = new LyricsLinePresenter();
+        line.SetContent(normal, highlight, 180, text);
+        var reveal = new LyricsKaraokeReveal(text, normal);
+        byte[] Render(Action<DrawingContext> draw)
+        {
+            using var target = new RenderTargetBitmap(new PixelSize(360, 240));
+            using (var context = target.CreateDrawingContext())
+            using (context.PushTransform(Matrix.CreateScale(1.25, 1.25))) draw(context);
+            using var encoded = new MemoryStream();
+            target.Save(encoded);
+            using var pixels = SkiaSharp.SKBitmap.Decode(encoded.ToArray());
+            return pixels.Bytes;
+        }
+        foreach (var progress in new[] { 0, .12, .67, 1, .23 })
+        {
+            line.ApplyState(0, 1, 1, 0, progress, .8);
+            var expected = Render(context =>
+            {
+                context.DrawText(normal, default);
+                if (progress == 0) return;
+                using var opacity = context.PushOpacity(.8);
+                if (progress == 1) { context.DrawText(highlight, default); return; }
+                var (completed, partial) = reveal.Resolve(progress);
+                if (completed != null)
+                    using (context.PushGeometryClip(completed)) context.DrawText(highlight, default);
+                using (context.PushClip(partial)) context.DrawText(highlight, default);
+            });
+            Assert.True(expected.AsSpan().SequenceEqual(Render(line.Render)), $"Pixel mismatch at {progress}");
+        }
+        line.IsVisible = false;
+        Assert.Null(Field(line, typeof(LyricsLinePresenter), "_baseDrawing"));
+        Assert.Null(Field(line, typeof(LyricsLinePresenter), "_highlightDrawing"));
+    }
+
     private static object? Field(object? instance, Type type, string name) => type.GetField(name, BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)!.GetValue(instance);
     private static Bitmap Pixel(int size = 2) => new WriteableBitmap(new PixelSize(size, size), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
     private static void ResetCache()
     {
+        ((System.Collections.IDictionary)Field(null, typeof(CoverBitmapCache), "Evicted")!).Clear();
         ((System.Collections.IDictionary)Field(null, typeof(CoverBitmapCache), "Map")!).Clear();
         var lru = Field(null, typeof(CoverBitmapCache), "Lru")!;
         lru.GetType().GetMethod("Clear")!.Invoke(lru, null);
@@ -198,7 +288,13 @@ public sealed class MemoryFootprintTests(ITestOutputHelper output)
             output.WriteLine($"lyrics-layout-allocated-bytes={GC.GetAllocatedBytesForCurrentThread() - allocatedBefore}");
             output.WriteLine($"lyrics-layout-retained-managed-delta={GC.GetTotalMemory(forceFullCollection: true) - retainedBefore}");
             Assert.InRange(highlightCount, 0, 2);
+            stage.UpdatePlaybackSample(1, true, LyricsPositionUpdateKind.PauseResume);
+            var stale = Assert.IsType<Action<TimeSpan>>(Field(stage, typeof(LyricsStage), "_frameCallback"));
             window.Content = null;
+            stage.SingleLine = true;
+            stage.SetLyrics(lyrics, 2);
+            stage.UpdatePlaybackSample(3, false, LyricsPositionUpdateKind.TrackChanged);
+            stale(TimeSpan.Zero);
             Assert.All(presenters, p => Assert.Null(Field(p, typeof(LyricsLinePresenter), "_baseText")));
             window.Content = stage;
             window.UpdateLayout(); Dispatcher.UIThread.RunJobs();

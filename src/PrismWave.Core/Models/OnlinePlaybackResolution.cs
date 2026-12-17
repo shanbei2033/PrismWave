@@ -22,7 +22,10 @@ public sealed record OnlinePlaybackResolution(
     DateTimeOffset? ExpiresAt = null,
     int Attempt = 1,
     bool IsAuthenticatedSource = false,
-    long? AccountSessionRevision = null);
+    long? AccountSessionRevision = null)
+{
+    internal string? BackupSourceName { get; init; }
+}
 
 public static class OnlinePlaybackCandidateKey
 {
@@ -173,6 +176,7 @@ public static class OnlinePlaybackTrack
             DurationSeconds = resolution.DurationSeconds > 0
                 ? resolution.DurationSeconds
                 : track.DurationSeconds,
+            BackupSourceName = resolution.BackupSourceName,
             OnlineCandidateKey = candidateKey,
             OnlineProviderTrackId = resolution.ProviderTrackId
         };

@@ -1,3 +1,8 @@
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -12,6 +17,8 @@ public partial class SettingsPage : UserControl
 {
     private bool _updatingExperimentalToggle;
     private bool _updatingMotionToggle;
+    private int _lastTab;
+    private CancellationTokenSource? _tabMotion;
 
     public SettingsPage()
     {
@@ -56,6 +63,11 @@ public partial class SettingsPage : UserControl
 
     private async void SettingsPage_Loaded(object? sender, RoutedEventArgs e)
     {
+        RenderSources();
+        if (App.Services is { } services) services.PlaybackService.StateChanged += UpdatePlayingSource;
+        UpdatePlayingSource(null, EventArgs.Empty);
+        _lastTab = SettingsTabs.SelectedIndex;
+        SettingsTabs.SelectionChanged += SettingsTabs_SelectionChanged;
         RefreshMotionToggle();
         MotionPreferences.Changed -= MotionPreferences_Changed;
         MotionPreferences.Changed += MotionPreferences_Changed;
@@ -67,8 +79,44 @@ public partial class SettingsPage : UserControl
         catch (OperationCanceledException) { }
     }
 
-    private void SettingsPage_Unloaded(object? sender, RoutedEventArgs e) =>
+    private void SettingsPage_Unloaded(object? sender, RoutedEventArgs e)
+    {
+        if (App.Services is { } services) services.PlaybackService.StateChanged -= UpdatePlayingSource;
+        CancelSourceChecks();
+        SettingsTabs.SelectionChanged -= SettingsTabs_SelectionChanged;
+        _tabMotion?.Cancel();
         MotionPreferences.Changed -= MotionPreferences_Changed;
+    }
+
+    private async void SettingsTabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source != SettingsTabs || SettingsTabs.SelectedItem is not TabItem { Content: Control body }) return;
+        var index = SettingsTabs.SelectedIndex;
+        var direction = Math.Sign(index - _lastTab);
+        _lastTab = index;
+        _tabMotion?.Cancel();
+        if (!MotionPreferences.AnimationsEnabled || direction == 0) return;
+
+        using var motion = new CancellationTokenSource();
+        _tabMotion = motion;
+        body.RenderTransform ??= new TranslateTransform();
+        var animation = new Animation
+        {
+            Duration = TimeSpan.FromMilliseconds(220),
+            Easing = new CubicEaseOut(),
+            FillMode = FillMode.Backward,
+            Children =
+            {
+                new KeyFrame { Cue = new Cue(0), Setters =
+                    { new Setter(OpacityProperty, .25), new Setter(TranslateTransform.XProperty, 16d * direction) } },
+                new KeyFrame { Cue = new Cue(1), Setters =
+                    { new Setter(OpacityProperty, 1d), new Setter(TranslateTransform.XProperty, 0d) } }
+            }
+        };
+        try { await animation.RunAsync(body, motion.Token); }
+        catch (OperationCanceledException) when (motion.IsCancellationRequested) { }
+        finally { if (ReferenceEquals(_tabMotion, motion)) _tabMotion = null; }
+    }
 
     private void MotionPreferences_Changed(object? sender, EventArgs e)
     {
@@ -78,6 +126,7 @@ public partial class SettingsPage : UserControl
 
     private void RefreshMotionToggle()
     {
+        if (!MotionPreferences.AnimationsEnabled) _tabMotion?.Cancel();
         _updatingMotionToggle = true;
         PageMotionToggle.IsChecked = MotionPreferences.AnimationsEnabled;
         _updatingMotionToggle = false;
@@ -87,6 +136,16 @@ public partial class SettingsPage : UserControl
     {
         if (!_updatingMotionToggle && IsLoaded && sender is ToggleSwitch toggle)
             MotionPreferences.AnimationsEnabled = toggle.IsChecked == true;
+    }
+
+    private void PlaybackLayoutChanged(object? sender, SizeChangedEventArgs e)
+    {
+        // Leave room for the 320 DIP device selector and the ten EQ bands.
+        var wide = e.NewSize.Width >= 920;
+        Grid.SetColumn(EqualizerPanel, wide ? 1 : 0);
+        Grid.SetRow(EqualizerPanel, wide ? 0 : 1);
+        EqualizerPanel.Margin = wide ? new global::Avalonia.Thickness(14, 0, 0, 0)
+                                     : new global::Avalonia.Thickness(0, 14, 0, 0);
     }
 
     private async void AudioDevice_DropDownOpened(object? sender, EventArgs e)

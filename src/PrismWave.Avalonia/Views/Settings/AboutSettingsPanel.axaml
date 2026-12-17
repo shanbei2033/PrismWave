@@ -26,8 +26,11 @@
             </StackPanel>
           </Button>
         </Grid>
-        <Button x:Name="DownloadUpdateButton" Content="{Binding Text.DownloadUpdate}" Command="{Binding DownloadUpdateCommand}"
-                IsVisible="{Binding HasUpdate}" HorizontalAlignment="Left" />
+        <WrapPanel IsVisible="{Binding HasUpdate}">
+          <Button x:Name="DownloadUpdateButton" Content="{Binding DownloadButtonText}" Command="{Binding DownloadUpdateCommand}" Margin="0,0,8,4" />
+          <Button Content="{Binding Text.CancelPatch}" Command="{Binding CancelDownloadCommand}" IsVisible="{Binding IsDownloading}" />
+          <Button Content="{Binding Text.FullUpdate}" Command="{Binding FullUpdateCommand}" IsVisible="{Binding ShowFullUpdate}" />
+        </WrapPanel>
         <Border Height="1" Background="{StaticResource PrismCardBorderBrush}" Margin="0,2" />
         <ToggleSwitch x:Name="AutoUpdateToggle" Content="{Binding Text.AutoCheckUpdate}" IsChecked="{Binding AutoCheckUpdate, Mode=TwoWay}"
                       OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />

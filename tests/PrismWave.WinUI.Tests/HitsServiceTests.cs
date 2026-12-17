@@ -13,6 +13,81 @@ public sealed class HitsServiceTests : IDisposable
     private readonly string _cacheDirectory = Path.Combine(Path.GetTempPath(), $"PrismWaveHitsTests-{Guid.NewGuid():N}");
 
     [Fact]
+    public async Task DailySchedule_RejectsBrokenFastestResponseAndReusesOnlySameUtcEdition()
+    {
+        var handler = new DailyHandler(CreateSchedule());
+        using var client = new HttpClient(handler);
+        var manifest = new Uri("https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/latest.json");
+        var service = new HitsService(client, manifest, _cacheDirectory);
+        var now = DateTimeOffset.Parse("2026-07-10T10:01:00Z");
+        await service.RefreshAsync(now);
+        Assert.True(service.Current.IsAvailable);
+        Assert.All(handler.Requests, uri => Assert.EndsWith("/schedules/2026-07-10.json", uri.AbsolutePath));
+        var count = handler.Requests.Count;
+        Assert.True(count > 0);
+        await service.RefreshAsync(now.AddSeconds(10));
+        Assert.Equal(70, service.Current.PlaybackOffsetSeconds);
+        var warm = new HitsService(client, manifest, _cacheDirectory);
+        await warm.RefreshAsync(now.AddSeconds(15));
+        Assert.Equal(75, warm.Current.PlaybackOffsetSeconds);
+        Assert.True(warm.Current.UsingCache);
+        Assert.Equal(count, handler.Requests.Count);
+        await warm.RefreshAsync(now.AddDays(1));
+        Assert.Equal("2026-07-11", warm.Current.EditionDate);
+        Assert.False(warm.Current.UsingCache);
+    }
+
+    private sealed class DailyHandler(string schedule) : HttpMessageHandler
+    {
+        public List<Uri> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!;
+            Requests.Add(uri);
+            var text = uri.Host switch
+            {
+                "raw.githubusercontent.com" => "<html>offline</html>",
+                "cdn.jsdelivr.net" => schedule.Replace("2026-07-10", "2026-07-09"),
+                _ => schedule.Replace("2026-07-10", Path.GetFileNameWithoutExtension(uri.AbsolutePath))
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text) });
+        }
+    }
+
+    [Fact]
+    public async Task SlowAudius_RequiresExactDomesticRecordingAndKeepsLiveIdentity()
+    {
+        var item = CreateScheduleItem("fast", "Current title", 75);
+        item = item with { Track = item.Track with { Provider = "audius" } };
+        var hits = new FakeHitsService(CreateReadySnapshot(item, 75));
+        var playback = new FakeHitsPlaybackService { FailAudius = true };
+        var viewModel = new HitsStatusViewModel(hits, playback, new FallbackProviders());
+        await viewModel.PrepareHitsSessionCommand.ExecuteAsync(null);
+        Assert.Equal(2, playback.PlayCallCount);
+        Assert.Equal("migu", playback.PlayedTrack!.Provider);
+        Assert.Equal(item.Track.Id, playback.PlayedTrack.Id);
+        Assert.InRange(playback.PositionSeconds, 75, 78);
+    }
+
+    private sealed class FallbackProviders : IOnlineProviderService
+    {
+        public IReadOnlyList<string> SearchProviders => ["netease", "migu"];
+        public void InvalidatePlaybackUrl(string playbackUrl) { }
+        public Task<IReadOnlyList<OnlineProviderTrackModel>> SearchAsync(string query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<OnlineProviderTrackModel>>([
+                new("netease", "a", "Current title", "Artist", "Album", 175),
+                new("netease", "b", "Current title", "Different artist", "Album", 240),
+                new("migu", "c", "Current title", "Artist", "Album", 240)
+            ]);
+        public Task<OnlinePlaybackResolution?> ResolveAsync(string provider, string providerTrackId,
+            string? coverUrl = null, double durationSeconds = 0, CancellationToken cancellationToken = default) =>
+            Task.FromResult<OnlinePlaybackResolution?>(new("https://audio.test/resolved", provider, providerTrackId));
+        public Task<OnlinePlaybackResolution?> SearchAndResolveAsync(TrackModel track, string? preferredProvider = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
     public async Task RefreshAsync_ParsesScheduleAndResolvesCurrentTrack()
     {
         var handler = new HitsHttpMessageHandler(CreateManifest(), CreateSchedule());
@@ -417,8 +492,9 @@ public sealed class HitsServiceTests : IDisposable
         public double PositionSeconds => _positionSeconds;
         public double DurationSeconds => PlayedTrack?.DurationSeconds ?? 0;
         public bool IsLoading => false;
-        public bool IsPlaying => PlayedTrack is not null && !StopCalled && !_isPaused;
-        public string? Error => null;
+        public bool FailAudius { get; init; }
+        public bool IsPlaying => PlayedTrack is not null && !StopCalled && !_isPaused && Error is null;
+        public string? Error => FailAudius && PlayedTrack?.Provider == "audius" ? "Failed" : null;
         public event EventHandler? StateChanged;
         public void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
         public long Begin() { BeginCount++; IsActive = true; return BeginCount; }

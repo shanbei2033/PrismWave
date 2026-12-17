@@ -8,7 +8,7 @@ using PrismWave_WinUI.Services.Contracts;
 namespace PrismWave_WinUI.Services.Implementations;
 
 /// <summary>Uses the same official GitHub Releases source as the legacy desktop app.</summary>
-public sealed class UpdateService : IUpdateService
+public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateService
 {
     public const string LatestReleaseApi = "https://api.github.com/repos/shanbei2033/PrismWave/releases/latest";
     private const string ReleaseRoot = "https://github.com/shanbei2033/PrismWave/releases";
@@ -16,7 +16,10 @@ public sealed class UpdateService : IUpdateService
     private readonly HttpClient _client;
     public string CurrentVersion { get; }
 
-    public UpdateService() : this(SharedClient, ApplicationVersion.Current) { }
+    public UpdateService() : this(SharedClient, ApplicationVersion.Current)
+    {
+        _installation = new Lazy<string?>(FindInstallationScope);
+    }
     public UpdateService(HttpClient client, string currentVersion)
     {
         _client = client;
@@ -87,6 +90,7 @@ public sealed class UpdateService : IUpdateService
                 return Failed("No stable release available");
             var releaseUrl = $"{ReleaseRoot}/tag/{Uri.EscapeDataString(tag.GetString()!)}";
             string? downloadUrl = null;
+            UpdatePatch? patch = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 var rid = (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux") + "-" +
@@ -98,16 +102,24 @@ public sealed class UpdateService : IUpdateService
                         !asset.TryGetProperty("browser_download_url", out var url) || url.ValueKind != JsonValueKind.String) continue;
                     var filename = name.GetString();
                     if (string.IsNullOrWhiteSpace(filename)) continue;
-                    if (!Uri.TryCreate(url.GetString(), UriKind.Absolute, out var assetUri) ||
-                        assetUri.Scheme != Uri.UriSchemeHttps ||
-                        !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (filename.IndexOfAny(['/', '\\']) >= 0 || filename is "." or ".." ||
+                        !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var assetUri) ||
+                        assetUri.AbsoluteUri != $"{ReleaseRoot}/download/{Uri.EscapeDataString(tag.GetString()!)}/{Uri.EscapeDataString(filename)}") continue;
+                    if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
+                        filename == PatchName(version) && assetUri.AbsoluteUri == PatchUrl(version) &&
+                        asset.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number &&
+                        size.TryGetInt64(out var bytes) && bytes is > 0 and <= MaxPatchSize &&
+                        asset.TryGetProperty("digest", out var digest) && digest.ValueKind == JsonValueKind.String &&
+                        digest.GetString() is { Length: 71 } hash && hash.StartsWith("sha256:", StringComparison.Ordinal) &&
+                        hash.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
+                        patch = new UpdatePatch(assetUri.AbsoluteUri, bytes, hash[7..]);
                     // Keep the established installer name so existing Windows releases
                     // and this release agree on the asset used for upgrades.
                     if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
                         filename.Equals($"PrismWave-Setup-{version}.exe", StringComparison.OrdinalIgnoreCase))
                     {
                         downloadUrl = assetUri.AbsoluteUri;
-                        break;
+                        continue;
                     }
                     if (filename.Contains(rid, StringComparison.OrdinalIgnoreCase) &&
                         (filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || filename.EndsWith(".dmg", StringComparison.OrdinalIgnoreCase) ||
@@ -117,7 +129,8 @@ public sealed class UpdateService : IUpdateService
                 downloadUrl ??= portableUrl;
             }
             return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
-                CurrentVersion, version, downloadUrl, releaseUrl);
+                CurrentVersion, version, downloadUrl, releaseUrl,
+                Patch: patch != null && (_installation == null || _installation.Value != null) ? patch : null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Failed("Request timed out"); }
         catch (HttpRequestException exception) { return Failed(exception.Message); }

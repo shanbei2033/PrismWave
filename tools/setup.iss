@@ -10,9 +10,10 @@
 #endif
 #define MyAppName "PrismWave"
 #define MyAppExeName "PrismWave.Avalonia.exe"
+#define MyAppId "{8F1D9A42-3C5B-4E7A-9D2F-6A8B0C1D2E3F}"
 
 [Setup]
-AppId={{8F1D9A42-3C5B-4E7A-9D2F-6A8B0C1D2E3F}
+AppId={{#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -25,7 +26,16 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir={#InstallerOutputDir}
+#ifdef PatchFrom
+OutputBaseFilename=PrismWave-Patch-{#PatchFrom}-{#MyAppVersion}
+DisableDirPage=yes
+CloseApplications=no
+UninstallLogMode=append
+#else
 OutputBaseFilename=PrismWave-Setup-{#MyAppVersion}
+CloseApplications=yes
+CloseApplicationsFilter=PrismWave.WinUI.exe,PrismWave.Avalonia.exe
+#endif
 SetupIconFile=..\assets\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -36,8 +46,6 @@ ArchitecturesAllowed=x64compatible
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
 MinVersion=10.0
-CloseApplications=yes
-CloseApplicationsFilter=PrismWave.WinUI.exe,PrismWave.Avalonia.exe
 RestartApplications=no
 SetupLogging=yes
 VersionInfoVersion={#MyAppVersion}.0
@@ -47,6 +55,10 @@ VersionInfoProductVersion={#MyAppVersion}
 Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+#ifdef PatchFrom
+[Files]
+#include PayloadDir + "\files.iss"
+#else
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -66,7 +78,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not IsUpdateMode
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: IsUpdateMode
+#endif
 
 [Code]
 function DefaultInstallDir(Param: String): String;
@@ -90,17 +102,4 @@ begin
     end;
 end;
 
-function InitializeSetup: Boolean;
-var
-  ResultCode: Integer;
-begin
-  Result := True;
-  if IsUpdateMode and not WizardSilent then
-  begin
-    if not Exec(ExpandConstant('{srcexe}'),
-      '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- ' + GetCmdTail,
-      '', SW_HIDE, ewNoWait, ResultCode) then
-      SuppressibleMsgBox('Unable to start the PrismWave update installer.', mbError, MB_OK, IDOK);
-    Result := False;
-  end;
-end;
+#include "update.iss"

@@ -3,7 +3,9 @@
              xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Hits.HitsStatusPage">
-  <Grid Background="{StaticResource PrismSurfaceElevatedBrush}">
+  <Grid Background="{StaticResource PrismSurfaceElevatedBrush}" ClipToBounds="True">
+    <media:FullPlayBackdrop x:Name="RadioBackdrop" SourcePath="{Binding CurrentCoverPath}"
+                            IsHitTestVisible="False" RenderTransformOrigin="50%,50%" Opacity="0.82" />
 
     <Grid RowDefinitions="68,*" Margin="0,46,0,0">
       <!-- 顶栏：返回 + HITS 标题 -->

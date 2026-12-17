@@ -143,6 +143,59 @@ public sealed class AboutSettingsViewModelTests
         Assert.Equal("", loaded.IgnoredUpdateVersion);
     }
 
+    [Fact]
+    public async Task PatchCanBeCancelledAndRetriedAndOnlyClosesAfterExplicitRestart()
+    {
+        var updater = new PatchStub();
+        var exits = 0;
+        string? opened = null;
+        var vm = new AboutSettingsViewModel(new MemorySettings(), updater, new ImmediateDispatcher(), url => opened = url, () => exits++);
+        await vm.CheckManuallyAsync();
+        var download = vm.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.True(vm.IsDownloading);
+        Assert.False(vm.CheckUpdateCommand.CanExecute(null));
+        await vm.CheckManuallyAsync();
+        Assert.Equal(1, updater.Checks);
+        vm.CancelDownloadCommand.Execute(null);
+        await download;
+        Assert.False(vm.IsDownloading);
+        Assert.True(vm.ShowFullUpdate);
+        vm.FullUpdateCommand.Execute(null);
+        Assert.Equal("https://example.org/full.exe", opened);
+        await vm.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(vm.Text.PatchFailed, vm.UpdateStatusText);
+        await vm.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(vm.Text.RestartUpdate, vm.DownloadButtonText);
+        Assert.Equal(0, updater.Starts);
+        await vm.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(0, exits);
+        Assert.Equal(vm.Text.RestartUpdate, vm.DownloadButtonText);
+        await vm.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(1, exits);
+        Assert.Equal(2, updater.Starts);
+    }
+
+    private sealed class PatchStub : IUpdateService, IIncrementalUpdateService
+    {
+        public string CurrentVersion => "2.4.0";
+        public int Checks, Starts;
+        private int _downloads;
+        public Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
+        {
+            Checks++;
+            return Task.FromResult(new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, CurrentVersion, "2.5.0",
+                "https://example.org/full.exe", Patch: new UpdatePatch("patch", 1234, "hash")));
+        }
+        public Task PrepareAsync(UpdateCheckResult release, IProgress<int> progress, CancellationToken token) => ++_downloads switch
+        {
+            1 => Task.Delay(Timeout.Infinite, token),
+            2 => throw new HttpRequestException(),
+            _ => Task.CompletedTask
+        };
+        public Task StartInstallerAsync(UpdateCheckResult release, CancellationToken token) =>
+            ++Starts == 1 ? throw new System.ComponentModel.Win32Exception(1223) : Task.CompletedTask;
+    }
+
     private sealed class UpdateStub(string version) : IUpdateService
     {
         public string CurrentVersion => "2.0.0";

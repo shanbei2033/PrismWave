@@ -10,6 +10,9 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 {
     private readonly IHitsService _hitsService;
     private readonly IHitsPlaybackSession _playbackSession;
+    private readonly IOnlineProviderService? _providers;
+    private CancellationTokenSource? _fallback;
+    private IReadOnlyList<HitsScheduleItemModel>? _publishedTracks;
     private HitsStatusKind _status;
     private string _statusLabel = "Idle";
     private string _description = "HITS has not been loaded.";
@@ -31,10 +34,12 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 
     public HitsStatusViewModel(
         IHitsService hitsService,
-        IHitsPlaybackSession playbackSession)
+        IHitsPlaybackSession playbackSession,
+        IOnlineProviderService? providers = null)
     {
         _hitsService = hitsService;
         _playbackSession = playbackSession;
+        _providers = providers;
         _hitsService.StateChanged += (_, _) => RefreshState();
         _playbackSession.StateChanged += (_, _) => HandlePlaybackStateChanged();
         RefreshState();
@@ -181,6 +186,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         : $"Next · {NextTrack.Track.Title} · {NextTrack.StartAt:HH:mm} UTC";
     public string PlaybackOffsetLabel => $"Live +{TimeSpan.FromSeconds(Math.Max(0, PlaybackOffsetSeconds)):mm\\:ss}";
     public string CacheLabel => UsingCache ? "Cached schedule" : "Live schedule";
+    public double AudioLevel => _playbackSession.AudioLevel;
     public bool IsLive => IsSessionActive && IsAvailable && !IsPaused && CurrentTrack is not null;
     public bool ShowLiveDot => IsLive && !_playbackSession.IsLoading;
     public bool IsConnecting => IsRefreshing || _isResynchronizing;
@@ -201,7 +207,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 
     public Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        return _hitsService.RefreshAsync(DateTimeOffset.UtcNow, cancellationToken);
+        return _hitsService.RefreshAsync(cancellationToken: cancellationToken);
     }
 
     public void Tick()
@@ -212,7 +218,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     [RelayCommand]
     private Task RefreshAsync()
     {
-        return _hitsService.RefreshAsync(DateTimeOffset.UtcNow);
+        return _hitsService.RefreshAsync();
     }
 
     [RelayCommand]
@@ -233,6 +239,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     [RelayCommand]
     private void EndHitsSession()
     {
+        CancelFallback();
         ClearPendingSeek();
         _playbackSession.End();
         IsSessionActive = false;
@@ -257,6 +264,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         }
 
         IsPaused = true;
+        CancelFallback();
         ClearPendingSeek();
         _playbackSession.Pause();
     }
@@ -264,6 +272,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     [RelayCommand]
     private Task PlayTrackAsync(HitsScheduleItemModel item)
     {
+        CancelFallback();
         _playbackSession.Begin();
         IsSessionActive = true;
         IsPaused = false;
@@ -290,9 +299,9 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         NextTrack = state.NextTrack;
         PlaybackOffsetSeconds = state.PlaybackOffsetSeconds;
 
-        if (Tracks.Count != state.Tracks.Count
-            || !Tracks.Select(item => item.StationTrackId).SequenceEqual(state.Tracks.Select(item => item.StationTrackId)))
+        if (!ReferenceEquals(_publishedTracks, state.Tracks))
         {
+            _publishedTracks = state.Tracks;
             Tracks.Clear();
             foreach (var track in state.Tracks)
             {
@@ -312,6 +321,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 
         if (Status != HitsStatusKind.Ready || CurrentTrack is null)
         {
+            CancelFallback();
             ClearPendingSeek();
             _playbackSession.Stop();
             return;
@@ -320,10 +330,21 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         var playbackTrack = _playbackSession.CurrentTrack;
         if (forceReload || playbackTrack?.Id != CurrentTrack.Track.Id)
         {
-            SetPendingSeek(CurrentTrack.Track.Id, PlaybackOffsetSeconds);
-            _playbackSession.Play(CurrentTrack.Track);
+            CancelFallback();
+            var item = CurrentTrack;
+            SetPendingSeek(item.Track.Id, PlaybackOffsetSeconds);
+            _playbackSession.PlayLive(item.Track, PlaybackOffsetSeconds);
+            if (_providers is not null && item.Track.Provider.Equals("audius", StringComparison.OrdinalIgnoreCase)
+                && (_playbackSession.IsLoading || HasSessionError))
+            {
+                _fallback = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                _ = TryFallbackAsync(item, _fallback.Token);
+            }
             return;
         }
+
+        if (_pendingSeekTrackId == CurrentTrack.Track.Id && _playbackSession.IsLoading)
+            _pendingSeekSeconds = PlaybackOffsetSeconds;
 
         if (!_playbackSession.IsLoading
             && Math.Abs(_playbackSession.PositionSeconds - PlaybackOffsetSeconds) >= 1.4)
@@ -334,6 +355,8 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 
     private void HandlePlaybackStateChanged()
     {
+        if (_playbackSession.IsPlaying && !_playbackSession.IsLoading)
+            CancelFallback();
         ApplyPendingSeek();
         OnPropertyChanged(nameof(IsSessionActive));
         OnPropertyChanged(nameof(IsSessionBuffering));
@@ -365,8 +388,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
             return;
         }
 
-        if (_pendingSeekAttempts > 0
-            && Math.Abs(_playbackSession.PositionSeconds - target) < 1.4)
+        if (Math.Abs(_playbackSession.PositionSeconds - target) < 1.4)
         {
             ClearPendingSeek();
             return;

@@ -21,6 +21,7 @@ public sealed class PageTransitionHost : Panel
     public Control? Content { get => GetValue(ContentProperty); set => SetValue(ContentProperty, value); }
     public TimeSpan TransitionDuration { get; set; } = TimeSpan.FromMilliseconds(240);
     public bool AnimateInitialContent { get; set; }
+    internal event Action? BackdropChanged;
     internal Task TransitionTask { get; private set; } = Task.CompletedTask;
 
     public PageTransitionHost()
@@ -77,6 +78,7 @@ public sealed class PageTransitionHost : Panel
                 RenderTransform = new TranslateTransform(0, 10),
                 Opacity = 0
             };
+            incoming.PropertyChanged += OnViewChanged;
             Children.Add(incoming);
         }
         _current = incoming;
@@ -155,10 +157,20 @@ public sealed class PageTransitionHost : Panel
             ((TranslateTransform)_current.RenderTransform!).Y = 0;
             _current.IsHitTestVisible = true;
         }
+        BackdropChanged?.Invoke();
+    }
+
+    private void OnViewChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
+    {
+        // Opacity and translation use the same animation clock. Follow it even
+        // when a new navigation reverses an in-flight crossfade.
+        if (change.Property == OpacityProperty && ReferenceEquals(sender, _current))
+            BackdropChanged?.Invoke();
     }
 
     private void Remove(Decorator view)
     {
+        view.PropertyChanged -= OnViewChanged;
         view.Child = null;
         Children.Remove(view);
     }

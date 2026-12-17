@@ -81,7 +81,8 @@ public sealed class LyricsStage : Panel
     private bool _isDragging;
     private bool _dragExceededThreshold;
     private bool _frameScheduled;
-    private int _frameGeneration;
+    private bool _detached;
+    private Action<TimeSpan>? _frameCallback;
     private (int Start, int End) _visibleRange;
     private Point _pointerPressedAt;
     private Point _lastPointerPosition;
@@ -101,12 +102,14 @@ public sealed class LyricsStage : Panel
         LayoutUpdated += (_, _) => RebuildLayoutCache();
         DetachedFromVisualTree += (_, _) =>
         {
-            _frameGeneration++;
+            _detached = true;
+            _frameCallback = null;
             _frameScheduled = false;
             DisposeLayoutCache();
         };
         AttachedToVisualTree += (_, _) =>
         {
+            _detached = false;
             RebuildLayoutCache();
             EnsureRenderLoop();
         };
@@ -200,13 +203,14 @@ public sealed class LyricsStage : Panel
     /// <summary>逐帧把场景状态应用到行 Presenter（定位/缩放/透明度/模糊/卡拉OK），替代整体自绘。</summary>
     private void UpdateVisuals()
     {
-        if (_presenters.Count == 0)
+        if (_layoutCache.Count == 0)
         {
             return;
         }
 
         var viewportHeight = Math.Max(1, Bounds.Height);
-        var range = _scene.GetVisibleRange(viewportHeight + AnchorOffset * 2);
+        var anchor = AnchorOffset;
+        var range = _scene.GetVisibleRange(viewportHeight + anchor * 2);
         range.End = Math.Min(range.End, _presenters.Count);
         for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
         {
@@ -219,7 +223,7 @@ public sealed class LyricsStage : Panel
 
             var presenter = _presenters[index];
             var bounds = _scene.GetLineBounds(index);
-            var centerY = (viewportHeight / 2) - AnchorOffset + (bounds.Center - _scene.ScrollOffset);
+            var centerY = (viewportHeight / 2) - anchor + (bounds.Center - _scene.ScrollOffset);
             var visual = _scene.GetLineVisualState(index);
             var visibleHalfHeight = (bounds.Height * visual.Scale / 2) + 32;
             if (centerY + visibleHalfHeight < 0 || centerY - visibleHalfHeight > viewportHeight)
@@ -244,7 +248,7 @@ public sealed class LyricsStage : Panel
     private void RebuildLayoutCache()
     {
         var layoutWidth = Math.Max(1, Bounds.Width - (HorizontalPadding * 2));
-        if (Bounds.Width <= 0)
+        if (_detached || Bounds.Width <= 0)
         {
             return;
         }
@@ -436,12 +440,19 @@ public sealed class LyricsStage : Panel
         }
 
         _frameScheduled = true;
-        var generation = _frameGeneration;
-        topLevel.RequestAnimationFrame(time =>
+        topLevel.RequestAnimationFrame(_frameCallback ??= CreateFrameCallback());
+    }
+
+    private Action<TimeSpan> CreateFrameCallback()
+    {
+        // One delegate per attachment. A callback queued by a previous window is stale.
+        Action<TimeSpan>? callback = null;
+        callback = time =>
         {
-            if (generation == _frameGeneration)
+            if (ReferenceEquals(callback, _frameCallback))
                 OnAnimationFrame(time);
-        });
+        };
+        return callback;
     }
 
     private void OnAnimationFrame(TimeSpan time)

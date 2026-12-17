@@ -1,3 +1,4 @@
+using Avalonia.Input.Raw;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -228,7 +229,7 @@ public sealed class PlaybackPolishTests
         Assert.False(icon.IsAnimationRunning);
     }
     [AvaloniaFact]
-    public async Task LyricsToolsStayHiddenUntilNearbyAndHideAfterLeaving()
+    public async Task LyricsToolsOpenWithoutHoverAndRemainAvailableUntilDismissed()
     {
         var page = new FullPlayPage(new PlaybackViewModel(new PlaybackStub(), new LyricsStub()));
         var window = CreateWindow(page, 1200, 760);
@@ -236,78 +237,35 @@ public sealed class PlaybackPolishTests
         try
         {
             Render(window);
-            var tools = page.FindControl<AnimatedReveal>("LyricsToolsReveal")!;
             var actions = page.FindControl<AnimatedReveal>("LyricsToolActions")!;
-            tools.AnimationsEnabledOverride = true;
             actions.AnimationsEnabledOverride = false;
-            window.MouseMove(new Point(100, 100));
-            Render(window);
-            Assert.False(tools.IsExpanded);
-            Assert.Equal(0, tools.Opacity);
-            Assert.False(tools.IsHitTestVisible);
-            window.MouseMove(new Point(1180, 740));
-            Render(window);
-            Assert.True(tools.IsExpanded);
-            await tools.TransitionTask;
             var toggle = page.FindControl<Button>("LyricsToolsToggleButton")!;
-            Click(window, Position(toggle, window, .5));
+            var tools = page.FindControl<StackPanel>("LyricsTools")!;
+            Assert.Equal(0, tools.Opacity);
+            var position = toggle.TranslatePoint(default, page)!.Value;
+            Assert.Equal(page.Bounds.Width - 68, position.X, 1);
+            Assert.Equal(page.Bounds.Height - 68, position.Y, 1);
+            Assert.True(toggle.Focus(NavigationMethod.Tab));
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
             Render(window);
             Assert.True(actions.IsExpanded);
-            SaveFrame(window, "lyrics-tools-nearby.png");
-            window.MouseMove(new Point(100, 100));
-            // Movement elsewhere must not postpone hiding indefinitely.
-            await Task.Delay(200);
-            window.MouseMove(new Point(150, 100));
-            await Task.Delay(200);
-            window.MouseMove(new Point(200, 100));
-            await Task.Delay(200);
-            Render(window);
-            Assert.False(tools.IsExpanded);
-            Assert.False(actions.IsExpanded);
-            Assert.False(tools.IsHitTestVisible);
-            await tools.TransitionTask;
-            Assert.Equal(0, tools.Opacity);
-            SaveFrame(window, "lyrics-tools-away.png");
-        }
-        finally { window.Close(); }
-    }
-
-    [AvaloniaFact]
-    public async Task LyricsToolFlyoutAndKeyboardFocusKeepToolsAvailable()
-    {
-        var page = new FullPlayPage(new PlaybackViewModel(new PlaybackStub(), new LyricsStub()));
-        var window = CreateWindow(page, 1200, 760);
-        window.Show();
-        try
-        {
-            Render(window);
-            var tools = page.FindControl<AnimatedReveal>("LyricsToolsReveal")!;
-            var actions = page.FindControl<AnimatedReveal>("LyricsToolActions")!;
-            tools.AnimationsEnabledOverride = false;
-            actions.AnimationsEnabledOverride = false;
-            var toggle = page.FindControl<Button>("LyricsToolsToggleButton")!;
-            Assert.True(toggle.Focus(NavigationMethod.Tab));
-            Render(window);
-            Assert.True(tools.IsExpanded);
-            Click(window, Position(toggle, window, .5));
-            Render(window);
             var offset = page.FindControl<Button>("LyricsOffsetToolButton")!;
+            Assert.True(offset.Focus(NavigationMethod.Tab));
             var flyout = Assert.IsType<Flyout>(offset.Flyout);
             flyout.ShowAt(offset);
             Render(window);
-            window.MouseMove(new Point(100, 100));
-            await Task.Delay(600);
-            Render(window);
             Assert.True(flyout.IsOpen);
-            Assert.True(tools.IsExpanded);
-            Assert.True(actions.IsExpanded);
             flyout.Hide();
-            Assert.True(page.FindControl<Button>("QueueButton")!.Focus(NavigationMethod.Tab));
-            Render(window);
             await Task.Delay(600);
             Render(window);
-            Assert.False(tools.IsExpanded);
+            Assert.True(actions.IsExpanded);
+            toggle.Focus(NavigationMethod.Tab);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Render(window);
             Assert.False(actions.IsExpanded);
+            Assert.True(toggle.IsFocused);
         }
         finally { window.Close(); }
     }

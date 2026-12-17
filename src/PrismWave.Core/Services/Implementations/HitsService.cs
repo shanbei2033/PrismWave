@@ -13,10 +13,12 @@ public sealed class HitsService : IHitsService
     private static readonly Uri DefaultLatestManifestUri = new(
         "https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/latest.json");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan ReuseInterval = TimeSpan.FromMinutes(15);
     private readonly HttpClient _httpClient;
     private readonly Uri _latestManifestUri;
     private readonly string _cacheDirectory;
     private HitsScheduleData? _schedule;
+    private DateTime _lastFetched;
 
     public HitsService()
         : this(
@@ -44,6 +46,13 @@ public sealed class HitsService : IHitsService
         CancellationToken cancellationToken = default)
     {
         var now = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var today = Edition(now);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_schedule?.EditionDate == today && IsFresh(_lastFetched))
+        {
+            ApplyPosition(now, usingCache: true);
+            return;
+        }
         Publish(Current with
         {
             Status = HitsStatusKind.Loading,
@@ -53,24 +62,37 @@ public sealed class HitsService : IHitsService
             Error = null
         });
 
-        HitsBundle? bundle = null;
+        var cached = await LoadCachedBundleAsync(now, cancellationToken);
+        var modified = cached?.Schedule.EditionDate == today
+            ? File.GetLastWriteTimeUtc(Path.Combine(_cacheDirectory, $"{today}.json"))
+            : DateTime.MinValue;
+        HitsBundle? bundle = cached;
         HitsServiceException? remoteError = null;
-        try
+        if (cached is not null && IsFresh(modified))
         {
-            bundle = await LoadRemoteBundleAsync(now, cancellationToken);
-            await SaveCacheAsync(bundle, cancellationToken);
+            _lastFetched = modified;
         }
-        catch (HitsServiceException exception)
+        else
         {
-            remoteError = exception;
-            bundle = await LoadCachedBundleAsync(now, cancellationToken);
-        }
-        catch (Exception exception) when (exception is JsonException or FormatException or InvalidOperationException)
-        {
-            remoteError = new HitsServiceException(HitsStatusKind.Unavailable, exception.Message);
-            bundle = await LoadCachedBundleAsync(now, cancellationToken);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(modified != DateTime.MinValue ? TimeSpan.FromMilliseconds(500) : RequestTimeout);
+            try
+            {
+                bundle = await LoadRemoteBundleAsync(now, budget.Token);
+                await SaveCacheAsync(bundle, cancellationToken);
+                _lastFetched = DateTime.UtcNow;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                remoteError = new HitsServiceException(HitsStatusKind.CloudTimeout, "HITS refresh timed out.");
+            }
+            catch (HitsServiceException exception)
+            {
+                remoteError = exception;
+            }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (bundle is null)
         {
             var status = remoteError?.Status ?? HitsStatusKind.Unavailable;
@@ -91,9 +113,12 @@ public sealed class HitsService : IHitsService
         }
 
         _schedule = bundle.Schedule;
-        ApplyPosition(now, bundle.UsingCache);
+        ApplyPosition(nowUtc is null ? DateTimeOffset.UtcNow : now, bundle.UsingCache);
         StartupLog.Write($"hits.refresh.ready: edition={_schedule.EditionDate}, tracks={_schedule.Tracks.Count}, cache={bundle.UsingCache}");
     }
+
+    private static bool IsFresh(DateTime modified) => modified <= DateTime.UtcNow && DateTime.UtcNow - modified < ReuseInterval;
+    private static string Edition(DateTimeOffset now) => now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public void UpdatePosition(DateTimeOffset nowUtc)
     {
@@ -109,24 +134,39 @@ public sealed class HitsService : IHitsService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var manifestText = await FetchBestTextAsync(WithCacheBust(_latestManifestUri), cancellationToken);
-        var manifest = ParseManifest(manifestText);
-        var today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var candidates = new List<Uri>();
-        if (!string.Equals(today, manifest.ActiveEditionDate, StringComparison.Ordinal))
+        var today = Edition(now);
+        // The published HITS repository has one immutable path per UTC edition.
+        // Skip the manifest RTT, but retain discovery when that layout is unavailable.
+        if (_latestManifestUri == DefaultLatestManifestUri)
         {
-            candidates.Add(ReplaceFileName(manifest.ScheduleUri, $"{today}.json"));
+            var daily = new Uri(_latestManifestUri, $"schedules/{today}.json");
+            var descriptor = JsonSerializer.Serialize(new { active_edition_date = today, schedule_url = daily.AbsoluteUri });
+            try
+            {
+                using var direct = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                direct.CancelAfter(TimeSpan.FromSeconds(4));
+                return await FetchBestAsync(daily, text => Bundle(descriptor, text, today), direct.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+            catch (HitsServiceException) { }
         }
 
-        candidates.Add(manifest.ScheduleUri);
+        var manifestText = await FetchBestAsync(WithCacheBust(_latestManifestUri), text => { ParseManifest(text); return text; }, cancellationToken);
+        var manifest = ParseManifest(manifestText);
+        var candidates = new List<(Uri Uri, string Edition)>();
+        if (!string.Equals(today, manifest.ActiveEditionDate, StringComparison.Ordinal))
+        {
+            candidates.Add((ReplaceFileName(manifest.ScheduleUri, $"{today}.json"), today));
+        }
+
+        candidates.Add((manifest.ScheduleUri, manifest.ActiveEditionDate));
         HitsServiceException? lastError = null;
         foreach (var candidate in candidates.Distinct())
         {
             try
             {
-                var scheduleText = await FetchBestTextAsync(WithCacheBust(candidate), cancellationToken);
-                var schedule = ParseSchedule(scheduleText);
-                return new HitsBundle(manifestText, scheduleText, manifest, schedule, false);
+                return await FetchBestAsync(WithCacheBust(candidate.Uri),
+                    text => Bundle(manifestText, text, candidate.Edition), cancellationToken);
             }
             catch (HitsServiceException exception)
             {
@@ -135,6 +175,14 @@ public sealed class HitsService : IHitsService
         }
 
         throw lastError ?? new HitsServiceException(HitsStatusKind.Unavailable, "No HITS schedule was available.");
+    }
+
+    private static HitsBundle Bundle(string manifest, string text, string edition)
+    {
+        var data = ParseSchedule(text);
+        if (data.EditionDate != edition || data.Tracks.Count == 0 && data.OffAirWindows.Count == 0)
+            throw new FormatException("HITS schedule has no programme or the wrong edition.");
+        return new HitsBundle(manifest, text, data, false);
     }
 
     private async Task<HitsBundle?> LoadCachedBundleAsync(
@@ -161,15 +209,10 @@ public sealed class HitsService : IHitsService
                 }
 
                 var scheduleText = await File.ReadAllTextAsync(schedulePath, cancellationToken);
-                return new HitsBundle(
-                    manifestText,
-                    scheduleText,
-                    manifest,
-                    ParseSchedule(scheduleText),
-                    true);
+                return Bundle(manifestText, scheduleText, edition) with { UsingCache = true };
             }
         }
-        catch (Exception exception) when (exception is IOException or JsonException or FormatException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidOperationException)
         {
             StartupLog.Write($"hits.cache.readFailed: {exception.Message}");
         }
@@ -240,20 +283,17 @@ public sealed class HitsService : IHitsService
         }
     }
 
-    private async Task<string> FetchBestTextAsync(Uri uri, CancellationToken cancellationToken)
+    private async Task<T> FetchBestAsync<T>(Uri uri, Func<string,T> validate, CancellationToken cancellationToken)
     {
         var mirror = TryCreateJsDelivrMirror(uri);
-        if (mirror is null)
-        {
-            return await FetchTextAsync(uri, cancellationToken);
-        }
-
         using var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var pending = new List<Task<string>>
+        var pending = new List<Task<string>> { FetchTextAsync(uri, raceCancellation.Token) };
+        if (mirror is not null)
         {
-            FetchTextAsync(uri, raceCancellation.Token),
-            FetchTextAsync(mirror, raceCancellation.Token)
-        };
+            pending.Add(FetchTextAsync(mirror, raceCancellation.Token));
+            if (_latestManifestUri == DefaultLatestManifestUri)
+                pending.Add(FetchTextAsync(new UriBuilder(mirror) { Host = "fastly.jsdelivr.net" }.Uri, raceCancellation.Token));
+        }
         HitsServiceException? lastError = null;
         while (pending.Count > 0)
         {
@@ -261,7 +301,7 @@ public sealed class HitsService : IHitsService
             pending.Remove(completed);
             try
             {
-                var content = await completed;
+                var content = validate(await completed);
                 raceCancellation.Cancel();
                 foreach (var remaining in pending)
                 {
@@ -270,9 +310,9 @@ public sealed class HitsService : IHitsService
 
                 return content;
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (exception is JsonException or FormatException or InvalidOperationException)
             {
-                throw;
+                lastError = new HitsServiceException(HitsStatusKind.Unavailable, exception.Message);
             }
             catch (HitsServiceException exception)
             {
@@ -368,9 +408,10 @@ public sealed class HitsService : IHitsService
             throw new FormatException("HITS latest manifest is missing schedule_url.");
         }
 
-        return new HitsManifestData(
-            ReadString(root, "active_edition_date") ?? string.Empty,
-            uri);
+        var edition = ReadString(root, "active_edition_date");
+        if (!DateOnly.TryParseExact(edition, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            throw new FormatException("HITS manifest has an invalid date.");
+        return new HitsManifestData(edition!, uri);
     }
 
     private static HitsScheduleData ParseSchedule(string raw)
@@ -574,7 +615,6 @@ public sealed class HitsService : IHitsService
     private sealed record HitsBundle(
         string ManifestText,
         string ScheduleText,
-        HitsManifestData Manifest,
         HitsScheduleData Schedule,
         bool UsingCache);
 

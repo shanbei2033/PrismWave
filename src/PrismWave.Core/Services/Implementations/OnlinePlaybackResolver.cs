@@ -7,16 +7,19 @@ namespace PrismWave_WinUI.Services.Implementations;
 public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
 {
     private static readonly OnlinePlaybackExclusions NoExclusions = new();
+    private static readonly TimeSpan FallbackDelay = TimeSpan.FromMilliseconds(300);
     private readonly IOnlineProviderService _providerService;
+    private readonly Func<IReadOnlyList<TrackModel>>? _libraryTracks;
 
     public OnlinePlaybackResolver()
         : this(new OnlineProviderService())
     {
     }
 
-    public OnlinePlaybackResolver(IOnlineProviderService providerService)
+    public OnlinePlaybackResolver(IOnlineProviderService providerService, Func<IReadOnlyList<TrackModel>>? libraryTracks = null)
     {
         _providerService = providerService;
+        _libraryTracks = libraryTracks;
     }
 
     public async Task<OnlinePlaybackResolution?> ResolveAsync(
@@ -58,11 +61,45 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
     }
 
     private async Task<OnlinePlaybackResolution?> ResolveCoreAsync(
+        TrackModel track, OnlinePlaybackExclusions exclusions, int attempt, CancellationToken cancellationToken)
+    {
+        var online = await ResolveOnlineAsync(track, exclusions, attempt, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (online is not null || _libraryTracks is null || !track.IsRemote || !(track.DurationSeconds > 0)
+            || string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist)) return online;
+
+        // Preserve the queue item and source identity. Do not substitute covers,
+        // other languages or live versions by stripping title qualifiers.
+        var matches = _libraryTracks().Where(t => !t.IsRemote && t.DurationSeconds > 0
+            && Math.Abs(t.DurationSeconds - track.DurationSeconds) <= 2
+            && OnlineProviderService.MatchesMix(track.Title, track.Album, t.Title, t.Album)
+            && string.Equals(t.Title.Trim(), track.Title.Trim(), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(t.Artist.Trim(), track.Artist.Trim(), StringComparison.OrdinalIgnoreCase)
+            && Path.IsPathFullyQualified(t.Path))
+            .OrderByDescending(t => string.Equals(t.Album, track.Album, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(t => Math.Abs(t.DurationSeconds - track.DurationSeconds)).ToArray();
+        foreach (var local in matches)
+        {
+            var uri = new Uri(local.Path);
+            if (!uri.IsFile || uri.IsUnc || !await Task.Run(() => File.Exists(local.Path), cancellationToken)) continue;
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = OnlinePlaybackCandidateKey.Create(null, null, uri.AbsoluteUri);
+            var result = new OnlinePlaybackResolution(uri.AbsoluteUri, track.Provider, CoverUrl: track.CoverPath,
+                DurationSeconds: local.DurationSeconds, CandidateKey: key, Attempt: attempt);
+            if (exclusions.Contains(result)) continue;
+            StartupLog.Write($"online.resolve.library.ready: track={track.Id}, attempt={attempt}");
+            return result;
+        }
+        return null;
+    }
+
+    private async Task<OnlinePlaybackResolution?> ResolveOnlineAsync(
         TrackModel track,
         OnlinePlaybackExclusions exclusions,
         int attempt,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var source = track.PlaybackSource.Trim();
         if (IsDirectPlayableUrl(source))
         {
@@ -73,7 +110,7 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
                 CoverUrl: track.CoverPath,
                 DurationSeconds: track.DurationSeconds,
                 CandidateKey: OnlinePlaybackCandidateKey.Create(track),
-                Attempt: attempt);
+                Attempt: attempt) { BackupSourceName = track.BackupSourceName };
             if (!exclusions.Contains(direct))
             {
                 return direct;
@@ -87,15 +124,46 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
                 descriptor.Provider,
                 descriptor.ProviderTrackId!,
                 playbackUrl: string.Empty);
-        if (pinnedCandidateKey is not null
-            && !exclusions.ContainsCandidate(pinnedCandidateKey))
+        if (pinnedCandidateKey is null)
         {
-            var pinned = await _providerService.ResolveAsync(
-                descriptor.Provider,
-                descriptor.ProviderTrackId!,
-                track.CoverPath,
-                track.DurationSeconds,
-                cancellationToken);
+            return await ResolveFallbackAsync(exclusions, cancellationToken);
+        }
+
+        // Preserve account and exact-ID preference, but don't wait through a stalled
+        // anonymous request once a matching fallback is ready.
+        using var speculative = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // A failed direct URL excludes the native attempt, not independent sources for that platform ID.
+        var pinnedTask = exclusions.ContainsCandidate(pinnedCandidateKey)
+            ? Task.FromResult<OnlinePlaybackResolution?>(null)
+            : _providerService.ResolveAsync(descriptor.Provider, descriptor.ProviderTrackId!,
+                track.CoverPath, track.DurationSeconds, speculative.Token);
+        Task<OnlinePlaybackResolution?>? fallbackTask = null;
+        var fallbackExclusions = new OnlinePlaybackExclusions(
+            exclusions.CandidateKeys.Append(pinnedCandidateKey), exclusions.NormalizedPlaybackUrls);
+        try
+        {
+            if (!pinnedTask.IsCompleted)
+            {
+                await Task.WhenAny(pinnedTask, Task.Delay(FallbackDelay, speculative.Token));
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!pinnedTask.IsCompleted)
+                {
+                    fallbackTask = ResolveFallbackAsync(fallbackExclusions, speculative.Token);
+                    if (_providerService is OnlineProviderService service && !service.IsAuthenticatedProvider(descriptor.Provider))
+                    {
+                        await Task.WhenAny(pinnedTask, Task.Delay(900, speculative.Token));
+                        if (!pinnedTask.IsCompleted && await Task.WhenAny(pinnedTask, fallbackTask) == fallbackTask
+                            && await fallbackTask is { } ready && !pinnedTask.IsCompleted)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            return ready;
+                        }
+                    }
+                }
+            }
+
+            var pinned = await pinnedTask.WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (pinned is not null)
             {
                 var pinnedWithContext = pinned with
@@ -115,26 +183,50 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
                     return pinnedWithContext;
                 }
             }
+
+            fallbackTask ??= ResolveFallbackAsync(fallbackExclusions, speculative.Token);
+            if (_providerService is OnlineProviderService { BackupSources: { } sources } && sources.Groups.Any(g => g.Enabled))
+            {
+                var backupTask = sources.ResolveAsync(track, descriptor.Provider, descriptor.ProviderTrackId!, exclusions, speculative.Token);
+                try
+                {
+                    if (await Task.WhenAny(fallbackTask, backupTask) == fallbackTask && await fallbackTask is { } ready)
+                        return ready;
+                    if (await backupTask is { } backup) return backup with { Attempt = attempt };
+                }
+                finally { _ = ObserveFallbackAsync(backupTask); }
+            }
+            return await fallbackTask;
+        }
+        finally
+        {
+            speculative.Cancel();
+            _ = ObserveFallbackAsync(pinnedTask);
+            if (fallbackTask is not null)
+            {
+                _ = ObserveFallbackAsync(fallbackTask);
+            }
         }
 
-        // The pinned source was already attempted above. Do not spend another
-        // provider candidate slot on the same unavailable track in the fallback.
-        var fallbackExclusions = pinnedCandidateKey is null
-            ? exclusions
-            : new OnlinePlaybackExclusions(
-                exclusions.CandidateKeys.Append(pinnedCandidateKey),
-                exclusions.NormalizedPlaybackUrls);
-        var fallback = await _providerService.SearchAndResolveAsync(
-            track,
-            descriptor.Provider,
-            fallbackExclusions,
-            attempt,
-            cancellationToken);
-        StartupLog.Write(
-            $"online.resolve.fallback.{(fallback is null ? "failed" : "ready")}: preferred={descriptor.Provider}, resolved={fallback?.Provider ?? "none"}, candidate={fallback?.CandidateKey ?? "none"}, attempt={attempt}");
-        return fallback is not null && exclusions.Contains(fallback)
-            ? null
-            : fallback;
+        async Task<OnlinePlaybackResolution?> ResolveFallbackAsync(OnlinePlaybackExclusions excluded, CancellationToken token)
+        {
+            var fallback = await _providerService.SearchAndResolveAsync(track, descriptor.Provider, excluded, attempt, token);
+            token.ThrowIfCancellationRequested();
+            StartupLog.Write(
+                $"online.resolve.fallback.{(fallback is null ? "failed" : "ready")}: preferred={descriptor.Provider}, resolved={fallback?.Provider ?? "none"}, candidate={fallback?.CandidateKey ?? "none"}, attempt={attempt}");
+            return fallback is not null && excluded.Contains(fallback) ? null : fallback;
+        }
+    }
+
+    private static async Task ObserveFallbackAsync(Task task)
+    {
+        await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    public void ReportPlaybackFailure(TrackModel track)
+    {
+        if (_providerService is OnlineProviderService provider) provider.ReportPlaybackFailure(track);
+        InvalidatePlaybackUrl(track.PlaybackSource);
     }
 
     public void InvalidatePlaybackUrl(string playbackUrl)

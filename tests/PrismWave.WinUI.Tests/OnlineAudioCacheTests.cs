@@ -58,6 +58,24 @@ public sealed class OnlineAudioCacheTests
         Assert.Equal(20, cache.Status.CurrentBytes);
     }
 
+    [Fact]
+    public async Task QualitySwitchDoesNotReturnStandardCacheForLosslessPlayback()
+    {
+        using var directory = new TemporaryDirectory();
+        using var client = new HttpClient(new FixedContentHandler(new byte[10]));
+        var settings = new FakeSettingsService(CreateSettings(directory.Path, 1024) with { OnlineQualityPreference = OnlineQualityPreference.Standard });
+        using var cache = new OnlineAudioCache(settings, client);
+        var track = CreateRemoteTrack("same");
+        var original = settings.Current;
+        await cache.CacheAsync(track, new OnlinePlaybackResolution("https://test/audio.mp3", "test", Quality: OnlineQualityPreference.Standard));
+        Assert.NotNull(cache.TryGetCachedTrack(track));
+        Assert.Null(cache.TryGetCachedTrack(track with { Path = "online://test/another-mix" }));
+        await settings.SaveAsync(original with { OnlineQualityPreference = OnlineQualityPreference.Lossless });
+        Assert.Null(cache.TryGetCachedTrack(track));
+        await settings.SaveAsync(original);
+        Assert.NotNull(cache.TryGetCachedTrack(track));
+    }
+
     private static OnlineAudioCache CreateCache(string directory, long maximum, HttpClient? client = null) =>
         new(new FakeSettingsService(CreateSettings(directory, maximum)), client);
 

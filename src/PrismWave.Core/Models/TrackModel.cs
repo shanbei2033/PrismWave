@@ -24,6 +24,12 @@ public sealed record TrackModel(
     string? Genre = null,
     string? AlbumArtist = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? BackupSourceName { get; internal init; }
+
+    // Transient HITS playback hint; never part of the user's persisted track.
+    internal double LiveStartSeconds { get; init; }
+
     public string PlaybackSource => IsRemote && !string.IsNullOrWhiteSpace(PlaybackUrl)
         ? PlaybackUrl.Trim()
         : Path;

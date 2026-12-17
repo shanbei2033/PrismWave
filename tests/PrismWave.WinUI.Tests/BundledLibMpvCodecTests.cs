@@ -2,6 +2,8 @@
 using System.Text;
 using System.IO.Compression;
 using System.Xml.Linq;
+using PrismWave_WinUI.Infrastructure.Audio;
+using PrismWave_WinUI.Models;
 using Xunit;
 
 namespace PrismWave_WinUI.Tests;
@@ -50,6 +52,50 @@ public sealed class BundledLibMpvCodecTests
         {
             File.Delete(mediaPath);
         }
+    }
+
+    [Fact]
+    public async Task SwitchingOutputWhilePlayingRetiresOldHandleDuringPolling()
+    {
+        var devices = (await new MpvAudioOutputDeviceEnumerator().EnumerateAsync())
+            .Select(d => d.Id).Where(id => id.StartsWith("wasapi/")).Take(2).Append("auto").ToArray();
+        var path = WriteEac3Fixture();
+        try
+        {
+            var track = new TrackModel("test", path, "Silent", "", "", "", null);
+            using var host = new MpvPlaybackEngineHost(new MpvPlaybackEngineFactory(), "compatibility", "auto");
+            for (int i = 0; i <= 30; i++)
+            {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnStarted(object? sender, PlaybackLoadEventArgs args) => started.TrySetResult();
+                host.PlaybackStarted += OnStarted;
+                Assert.True(host.Load(track, 0, true, i + 1, "test", out var error), error);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                host.PlaybackStarted -= OnStarted;
+                if (i == 30) break;
+                var retired = host.Engine;
+                using var polling = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var reader = Task.Run(() =>
+                {
+                    while (!polling.IsCancellationRequested)
+                    {
+                        _ = retired.PositionSeconds;
+                        _ = retired.DurationSeconds;
+                        _ = retired.IsPlaying;
+                        Thread.Yield();
+                    }
+                });
+                await Task.Delay(5);
+                host.ResetPreference(i % 4 < 2 ? "compatibility" : "wasapi_shared",
+                    devices[i % devices.Length], forceRestart: devices.Length == 1);
+                polling.Cancel();
+                await reader;
+                Assert.NotSame(retired, host.Engine);
+                Assert.False(retired.IsPlaying);
+                Assert.Equal(0, retired.PositionSeconds);
+            }
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

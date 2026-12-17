@@ -122,12 +122,15 @@ public sealed class StartupIntro : Grid
 
     private void ApplyFrame(double milliseconds)
     {
-        var prism = EaseOut(Math.Clamp(milliseconds / 760, 0, 1));
-        var wave = EaseOut(Math.Clamp((milliseconds - 120) / 780, 0, 1));
+        // Leave at least one settled frame even at the 33 ms timeline step limit.
+        const double prismDuration = 490;
+        var waveTime = milliseconds - (prismDuration + 40);
+        var prism = EaseOut(Math.Clamp(milliseconds / prismDuration, 0, 1));
+        var wave = EaseOut(Math.Clamp(waveTime / 440, 0, 1));
         _prismOffset.X = -(Math.Max(WidthOrBounds(), 980) / 2 + 360) * (1 - prism);
         _waveOffset.Y = -(Math.Max(Bounds.Height, 620) / 2 + 100) * (1 - wave);
         _prism.Opacity = Math.Clamp(milliseconds / 140, 0, 1);
-        _wave.Opacity = Math.Clamp((milliseconds - 120) / 140, 0, 1);
+        _wave.Opacity = Math.Clamp(waveTime / 140, 0, 1);
         // Both words share the same parent transform after joining, preserving their baseline.
         var exit = Math.Clamp((milliseconds - 1120) / 480, 0, 1);
         _exitOffset.X = (Math.Max(WidthOrBounds(), 980) / 2 + 420) * exit * exit * exit;

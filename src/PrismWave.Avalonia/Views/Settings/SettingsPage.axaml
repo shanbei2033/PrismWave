@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:dialogs="using:PrismWave.Avalonia.Views.Dialogs"
              xmlns:settings="using:PrismWave.Avalonia.Views.Settings"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Settings.SettingsPage"
@@ -69,6 +70,10 @@
                               Content="{Binding Text.PageMotion}" IsCheckedChanged="PageMotion_IsCheckedChanged"
                               OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}"
                               AutomationProperties.Name="{Binding Text.PageMotion}" />
+                <ToggleSwitch x:Name="FloatingDockToggle" Content="{Binding Text.FloatingDock}"
+                              IsChecked="{Binding FloatingDockEnabled, Mode=TwoWay}"
+                              OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}"
+                              AutomationProperties.Name="{Binding Text.FloatingDock}" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -162,6 +167,20 @@
               </StackPanel>
             </Border>
             <Border Classes="panelBorder">
+              <StackPanel x:Name="SourcePanel" Spacing="10">
+                <TextBlock Text="{Binding Text.MusicSources}" Classes="sectionTitle" />
+                <TextBlock x:Name="PlayingSource" Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+                <StackPanel x:Name="SourceList" Spacing="6" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="SourceUrl" Watermark="{Binding Text.SubscriptionUrl}" />
+                  <Button Grid.Column="1" Content="{Binding Text.SubscribeSource}" Click="SubscribeSource_Click" />
+                  <Button Grid.Column="2" Content="{Binding Text.ImportSource}" Click="ImportSource_Click" />
+                </Grid>
+                <TextBlock Text="{Binding Text.SourcePrivacy}" Classes="caption" TextWrapping="Wrap" />
+                <TextBlock x:Name="SourceStatus" IsVisible="False" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+            <Border Classes="panelBorder">
               <StackPanel Spacing="8">
                 <TextBlock Text="{Binding Text.ForYou}" Classes="sectionTitle" />
                 <TextBlock Text="{Binding Text.RecommendationPrivacy}" Classes="caption" TextWrapping="Wrap" />
@@ -195,7 +214,7 @@
       <!-- 播放 -->
       <TabItem Header="{Binding Text.PlaybackTab}">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Spacing="14" Margin="0,16,12,16">
+          <Grid Margin="0,16,12,16" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" SizeChanged="PlaybackLayoutChanged">
             <Border Classes="panelBorder">
               <StackPanel Spacing="8">
                 <TextBlock Text="{Binding Text.AudioOutput}" Classes="sectionTitle" />
@@ -241,7 +260,13 @@
                     OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
               </StackPanel>
             </Border>
-          </StackPanel>
+            <Border Classes="panelBorder" x:Name="EqualizerPanel" Grid.Row="1" Margin="0,14,0,0">
+              <StackPanel Spacing="14">
+                <TextBlock Text="{Binding Text.EqualizerTitle}" Classes="sectionTitle" />
+                <dialogs:EqualizerDialog x:Name="PlaybackEqualizer" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </Grid>
         </ScrollViewer>
       </TabItem>
 

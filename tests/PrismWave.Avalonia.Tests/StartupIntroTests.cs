@@ -54,7 +54,7 @@ public sealed class StartupIntroTests(ITestOutputHelper output)
                 var start = Stopwatch.GetTimestamp();
                 callbacks.Dequeue()(TimeSpan.FromMilliseconds(ms));
                 frameCosts.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-                if (ms is 0 or 300 or 600 or 900 or 1120 or 1360 or 1500 or 1600)
+                if (ms is 0 or 300 or 500 or 600 or 970 or 1120 or 1360 or 1500 or 1600)
                     Capture(window, $"startup-{width}-{sidebarOpen}-{ms:0000}");
                 if (ms == 0)
                 {
@@ -67,7 +67,18 @@ public sealed class StartupIntroTests(ITestOutputHelper output)
                     Assert.True(waveOffset.Y < 0);
                     Assert.Equal(0, exitOffset.X);
                 }
-                if (ms == 900)
+                if (ms <= 530)
+                {
+                    Assert.Equal(0, wave.Opacity);
+                    Assert.True(waveOffset.Y < -450);
+                }
+                if (ms >= 490) Assert.Equal(0, prismOffset.X);
+                if (ms == 600)
+                {
+                    Assert.InRange(waveOffset.Y, -450, -1);
+                    Assert.InRange(wave.Opacity, 0.01, 0.99);
+                }
+                if (ms == 970)
                 {
                     Assert.Equal(0, prismOffset.X);
                     Assert.Equal(0, waveOffset.Y);

@@ -102,7 +102,7 @@ dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 
 Download the Windows x64 installer from the [v2.5.3 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.3).
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
-Windows x64 users on 2.5.2 can update in the app. For a new installation or an upgrade from 2.5.1 or earlier, use the full installer.
+Windows x64 installations of 2.5.0, 2.5.1 and 2.5.2 can update directly to 2.5.3 in the app. For a new installation or an upgrade from 2.4.0 or earlier, use the full installer.
 See the [release notes](docs/releases/v2.5.3.md) for the full list of changes.
 
 ## Building the installer locally
@@ -113,7 +113,7 @@ Install the .NET 10 SDK and Inno Setup 6, then run the following command.
 .\tools\build_installer.ps1
 ```
 
-The script reads the project version and writes the installer and SHA-256 checksum to `artifacts/release-v<version>/`.
+The script writes the installer, direct patches from every archived release since 2.5.0, and their SHA-256 checksums to `artifacts/release-v<version>/`. Keep the original release payloads and [verify coverage](docs/qa/2026-12-16-performance-updates.md#后续发布) before publishing.
 
 ## Audio notes
 

@@ -1,4 +1,25 @@
 # Loaded by build_installer.ps1. Keep the patch path independent of dotnet publish.
+. (Join-Path $PSScriptRoot 'release_assets.ps1')
+
+function New-PrismWavePatches([string]$To) {
+    $tags = Get-ChildItem -LiteralPath $artifactsRoot -Directory -Filter 'release-v*' |
+        ForEach-Object { $_.Name.Substring('release-'.Length) }
+    $sources = @(Get-PatchSources -Tags $tags -To $To | Sort-Object { [version]$_ } -Unique)
+    $destination = Join-Path $artifactsRoot "release-v$To"
+    Assert-ReleaseAsset (Join-Path $destination "PrismWave-Setup-$To.exe")
+    $target = Get-PayloadIndex (Join-Path $destination 'payload-win-x64') $To
+    foreach ($from in $sources) {
+        $output = Join-Path $destination "PrismWave-Patch-$from-$To.exe"
+        if (Test-Path -LiteralPath $output) {
+            Assert-ReleaseAsset $output
+            Write-Output "Keeping verified patch $from -> $To"
+            continue
+        }
+        Write-Output "Building direct patch $from -> $To"
+        New-PrismWavePatch -From $from -To $To -Destination $destination -TargetIndex $target
+    }
+}
+
 function Get-PayloadIndex([string]$Root, [string]$Release) {
     $index = @{}
     foreach ($entry in Get-ChildItem -LiteralPath $Root -Force -Recurse) {
@@ -20,7 +41,7 @@ function Get-PayloadIndex([string]$Root, [string]$Release) {
     return $index
 }
 
-function New-PrismWavePatch([string]$From, [string]$To, [string]$Destination) {
+function New-PrismWavePatch([string]$From, [string]$To, [string]$Destination, [hashtable]$TargetIndex) {
     foreach ($release in $From, $To) {
         if ($release -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a stable x.y.z version.' }
     }
@@ -28,7 +49,8 @@ function New-PrismWavePatch([string]$From, [string]$To, [string]$Destination) {
     $oldRoot = Join-Path $artifactsRoot "release-v$From\payload-win-x64"
     $newRoot = Join-Path $artifactsRoot "release-v$To\payload-win-x64"
     $old = Get-PayloadIndex $oldRoot $From
-    $new = Get-PayloadIndex $newRoot $To
+    $new = $TargetIndex
+    if ($null -eq $new) { $new = Get-PayloadIndex $newRoot $To }
     $removed = @($old.Keys | Where-Object { -not $new.ContainsKey($_) })
     if ($removed.Count) { throw "Patch cannot safely remove files. Use a full installer. Removed: $($removed -join ', ')" }
 

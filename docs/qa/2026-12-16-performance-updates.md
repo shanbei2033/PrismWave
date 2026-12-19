@@ -32,13 +32,18 @@
 
 首次发行含更新器的版本仍需用户安装一次。之后 Windows x64 安装版可在应用里下载补丁，校验通过后点击“重启并更新”。安装程序等待旧进程退出，检查安装记录、目录、占用及原文件哈希，备份覆盖文件，完成后校验目标文件并重新启动。安装中止会尝试恢复覆盖文件，不能保证断电或最终校验失败自动恢复。可用完整包修复。
 
-保留每次正式发布的原始 `artifacts/release-vX.Y.Z/payload-win-x64`。以下用假设的 2.5.0 和 2.5.1 演示，先在项目中统一目标版本号。全量构建会重建该版本的 payload，请勿覆盖已发布的基线。
+从 2.5.0 起，Windows x64 安装版直接匹配最新 Release 中的 `PrismWave-Patch-当前版本-目标版本.exe`，不按中间版本串联。没有版本距离或大版本限制。备份每次正式发行的原始 `artifacts/release-vX.Y.Z/payload-win-x64`，换机器时先恢复原件，不能用同版本号重新编译的文件代替。全量构建不会覆盖已有 payload。
+
+先统一目标版本号、提交并推送对应标签。以下以 2.6.0 为例。全量构建自动为所有保留的旧版生成直达补丁。创建草稿后，用 GitHub CLI 同步并校验附件，成功后再公开：
 
 ```powershell
-.\tools\build_installer.ps1 -Version 2.5.1
-.\tools\build_installer.ps1 -Version 2.5.1 -PatchFrom 2.5.0
+.\tools\build_installer.ps1 -Version 2.6.0
+gh release create v2.6.0 --draft --verify-tag --title 'PrismWave v2.6.0' --notes-file docs/releases/v2.6.0.md
+.\tools\sync_release_assets.ps1 -Version 2.6.0 -Upload
 ```
 
-将目标目录的 `PrismWave-Setup-2.5.1.exe`、`PrismWave-Patch-2.5.0-2.5.1.exe` 和对应 `.sha256` 作为官方 GitHub Release `v2.5.1` 的附件。可针对多个旧版分别生成直达补丁。删除旧文件或补丁超过 128 MiB 时使用全量包。客户端只接受官方 Release API 中版本、路径、大小、SHA-256 digest 均匹配的补丁，下载和启动前各验证一次。缺少可信摘要、安装记录或匹配补丁时保留完整包或发布页入口。API 失败可通过官方发布页检查版本。GitHub 整体不可达时在线更新需等待网络恢复。
+已打包的版本缺补丁时，运行 `.\tools\build_installer.ps1 -Version 2.6.0 -AllPatches`，再执行同步。同步工具分页查询官方历史正式版，不依赖本地标签；缺包、摘要不符时停止。默认只检查，`-Upload` 只上传缺少的附件，绝不覆盖已有文件。单独构建某个来源仍可用 `-PatchFrom X.Y.Z`。
+
+补丁只替换变更文件。旧版含需删除的文件或补丁超过 128 MiB 时，脚本拒绝生成不兼容的补丁，需先处理兼容性或明确安排完整包升级。客户端只接受官方 Release API 中版本、路径、大小、SHA-256 digest 均匹配的补丁，下载和启动前各验证一次。缺少可信摘要、安装记录或匹配补丁时保留完整包或发布页入口。API 失败可通过官方发布页检查版本。
 
 历史 2.2.0 → 2.4.0 打包演练含 4 个变化文件，正式脚本生成补丁 2778688 字节，全量包 66307326 字节。隔离 AppId 和重启探针验证了 231 个文件、版本登记、等待进程、重复安装拒绝及卸载。该演练不表示历史客户端已支持增量更新。未在真实线上 Release 执行升级。

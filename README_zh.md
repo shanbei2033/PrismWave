@@ -96,7 +96,7 @@ dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 
 下载请前往 [v2.5.3 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.3)。
 Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
-Windows x64 安装版 2.5.2 可在应用内增量更新。首次安装或从 2.5.1 及更早版本升级，请下载完整安装包。
+Windows x64 安装版 2.5.0、2.5.1 和 2.5.2 均可在应用内直接增量更新至 2.5.3，无需逐版升级。首次安装或从 2.4.0 及更早版本升级，请下载完整安装包。
 完整改动请查看[版本说明](docs/releases/v2.5.3.md)。
 
 ## 本地打包
@@ -107,7 +107,7 @@ Windows x64 安装版 2.5.2 可在应用内增量更新。首次安装或从 2.5
 .\tools\build_installer.ps1
 ```
 
-脚本读取项目版本。安装器与 SHA-256 校验文件会输出到 `artifacts/release-v<版本号>/`。
+脚本读取项目版本，将完整安装包、从 2.5.0 起各保留版本的直达补丁和校验文件输出到 `artifacts/release-v<版本号>/`。请保留原始发布文件，按[发布流程](docs/qa/2026-12-16-performance-updates.md#后续发布)核对历史版本的补丁。
 
 ## 音频说明
 

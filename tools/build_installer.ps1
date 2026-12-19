@@ -3,7 +3,10 @@
 param(
     [Parameter(ParameterSetName='Full')]
     [Parameter(ParameterSetName='Patch', Mandatory)]
+    [Parameter(ParameterSetName='All', Mandatory)]
     [string]$Version,
+    [Parameter(ParameterSetName='All', Mandatory)]
+    [switch]$AllPatches,
     [Parameter(ParameterSetName='Patch', Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$PatchFrom,
@@ -46,8 +49,12 @@ function Write-InstallerChecksum([string]$installerPath) {
     Write-Output ('SHA-256: ' + $installerHash)
 }
 
+. (Join-Path $PSScriptRoot 'build_patch.ps1')
+if ($PSCmdlet.ParameterSetName -eq 'All') {
+    New-PrismWavePatches -To $Version
+    return
+}
 if ($PSCmdlet.ParameterSetName -eq 'Patch') {
-    . (Join-Path $PSScriptRoot 'build_patch.ps1')
     New-PrismWavePatch -From $PatchFrom -To $Version -Destination $OutputDir
     return
 }
@@ -65,7 +72,9 @@ if (-not $payloadDir.StartsWith($artifactsRoot + [IO.Path]::DirectorySeparatorCh
     (Split-Path $payloadDir -Leaf) -ne 'payload-win-x64') {
     throw 'Payload path is outside the release artifacts directory.'
 }
-if (Test-Path -LiteralPath $payloadDir) { Remove-Item -LiteralPath $payloadDir -Recurse -Force }
+if (Test-Path -LiteralPath $payloadDir) {
+    throw "Refusing to overwrite a release payload. Use -Version $Version -AllPatches to add missing patches."
+}
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
 dotnet publish $projectPath -c Release -r win-x64 --self-contained true `
@@ -83,3 +92,4 @@ Write-Output 'Compiling the Windows x64 installer...'
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 $installerPath = Join-Path $releaseDir ('PrismWave-Setup-' + $Version + '.exe')
 Write-InstallerChecksum $installerPath
+New-PrismWavePatches -To $Version

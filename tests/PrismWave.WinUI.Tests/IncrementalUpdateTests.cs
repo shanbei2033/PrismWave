@@ -19,6 +19,26 @@ public sealed class IncrementalUpdateTests : IDisposable
         Patch: new UpdatePatch(Root + FileName, _data.Length, Hash));
 
     [Theory]
+    [InlineData("2.5.0", "2.5.3")]
+    [InlineData("2.5.1", "2.10.0")]
+    [InlineData("2.5.2", "4.0.0")]
+    public async Task SkippedReleasesUseOnlyTheDirectPatchForThisInstallation(string current, string target)
+    {
+        if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64) return;
+        var root = $"https://github.com/shanbei2033/PrismWave/releases/download/v{target}/";
+        var assets = new[] { "2.5.0", "2.5.1", "2.5.2" }.Select(source =>
+        {
+            var name = $"PrismWave-Patch-{source}-{target}.exe";
+            return new { name, browser_download_url = root + name, size = _data.Length, digest = "sha256:" + Hash };
+        });
+        var json = JsonSerializer.Serialize(new { tag_name = "v" + target, assets });
+        using var client = new HttpClient(new Handler(_ => new StringContent(json)));
+        var release = await new UpdateService(client, current).CheckForUpdatesAsync();
+        Assert.True(release.HasUpdate);
+        Assert.Equal(root + $"PrismWave-Patch-{current}-{target}.exe", release.Patch?.Url);
+    }
+
+    [Theory]
     [InlineData("valid", true)]
     [InlineData("missingDigest", false)]
     [InlineData("badDigest", false)]

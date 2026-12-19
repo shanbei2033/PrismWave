@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using PrismWave.Avalonia.Controls.Media;
 using PrismWave_WinUI.Infrastructure.Lyrics;
 using PrismWave_WinUI.Models;
 
@@ -22,7 +23,7 @@ public sealed class LyricsManualBrowseChangedEventArgs(bool isManualBrowsing) : 
 /// <summary>
 /// 歌词舞台：Avalonia 自绘（对齐 WinUI LyricsStageControl 的场景行为）。
 /// 复用 Core 的 LyricsSceneController 场景状态机；每行为一个 LyricsLinePresenter 子视觉，
-/// 非活动行通过预渲染模糊位图交叉淡化实现模糊（Avalonia 11.3 无内建 BlurEffect），
+/// 非活动行通过预渲染模糊位图交叉淡化实现模糊，
 /// 模糊度/透明度/缩放随状态机插值平滑衔接。
 /// 帧循环用 TopLevel.RequestAnimationFrame 对齐显示器刷新率。
 /// </summary>
@@ -42,6 +43,14 @@ public sealed class LyricsStage : Panel
 
     public static readonly StyledProperty<bool> InactiveLineBlurEnabledProperty =
         AvaloniaProperty.Register<LyricsStage, bool>(nameof(InactiveLineBlurEnabled), true);
+    public static readonly StyledProperty<bool> SoftEdgesProperty =
+        AvaloniaProperty.Register<LyricsStage, bool>(nameof(SoftEdges));
+
+    public bool SoftEdges
+    {
+        get => GetValue(SoftEdgesProperty);
+        set => SetValue(SoftEdgesProperty, value);
+    }
 
     public bool InactiveLineBlurEnabled
     {
@@ -58,13 +67,17 @@ public sealed class LyricsStage : Panel
             RebuildLayoutCache();
             InvalidateMeasure();
         }
-        if (change.Property == InactiveLineBlurEnabledProperty || change.Property == ActiveLineVerticalOffsetProperty) UpdateVisuals();
+        if (change.Property == SoftEdgesProperty)
+            OpacityMask = SoftEdges ? LyricsEdgeFade.BottomMask : null;
+        if (change.Property == InactiveLineBlurEnabledProperty || change.Property == ActiveLineVerticalOffsetProperty ||
+            change.Property == SoftEdgesProperty) UpdateVisuals();
     }
 
     private const double HorizontalPadding = 28d;
     private const double LineGap = 2d;
     private const double MinimumLineHeight = 52d;
     private const double DragThreshold = 5d;
+    private const double EdgeFadeDistance = 72d;
 
     private static readonly Typeface LineTypeface =
         new("Segoe UI Variable Display,Segoe UI", FontStyle.Normal, FontWeight.Bold);
@@ -81,6 +94,10 @@ public sealed class LyricsStage : Panel
     private bool _isDragging;
     private bool _dragExceededThreshold;
     private bool _frameScheduled;
+    private double _browseProgress;
+    private double _browseFrameAt;
+    private double BrowseTarget => _scene.IsManualBrowsing ? 1 : 0;
+    private bool NeedsFrames => _scene.NeedsFrames || _browseProgress != BrowseTarget;
     private bool _detached;
     private Action<TimeSpan>? _frameCallback;
     private (int Start, int End) _visibleRange;
@@ -100,6 +117,7 @@ public sealed class LyricsStage : Panel
         PointerReleased += OnPointerReleased;
         PointerCaptureLost += OnPointerCaptureLost;
         LayoutUpdated += (_, _) => RebuildLayoutCache();
+        SizeChanged += (_, _) => UpdateVisuals();
         DetachedFromVisualTree += (_, _) =>
         {
             _detached = true;
@@ -125,6 +143,7 @@ public sealed class LyricsStage : Panel
     {
         _lyrics = lyrics ?? Array.Empty<LyricLineModel>();
         _scene.SetLyrics(_lyrics, revision);
+        _browseProgress = 0;
         // 先清缓存，避免渲染帧按旧行数访问新 bounds 数组越界
         DisposeLayoutCache();
         RebuildLayoutCache();
@@ -165,9 +184,11 @@ public sealed class LyricsStage : Panel
         }
 
         EnsureClockStarted();
-        _scene.EndManualBrowse(_clock.Elapsed.TotalSeconds, Bounds.Height);
+        _browseFrameAt = _clock.Elapsed.TotalSeconds;
+        _scene.EndManualBrowse(_browseFrameAt, Bounds.Height);
+        if (!MotionPreferences.AnimationsEnabled) _browseProgress = 0;
         ManualBrowseChanged?.Invoke(this, new LyricsManualBrowseChangedEventArgs(false));
-        EnsureRenderLoop();
+        if (!_frameScheduled && NeedsFrames) EnsureRenderLoop();
         UpdateVisuals();
     }
 
@@ -209,7 +230,9 @@ public sealed class LyricsStage : Panel
         }
 
         var viewportHeight = Math.Max(1, Bounds.Height);
+        var viewport = SoftEdges ? new Rect(-HorizontalPadding, 0, Bounds.Width, viewportHeight) : default;
         var anchor = AnchorOffset;
+        var clarity = _browseProgress * _browseProgress * (3 - 2 * _browseProgress);
         var range = _scene.GetVisibleRange(viewportHeight + anchor * 2);
         range.End = Math.Min(range.End, _presenters.Count);
         for (var index = _visibleRange.Start; index < _visibleRange.End; index++)
@@ -224,7 +247,7 @@ public sealed class LyricsStage : Panel
             var presenter = _presenters[index];
             var bounds = _scene.GetLineBounds(index);
             var centerY = (viewportHeight / 2) - anchor + (bounds.Center - _scene.ScrollOffset);
-            var visual = _scene.GetLineVisualState(index);
+            var visual = _scene.GetPlaybackLineVisualState(index);
             var visibleHalfHeight = (bounds.Height * visual.Scale / 2) + 32;
             if (centerY + visibleHalfHeight < 0 || centerY - visibleHalfHeight > viewportHeight)
             {
@@ -233,15 +256,31 @@ public sealed class LyricsStage : Panel
             }
 
             presenter.IsVisible = true;
+            var opacity = visual.Opacity + (1 - visual.Opacity) * clarity;
             presenter.ApplyState(
                 centerY - (bounds.Height / 2),
                 visual.Scale,
-                visual.Opacity,
+                SoftEdges ? opacity : opacity * EdgeFadeOpacity(centerY, bounds.Height * visual.Scale, viewportHeight),
                 InactiveLineBlurEnabled ? visual.BlurAmount : 0,
                 visual.KaraokeProgress,
                 visual.Activation,
                 SingleLine ? HorizontalScrollOffset(_layoutCache[index].Width, _layoutWidth, visual.Scale,
-                    visual.KaraokeProgress, visual.Activation) : 0);
+                    visual.KaraokeProgress, visual.Activation) : 0,
+                viewport, clarity);
+        }
+    }
+
+    internal static double EdgeFadeOpacity(double centerY, double scaledLineHeight, double viewportHeight)
+    {
+        var halfHeight = Math.Max(0, scaledLineHeight) / 2;
+        var topDistance = centerY + halfHeight;
+        var bottomDistance = viewportHeight - centerY + halfHeight;
+        return Math.Min(SoftEdge(topDistance), SoftEdge(bottomDistance));
+
+        static double SoftEdge(double distance)
+        {
+            var amount = Math.Clamp(distance / EdgeFadeDistance, 0, 1);
+            return amount * amount * (3 - (2 * amount));
         }
     }
 
@@ -332,10 +371,7 @@ public sealed class LyricsStage : Panel
             return;
         }
 
-        _scene.ScrollBy(-delta * 38, Bounds.Height);
-        NotifyManualBrowseInteraction();
-        EnsureRenderLoop();
-        UpdateVisuals();
+        BeginManualBrowse(-delta * 38);
         e.Handled = true;
     }
 
@@ -370,9 +406,7 @@ public sealed class LyricsStage : Panel
 
         if (_dragExceededThreshold)
         {
-            _scene.ScrollBy(_lastPointerPosition.Y - position.Y, Bounds.Height);
-            NotifyManualBrowseInteraction();
-            UpdateVisuals();
+            BeginManualBrowse(_lastPointerPosition.Y - position.Y);
         }
 
         _lastPointerPosition = position;
@@ -413,10 +447,19 @@ public sealed class LyricsStage : Panel
         _dragExceededThreshold = false;
     }
 
-    private void BeginManualBrowse()
+    private void BeginManualBrowse(double? scrollDelta = null)
     {
-        _scene.BeginManualBrowse();
+        if (!_scene.IsManualBrowsing)
+        {
+            EnsureClockStarted();
+            _browseFrameAt = _clock.Elapsed.TotalSeconds;
+        }
+        if (scrollDelta is { } delta) _scene.ScrollBy(delta, Bounds.Height);
+        else _scene.BeginManualBrowse();
+        if (!_scene.IsManualBrowsing) return;
+        if (!MotionPreferences.AnimationsEnabled) _browseProgress = 1;
         NotifyManualBrowseInteraction();
+        if (!_frameScheduled && NeedsFrames) EnsureRenderLoop();
         UpdateVisuals();
     }
 
@@ -426,7 +469,7 @@ public sealed class LyricsStage : Panel
     /// <summary>用 RequestAnimationFrame 驱动帧循环，对齐显示器刷新率（替代 16ms Timer 的 60fps 上限）。</summary>
     private void EnsureRenderLoop()
     {
-        if (_frameScheduled || !_scene.NeedsFrames)
+        if (_frameScheduled || !NeedsFrames)
         {
             UpdateVisuals();
             return;
@@ -458,9 +501,19 @@ public sealed class LyricsStage : Panel
     private void OnAnimationFrame(TimeSpan time)
     {
         _frameScheduled = false;
-        _scene.Advance(_clock.Elapsed.TotalSeconds, Bounds.Height);
+        var now = _clock.Elapsed.TotalSeconds;
+        _scene.Advance(now, Bounds.Height);
+        // Repeated input resets the idle timer, not the fade. Reverse from the last drawn frame.
+        if (_browseProgress != BrowseTarget)
+        {
+            var step = (now - _browseFrameAt) / LyricsSceneController.RapidTransitionSeconds;
+            _browseProgress = MotionPreferences.AnimationsEnabled
+                ? Math.Clamp(_browseProgress + (_scene.IsManualBrowsing ? step : -step), 0, 1)
+                : BrowseTarget;
+            _browseFrameAt = now;
+        }
         UpdateVisuals();
-        if (_scene.NeedsFrames)
+        if (NeedsFrames)
         {
             EnsureRenderLoop();
         }

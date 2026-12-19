@@ -73,8 +73,10 @@ public sealed class SharedCoverLayerRenderingTests
             var expectedCenter = new Point(52 + 598 * CoverBitmapMotionProgress(.33) + 19 * arc,
                 622 - 272 * CoverBitmapMotionProgress(.33) - 24 * arc);
             var edge = Pixel(edgeOn, (int)Math.Round(expectedCenter.X) + 2, (int)Math.Round(expectedCenter.Y));
-            Assert.True(edge.Red is > 20 and < 180 && edge.Green is > 20 and < 180 && edge.Blue is > 20 and < 180,
-                $"Expected a visible dark edge at {expectedCenter}, got {edge}.");
+            var edgeMaximum = Math.Max(edge.Red, Math.Max(edge.Green, edge.Blue));
+            var edgeMinimum = Math.Min(edge.Red, Math.Min(edge.Green, edge.Blue));
+            Assert.True(edgeMaximum is > 120 and < 255 && edgeMaximum - edgeMinimum > 80,
+                $"Expected a shaded edge that carries the cover's color at {expectedCenter}, got {edge}.");
 
             var backProgress = participant.Advance(.5, 0, 1, .6);
             Render(window);

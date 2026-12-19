@@ -148,6 +148,7 @@ internal static class FullPlayColorField
                 light /= 1 + Math.Max(0, luminance - .45f) * 1.65f;
                 color = Vector3.Lerp(shadow, color, light) + new Vector3(.052f * crest * crest);
                 color *= 1 - .26f * lyricShade * lyricBand;
+                color = BoostChroma(color);
                 var offset = (y * width + x) * 4;
                 values[offset] = (Half)color.X;
                 values[offset + 1] = (Half)color.Y;
@@ -210,6 +211,18 @@ internal static class FullPlayColorField
     {
         var t = Math.Clamp(value, 0, 1);
         return t * t * (3 - 2 * t);
+    }
+
+    // Counteract the gray cast from the water's shadow and lyric shading while
+    // keeping the cover-derived hue and luminance. This is a few scalar ops per
+    // already-low-resolution field pixel, not an image pass.
+    internal static Vector3 BoostChroma(Vector3 color)
+    {
+        var luminance = Vector3.Dot(color, new Vector3(.213f, .715f, .072f));
+        var chroma = color - new Vector3(luminance);
+        return chroma.LengthSquared() < .0004f
+            ? color
+            : new Vector3(luminance) + chroma * 1.16f;
     }
 
     private static double CoverScale(FullPlayBackdropArtwork? artwork, Rect bounds) => artwork is null ? 1 :

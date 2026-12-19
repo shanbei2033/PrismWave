@@ -193,6 +193,33 @@ public sealed class CoverThicknessRenderingTests
     }
 
     [AvaloniaFact]
+    public async Task SideWallContinuesArtworkColorAndReceivesDirectionalLight()
+    {
+        using var bitmap = CreateArtwork();
+        using var surface = await CreateFlightSurfaceAsync(bitmap);
+        using var frame = CaptureAtAngle(surface, 90, "cover-thickness-color-lit-edge.png");
+
+        var middleY = Math.Clamp((int)Math.Round(surface.Layer.Current!.Value.Center.Y), 0, frame.Height - 1);
+        var sidePixels = Enumerable.Range(0, frame.Width)
+            .Select(x => frame.GetPixel(x, middleY))
+            .Where(IsSideCore)
+            .ToArray();
+
+        Assert.True(sidePixels.Length >= 6,
+            $"The edge-on wall should expose its color across the card depth; found {sidePixels.Length} pixels.");
+        var meanRed = sidePixels.Average(pixel => pixel.Red);
+        var meanGreen = sidePixels.Average(pixel => pixel.Green);
+        var meanBlue = sidePixels.Average(pixel => pixel.Blue);
+        Assert.True(meanGreen > meanRed * 1.4 && meanGreen > meanBlue * 1.15,
+            $"The side should extend the cover's green edge color, got RGB({meanRed:0},{meanGreen:0},{meanBlue:0}).");
+
+        var luminance = sidePixels.Select(pixel =>
+            .2126 * pixel.Red + .7152 * pixel.Green + .0722 * pixel.Blue);
+        Assert.True(luminance.Max() - luminance.Min() >= 24,
+            "The colored side should show a clear lit rim and a darker core across its depth.");
+    }
+
+    [AvaloniaFact]
     public async Task RoundedSideClosesAtAllFourCornersAndArtworkOrientationSurvivesFaceBackSwitches()
     {
         using var bitmap = CreateSplitArtwork();
@@ -661,21 +688,22 @@ public sealed class CoverThicknessRenderingTests
     private static SideMetrics InspectSideFrame(SKBitmap frame, SharedCoverLayer.Pose pose, int degrees)
     {
         var sideCore = new bool[frame.Width * frame.Height];
+        var silhouette = FindForegroundBounds(frame);
+        var sideOnLeft = Math.Sin(pose.Angle) * Math.Cos(pose.Angle) > 0;
+        var sideRegionMinX = sideOnLeft ? silhouette.MinX : Math.Max(silhouette.MinX, silhouette.MaxX - 22);
+        var sideRegionMaxX = sideOnLeft ? Math.Min(silhouette.MaxX, silhouette.MinX + 22) : silhouette.MaxX;
         var coreCount = 0;
-        var coreMinX = frame.Width;
         var coreMinY = frame.Height;
-        var coreMaxX = -1;
         var coreMaxY = -1;
         var coreXSum = 0L;
 
         for (var y = 0; y < frame.Height; y++)
         for (var x = 0; x < frame.Width; x++)
         {
+            if (x < sideRegionMinX || x > sideRegionMaxX) continue;
             if (!IsSideCore(frame.GetPixel(x, y))) continue;
             sideCore[y * frame.Width + x] = true;
             coreCount++;
-            coreMinX = Math.Min(coreMinX, x);
-            coreMaxX = Math.Max(coreMaxX, x);
             coreMinY = Math.Min(coreMinY, y);
             coreMaxY = Math.Max(coreMaxY, y);
             coreXSum += x;
@@ -685,11 +713,8 @@ public sealed class CoverThicknessRenderingTests
             $"At {degrees}°, expected a substantial Skia-rendered side wall; found {coreCount} side-tone pixels.");
         Assert.True(coreMaxY - coreMinY + 1 >= pose.Side * .7,
             $"At {degrees}°, the side wall should continue along the rounded cover edge.");
-        Assert.True(coreMaxX - coreMinX + 1 <= 22,
-            $"At {degrees}°, the side wall should stay a narrow physical slab, got {coreMaxX - coreMinX + 1}px across its perspective-projected height.");
 
         AssertNoProjectionOutsideSide(frame, sideCore);
-        var silhouette = FindForegroundBounds(frame);
         AssertOneConnectedSilhouette(frame, silhouette);
 
         var middleY = Math.Clamp((int)Math.Round(pose.Center.Y), 0, frame.Height - 1);
@@ -712,8 +737,14 @@ public sealed class CoverThicknessRenderingTests
         var centerSidePixels = 0;
         for (var x = 0; x < frame.Width; x++)
             if (sideCore[middleY * frame.Width + x]) centerSidePixels++;
-        Assert.True(centerSidePixels >= Math.Max(2, minimumExtension - 1),
+        var minimumSolidCore = degrees == 90 ? 8 : Math.Max(2, minimumExtension - 1);
+        Assert.True(centerSidePixels >= minimumSolidCore,
             $"At {degrees}°, the center scanline should contain a visible slab, got {centerSidePixels} solid side pixels.");
+        var centerSideXs = Enumerable.Range(0, frame.Width)
+            .Where(x => sideCore[middleY * frame.Width + x])
+            .ToArray();
+        Assert.True(centerSideXs[^1] - centerSideXs[0] + 1 <= 22,
+            $"At {degrees}°, the center scanline side wall should stay a narrow physical slab, got {centerSideXs[^1] - centerSideXs[0] + 1}px.");
 
         var centerWidth = foregroundRun.Width;
         if (degrees != 90)
@@ -858,15 +889,31 @@ public sealed class CoverThicknessRenderingTests
         pixel.Red < 250 || pixel.Green < 250 || pixel.Blue < 250;
 
     private static bool IsArtwork(SKColor pixel) =>
-        pixel.Green > 120 &&
-        pixel.Green > pixel.Red * 1.55 &&
-        pixel.Green > pixel.Blue * 1.25;
+        Math.Abs(pixel.Red - ArtworkColor.Red) <= 4 &&
+        Math.Abs(pixel.Green - ArtworkColor.Green) <= 4 &&
+        Math.Abs(pixel.Blue - ArtworkColor.Blue) <= 4;
 
     private static bool IsSideCore(SKColor pixel)
     {
         var minimum = Math.Min(pixel.Red, Math.Min(pixel.Green, pixel.Blue));
         var maximum = Math.Max(pixel.Red, Math.Max(pixel.Green, pixel.Blue));
-        return minimum > 20 && maximum < 175 && maximum - minimum <= 36;
+        if (minimum > 20 && maximum < 175 && maximum - minimum <= 36)
+            return true;
+
+        if (pixel.Green > 60 && pixel.Green < 250 &&
+            pixel.Green > pixel.Red * 1.35 && pixel.Green > pixel.Blue * 1.15 &&
+            (Math.Abs(pixel.Red - ArtworkColor.Red) +
+             Math.Abs(pixel.Green - ArtworkColor.Green) +
+             Math.Abs(pixel.Blue - ArtworkColor.Blue) > 20))
+            return true;
+
+        var tintedRedSide = pixel.Red > 64 && pixel.Red > pixel.Green * 1.6 &&
+                            pixel.Red > pixel.Blue * 1.6 &&
+                            (pixel.Red < 245 || pixel.Green > 0 || pixel.Blue > 0);
+        var tintedBlueSide = pixel.Blue > 64 && pixel.Blue > pixel.Red * 1.6 &&
+                             pixel.Blue > pixel.Green * 1.3 &&
+                             (pixel.Blue < 245 || pixel.Red > 0 || pixel.Green > 0);
+        return tintedRedSide || tintedBlueSide;
     }
 
     private static bool IsNeutralProjectionTone(SKColor pixel)

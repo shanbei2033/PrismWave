@@ -249,6 +249,15 @@ public sealed class LyricsSceneController
 
     public LyricsLineVisualState GetLineVisualState(int index)
     {
+        var visual = GetPlaybackLineVisualState(index);
+        return _isManualBrowsing && index >= 0 && index < _lines.Count
+            ? visual with { Opacity = 1 }
+            : visual;
+    }
+
+    // Keep playback transitions independent of the renderer's manual browsing fade.
+    public LyricsLineVisualState GetPlaybackLineVisualState(int index)
+    {
         if (index < 0 || index >= _lines.Count)
         {
             return default;
@@ -335,7 +344,7 @@ public sealed class LyricsSceneController
         EnsureTransitionBuffer();
         for (var index = 0; index < _lines.Count; index++)
         {
-            _transitionStarts[index] = GetLineVisualState(index);
+            _transitionStarts[index] = GetPlaybackLineVisualState(index);
         }
 
         if (previousIndex >= 0)
@@ -437,7 +446,7 @@ public sealed class LyricsSceneController
         var isNear = distance <= 1;
         return new LyricsLineVisualState(
             InactiveFontScale * (isNear ? 0.98 : 0.97),
-            _isManualBrowsing ? 1 : isNear ? 0.66 : 0.36,
+            isNear ? 0.66 : 0.36,
             isNear ? 1 : 1.9,
             0,
             0);

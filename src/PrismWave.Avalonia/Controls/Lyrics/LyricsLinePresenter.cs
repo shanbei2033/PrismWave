@@ -9,7 +9,7 @@ namespace PrismWave.Avalonia.Controls.Lyrics;
 /// <summary>
 /// 单行歌词渲染器：持有该行的 base/highlight FormattedText，绘制当前行内容与卡拉OK揭示。
 /// 由 LyricsStage 持有为子视觉并逐帧定位。
-/// 非活动行只绘制缓存的双轴高斯模糊位图，换行时与清晰文字交叉淡化。
+/// 非活动行在换行和手动浏览时，在缓存的高斯模糊位图与清晰文字之间交叉淡化。
 /// IsHitTestVisible 恒为 false，指针交互统一由 LyricsStage 处理。
 /// </summary>
 public sealed class LyricsLinePresenter : Control
@@ -20,12 +20,17 @@ public sealed class LyricsLinePresenter : Control
 
     /// <summary>模糊位图外扩边距（≥3σ≈6），避免高斯尾部被位图边缘截断发暗。</summary>
     private const int BlurPadding = 8;
+    private const int EdgePadding = 18;
+    private const double EdgeSigma = 5.5;
 
     private FormattedText? _baseText;
     private FormattedText? _highlightText;
     private Func<FormattedText>? _highlightFactory;
     private readonly MatrixTransform _transform = new();
     private WriteableBitmap? _blurredBitmap;
+    private WriteableBitmap? _edgeBitmap;
+    private Rect _edgeViewport;
+    private double _inkOpacity = 1;
     private double _blurMix;
     private double _karaokeProgress;
     private double _activation;
@@ -103,7 +108,9 @@ public sealed class LyricsLinePresenter : Control
         double blurAmount,
         double karaokeProgress,
         double activation,
-        double horizontalOffset = 0)
+        double horizontalOffset = 0,
+        Rect viewport = default,
+        double browseClarity = 0)
     {
         // Avalonia Matrix 为行向量约定（p' = p*M1*M2，M1 先作用），关于锚点 (0, LineHeight/2) 缩放：
         // T(0,-a) × S × T(0,+a)，再并上位移。顺序写反会把内容拉向原点。
@@ -112,13 +119,13 @@ public sealed class LyricsLinePresenter : Control
             * Matrix.CreateScale(scale, scale)
             * Matrix.CreateTranslation(0, anchorY + top);
         if (_transform.Matrix != matrix) _transform.Matrix = matrix;
-        if (Opacity != opacity) Opacity = opacity;
         var previousBlur = _blurMix;
         var contentChanged = false;
-        _blurMix = Math.Clamp(blurAmount / MaxBlurAmount, 0, 1);
+        // Fade near and distant rows together without changing the viewport's edge blur.
+        _blurMix = Math.Clamp(blurAmount / MaxBlurAmount, 0, 1) * (1 - browseClarity);
         if (_blurMix > 0.02 && _blurredBitmap is null && _baseText is not null)
         {
-            BuildBlurredBitmap();
+            _blurredBitmap = BuildBlurredBitmap(_baseText, BlurSigma, BlurPadding);
             contentChanged = true;
         }
 
@@ -127,7 +134,28 @@ public sealed class LyricsLinePresenter : Control
         contentChanged |= _horizontalOffset != horizontalOffset;
         _horizontalOffset = horizontalOffset;
         _activation = activation;
+        var local = EdgeViewport(viewport);
+        // Skia also applies inherited opacity to the mask. Apply row opacity to ink only.
+        var inkOpacity = local.Width > 0 ? opacity : 1;
+        var visualOpacity = local.Width > 0 ? 1 : opacity;
+        if (Opacity != visualOpacity) Opacity = visualOpacity;
+        contentChanged |= _edgeViewport != local || _inkOpacity != inkOpacity;
+        _edgeViewport = local;
+        _inkOpacity = inkOpacity;
         if (contentChanged) InvalidateVisual();
+    }
+
+    private Rect EdgeViewport(Rect viewport)
+    {
+        // Map the fixed stage back into the existing presenter's local coordinates.
+        // Only the mask moves here; RenderTransform remains the sole owner of line placement.
+        if (viewport.Width <= 0 || _baseText is not { } text) return default;
+        var bounds = viewport.TransformToAABB(_transform.Matrix.Invert());
+        var ink = new Rect(-_horizontalOffset, 0, text.Width, LineHeight).Inflate(EdgePadding);
+        var mask = LyricsEdgeFade.MaskBounds(bounds, ink, _horizontalOffset);
+        if (mask.Width <= 0) return default;
+        _edgeBitmap ??= BuildBlurredBitmap(text, EdgeSigma, EdgePadding);
+        return mask;
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -143,6 +171,24 @@ public sealed class LyricsLinePresenter : Control
             return;
         }
 
+        if (_edgeViewport.Width > 0 && _edgeBitmap is { } edge)
+        {
+            var ink = new Rect(-EdgePadding - _horizontalOffset, -EdgePadding,
+                edge.PixelSize.Width, edge.PixelSize.Height);
+            using var clip = context.PushClip(ink.Intersect(_edgeViewport));
+            using (context.PushOpacityMask(LyricsEdgeFade.BlurMask, _edgeViewport))
+            using (context.PushOpacity(_inkOpacity))
+                context.DrawImage(edge, ink);
+            using (context.PushOpacityMask(LyricsEdgeFade.NormalMask, _edgeViewport))
+            using (context.PushOpacity(_inkOpacity))
+                DrawLine(context);
+            return;
+        }
+        DrawLine(context);
+    }
+
+    private void DrawLine(DrawingContext context)
+    {
         using var horizontal = context.PushTransform(Matrix.CreateTranslation(-_horizontalOffset, 0));
         if (_blurMix <= 0.02)
         {
@@ -218,32 +264,29 @@ public sealed class LyricsLinePresenter : Control
 
     /// <summary>
     /// 对齐 WinUI 版的模糊结构：文本离屏渲染 → 拷出 premultiplied BGRA →
-    /// Skia 原生双轴高斯模糊（σ=1.9 DIP）→ 写回 WriteableBitmap。
+    /// Skia 原生双轴高斯模糊 → 写回 WriteableBitmap。
     /// </summary>
-    private void BuildBlurredBitmap()
+    private WriteableBitmap BuildBlurredBitmap(FormattedText text, double sigma, int padding)
     {
-        ReleaseBlurredBitmap();
-        if (_baseText is null)
-        {
-            return;
-        }
-
         // 位图 96 DPI、1px=1DIP：与 FormattedText 的 DIP 布局同空间，blit 1:1 对位
-        var width = Math.Max(1, (int)Math.Ceiling(_baseText.Width)) + BlurPadding * 2;
-        var height = Math.Max(1, (int)Math.Ceiling(LineHeight)) + BlurPadding * 2;
+        var width = Math.Max(1, (int)Math.Ceiling(text.Width)) + padding * 2;
+        var height = Math.Max(1, (int)Math.Ceiling(LineHeight)) + padding * 2;
         using var source = new RenderTargetBitmap(new PixelSize(width, height));
         using (var context = source.CreateDrawingContext())
         {
-            context.DrawText(_baseText, new Point(BlurPadding, BlurPadding));
+            context.DrawText(text, new Point(padding, padding));
         }
 
-        _blurredBitmap = LyricsBitmapBlur.Create(source, BlurSigma);
+        return LyricsBitmapBlur.Create(source, sigma);
     }
 
     private void ReleaseBlurredBitmap()
     {
         _blurredBitmap?.Dispose();
         _blurredBitmap = null;
+        _edgeBitmap?.Dispose();
+        _edgeBitmap = null;
+        _edgeViewport = default;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

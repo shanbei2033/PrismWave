@@ -10,6 +10,16 @@
     <Style Selector="Slider.filledProgress">
       <Setter Property="Background" Value="#40FFFFFF" />
     </Style>
+    <!-- Keep FullPlay transport surfaces translucent over the artwork; state feedback stays visible. -->
+    <Style Selector="Button.flat /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#18FFFFFF" />
+    </Style>
+    <Style Selector="Button.flat:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#28FFFFFF" />
+    </Style>
     <Style Selector="Button.fullPlayBack /template/ media|RoundedSurface#ButtonSurface">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -37,6 +47,23 @@
     </Style>
     <Style Selector="Button.lyricTool:pressed /template/ media|RoundedSurface#ButtonSurface">
       <Setter Property="Background" Value="#18FFFFFF" />
+    </Style>
+    <Style Selector="Button.flat:focus-visible /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Button.transportPlay /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#E6FFFFFF" />
+    </Style>
+    <Style Selector="Button.transportPlay:pointerover /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#F2FFFFFF" />
+    </Style>
+    <Style Selector="Button.transportPlay:pressed /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#CCD8D8E1" />
+    </Style>
+    <Style Selector="Button.transportPlay:focus-visible /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
     </Style>
   </UserControl.Styles>
   <Grid Background="{StaticResource PrismSurfaceElevatedBrush}">
@@ -119,7 +146,7 @@
 
       <!-- 右列：歌词舞台 -->
       <Grid Grid.Column="1">
-        <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="True"
+        <lyrics:LyricsStage x:Name="LyricsStageHost" InactiveLineBlurEnabled="True" SoftEdges="True"
                             SingleLine="True" LyricFontSize="48" ActiveLineVerticalOffset="56"
                             LyricInvoked="LyricsStage_LyricInvoked"
                             ManualBrowseChanged="LyricsStage_ManualBrowseChanged" />

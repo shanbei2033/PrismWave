@@ -65,7 +65,7 @@ internal static class FullPlayArtworkProcessor
             if (counts[bin] == 0) continue;
             var rgb = swatches[bin] / counts[bin];
             new SKColor((byte)rgb.X, (byte)rgb.Y, (byte)rgb.Z).ToHsl(out var h, out var s, out var l);
-            var saturation = s < 8 || l is < 4 or > 96 ? 0 : Math.Min(s * 1.25f, 88);
+            var saturation = s < 8 || l is < 4 or > 96 ? 0 : Math.Min(s * 1.42f, 92);
             var color = SKColor.FromHsl(h, saturation, Math.Clamp(16 + l * .7f, 18, 65));
             swatches[bin] = new Vector3(color.Red, color.Green, color.Blue);
         }

@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.2-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.3-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -14,9 +14,15 @@ PrismWave is a cross-platform music player built with **Avalonia 11 + Skia on .N
 It features real local library management, online recommendations, an immersive full-screen lyrics stage, DSD playback support,
 and a shared UI-agnostic core (`PrismWave.Core`) reused across UI frameworks.
 
-## What's new in 2.5.2
+## What's new in 2.5.3
 
 All development now takes place on [`main`](https://github.com/shanbei2033/PrismWave/tree/main). The [`v1.1.2` tag](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) preserves the legacy WinUI 3 history.
+
+- Full-screen lyrics blur and fade at the top, bottom and right edges. Long lines also fade on the left as they scroll out of view, keeping the first word clear at the start.
+- Scroll or drag to bring the lyrics into focus. Click a line to jump to it, or wait four seconds to return to the current line.
+- FullPlay now uses richer background colors and translucent playback controls. Cover art extends across the side edges during the flip animation.
+
+### What's new in 2.5.2
 
 - Improved the FullPlay album-cover turn animation, removed transition and hover shadows, added a continuous rounded physical side edge, and preserved smooth reversal and relayout landing.
 - Softened the shared play and pause icon edges in the playback bar and FullPlay.
@@ -92,12 +98,12 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## Latest release: v2.5.2 (Avalonia edition)
+## Latest release: v2.5.3 (Avalonia edition)
 
-Download the Windows x64 installer from the [v2.5.2 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.2).
+Download the Windows x64 installer from the [v2.5.3 release page](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.3).
 It includes the .NET 10 runtime and audio components, and retains the 1.x installer identity for upgrades.
-Windows x64 users on 2.5.1 can update in the app. For a new installation or an upgrade from 2.5.0 or earlier, use the full installer.
-See the [release notes](docs/releases/v2.5.2.md) for the full list of changes.
+Windows x64 users on 2.5.2 can update in the app. For a new installation or an upgrade from 2.5.1 or earlier, use the full installer.
+See the [release notes](docs/releases/v2.5.3.md) for the full list of changes.
 
 ## Building the installer locally
 

@@ -116,11 +116,13 @@ public sealed class PlaybackPolishTests
                 var point = Position(button, window, .5);
                 window.MouseMove(point);
                 Render(window);
-                Assert.Equal(Colors.White, Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background).Color);
+                Assert.Equal(player == full ? Color.Parse("#F2FFFFFF") : Colors.White,
+                    Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background).Color);
                 Assert.Equal(Color.Parse("#202027"), Assert.IsAssignableFrom<ISolidColorBrush>(glyph.Foreground).Color);
                 window.MouseDown(point, MouseButton.Left);
                 Render(window);
-                Assert.Equal(Color.Parse("#D8D8E1"), Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background).Color);
+                Assert.Equal(Color.Parse(player == full ? "#CCD8D8E1" : "#D8D8E1"),
+                    Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background).Color);
                 Assert.Equal(Color.Parse("#202027"), Assert.IsAssignableFrom<ISolidColorBrush>(glyph.Foreground).Color);
                 var wasPlaying = playback.IsPlaying;
                 window.MouseUp(point, MouseButton.Left);

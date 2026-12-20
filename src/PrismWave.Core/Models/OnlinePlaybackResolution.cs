@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using PrismWave_WinUI.Infrastructure.Audio;
 
 namespace PrismWave_WinUI.Models;
 
@@ -156,6 +157,24 @@ public sealed class OnlinePlaybackExclusions
 
 public static class OnlinePlaybackTrack
 {
+    // Resolved streams belong to the current playback session. Keep the stable
+    // descriptor so future plays use the current account, cache and quality.
+    public static TrackModel ForStorage(TrackModel track)
+    {
+        var sensitive = track.PlaybackHeaders?.Keys.Any(PlaybackHeaderLogSanitizer.IsSensitive) == true;
+        var resolved = track.IsRemote && !string.IsNullOrWhiteSpace(track.OnlineCandidateKey)
+            && track.Path?.StartsWith("online://", StringComparison.OrdinalIgnoreCase) == true;
+        if (!sensitive && !resolved) return track;
+
+        return track with
+        {
+            PlaybackUrl = null,
+            PlaybackHeaders = null,
+            OnlineCandidateKey = null,
+            BackupSourceName = null
+        };
+    }
+
     public static TrackModel ApplyResolution(
         TrackModel track,
         OnlinePlaybackResolution resolution)

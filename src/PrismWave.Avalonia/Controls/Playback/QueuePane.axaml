@@ -141,7 +141,7 @@
           <Grid ColumnDefinitions="24,44,*" ColumnSpacing="9" Margin="8,6">
             <TextBlock Text="&#xE700;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16"
                        VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource PrismAccentSoftBrush}" />
-            <media:StableCoverImage x:Name="QueueGhostCover" Grid.Column="1" Width="44" Height="44" Stretch="UniformToFill" CornerRadius="6" />
+            <media:StableCoverImage x:Name="QueueGhostCover" Grid.Column="1" Width="44" Height="44" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="128" />
             <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
               <TextBlock x:Name="QueueGhostTitle" Foreground="{StaticResource PrismTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
               <TextBlock x:Name="QueueGhostArtist" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />

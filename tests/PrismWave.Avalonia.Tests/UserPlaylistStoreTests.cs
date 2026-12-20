@@ -37,6 +37,36 @@ public sealed class UserPlaylistStoreTests
     }
 
     [Fact]
+    public async Task PlaylistDoesNotPersistOrReuseAccountPlaybackSessions()
+    {
+        using var directory = new TemporaryDirectory();
+        var track = Track("test:1", "online://test/1") with
+        {
+            IsRemote = true,
+            PlaybackHeaders = new Dictionary<string, string> { ["cOoKie"] = "session=private-value" },
+            PlaybackUrl = "https://example.test/song?signature=temporary-value"
+        };
+        var store = new UserPlaylistStore(directory.PlaylistsPath);
+        var item = await store.CreateAsync("favorites", track);
+        await store.AddAsync(item.Id, track with { Id = "test:2", Path = "online://test/2",
+            PlaybackHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer private-value" } });
+        var saved = await File.ReadAllTextAsync(directory.PlaylistsPath);
+        Assert.DoesNotContain("private-value", saved);
+        Assert.DoesNotContain("temporary-value", saved);
+        Assert.NotNull(track.PlaybackHeaders);
+        Assert.All(store.Playlists[0].Tracks, song => Assert.Equal(song.Path, song.PlaybackSource));
+
+        var legacy = new UserPlaylist("old", "original", [track]);
+        await directory.WriteAsync(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { legacy }));
+        var reopened = new UserPlaylistStore(directory.PlaylistsPath);
+        var restored = Assert.Single(Assert.Single(reopened.Playlists).Tracks);
+        Assert.Null(restored.PlaybackHeaders);
+        Assert.Equal(track.Path, restored.PlaybackSource);
+        await reopened.RenameAsync("old", "renamed");
+        Assert.DoesNotContain("private-value", await File.ReadAllTextAsync(directory.PlaylistsPath));
+    }
+
+    [Fact]
     public async Task CreateAddRemoveAndReloadPreservePlaylistsAndTrackMetadata()
     {
         using var directory = new TemporaryDirectory();

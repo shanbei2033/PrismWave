@@ -53,8 +53,12 @@ public sealed class MpvPlaybackEngineHost : IDisposable
 
     public event EventHandler<PlaybackLoadEventArgs>? PlaybackStarted;
     public event EventHandler<PlaybackFailedEventArgs>? PlaybackFailed;
-    public event EventHandler? PlaybackEnded;
+    public event EventHandler<PlaybackLoadEventArgs>? PlaybackEnded;
     public event EventHandler? StateChanged;
+
+    internal bool MatchesPreference(string modeId, string outputDevice) =>
+        string.Equals(AudioOutputPolicy.NormalizeModeId(modeId), PreferredModeId, StringComparison.Ordinal)
+        && string.Equals(NormalizeDevice(outputDevice), OutputDevice, StringComparison.OrdinalIgnoreCase);
 
     public bool ResetPreference(
         string modeId,
@@ -63,18 +67,14 @@ public sealed class MpvPlaybackEngineHost : IDisposable
     {
         ThrowIfDisposed();
         var normalizedMode = AudioOutputPolicy.NormalizeModeId(modeId);
-        var normalizedDevice = NormalizeDevice(outputDevice);
         var preferredRoute = AudioOutputPolicy.BuildFallbackChain(normalizedMode)[0];
-        if (!forceRestart
-            && string.Equals(normalizedMode, PreferredModeId, StringComparison.Ordinal)
-            && string.Equals(normalizedDevice, OutputDevice, StringComparison.OrdinalIgnoreCase)
-            && ActiveRoute == preferredRoute)
+        if (!forceRestart && MatchesPreference(modeId, outputDevice) && ActiveRoute == preferredRoute)
         {
             return false;
         }
 
         _failover.Reset(normalizedMode);
-        OutputDevice = normalizedDevice;
+        OutputDevice = NormalizeDevice(outputDevice);
         ReplaceEngine(forceRestart ? "session boundary" : "preference changed");
         return true;
     }
@@ -139,7 +139,14 @@ public sealed class MpvPlaybackEngineHost : IDisposable
         Detach(retired);
         RetireEngine(retired, alreadyDetached: true);
         Generation++;
-        _engine = CreateAvailableEngine();
+        try { _engine = CreateAvailableEngine(); }
+        catch (Exception exception)
+        {
+            // Leave the host uninitialized. Load reports initialization failures
+            // to the player, including when a device disappears during a switch.
+            StartupLog.Write($"mpv host replacement unavailable: {exception.Message}");
+            return;
+        }
         Attach(_engine);
         StartupLog.Write(
             $"mpv host replaced: generation={Generation}, preferred={PreferredModeId}, active={ActiveRoute}, device={OutputDevice}, reason={reason}");
@@ -223,7 +230,7 @@ public sealed class MpvPlaybackEngineHost : IDisposable
         }
     }
 
-    private void Engine_PlaybackEnded(object? sender, EventArgs args)
+    private void Engine_PlaybackEnded(object? sender, PlaybackLoadEventArgs args)
     {
         if (ReferenceEquals(sender, _engine))
         {

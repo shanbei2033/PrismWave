@@ -243,6 +243,71 @@ public sealed class LibraryServiceTests
     }
 
     [Fact]
+    public async Task RescanUsesEditsMadeWhileReadingMetadata()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var local = CreateTrack(Path.Combine(library.Root, "song.wav"));
+        var hidden = CreateTrack(Path.Combine(library.Root, "hidden.wav"));
+        var online = CreateTrack("online://test/new") with { IsRemote = true };
+        var settings = CreateSettings([library.Root]);
+        var pending = new TaskCompletionSource<LibraryScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = CreateService(settings, new FakeScanner((_, _, _) => pending.Task));
+        var scan = service.RescanAsync();
+        await service.ToggleFavoriteAsync(local);
+        await service.RemoveTrackAsync(hidden, deleteSourceFile: false);
+        await service.AddOnlineTrackAsync(online);
+        await settings.SaveAsync(settings.Current with { SearchHistory = ["recent"] });
+        pending.SetResult(Success([library.Root], [local, hidden]));
+        await scan;
+
+        Assert.Equal("recent", Assert.Single(settings.Current.SearchHistory));
+        Assert.Equal(local.Path, Assert.Single(service.Favorites).Path);
+        Assert.DoesNotContain(service.Tracks, t => t.Path == hidden.Path);
+        Assert.True(service.IsOnlineTrackInLibrary(online.Path));
+    }
+
+    [Fact]
+    public async Task PartialScanPreservesUnavailableFavoritesAndOrderAcrossReopen()
+    {
+        using var library = new TemporaryMusicLibrary();
+        using var other = new TemporaryMusicLibrary();
+        var a = CreateTrack(Path.Combine(library.Root, "a.wav"));
+        var b = CreateTrack(Path.Combine(other.Root, "b.wav"));
+        var c = CreateTrack(Path.Combine(library.Root, "c.wav"));
+        var settings = CreateSettings([library.Root, other.Root], [a.Path, b.Path, c.Path]);
+        var scanner = new FakeScanner((folders, _, _) => Task.FromResult(Success(folders, [a, b, c])));
+        var service = CreateService(settings, scanner);
+        await service.InitializeAsync();
+        await service.PersistFavoriteOrderAsync([c, b, a]);
+        scanner.Enqueue((_, _, _) => Task.FromResult(new LibraryScanResult([a, c],
+            [new(library.Root, true, null), new(other.Root, false, "offline")], ["offline"], null)));
+        await service.RescanAsync();
+        Assert.Equal(new[] { c.Path, a.Path }, service.Favorites.Select(t => t.Path));
+        await service.PersistTrackOrderAsync([c, a]);
+        var reopened = CreateService(settings, scanner);
+        await reopened.InitializeAsync();
+        Assert.Equal(new[] { c.Path, b.Path, a.Path }, reopened.Favorites.Select(t => t.Path));
+        Assert.Equal(new[] { c.Path, b.Path, a.Path }, reopened.Tracks.Select(t => t.Path));
+    }
+
+    [Fact]
+    public async Task CanceledScanDiscardsResultsEvenIfScannerReturnsNormally()
+    {
+        using var library = new TemporaryMusicLibrary();
+        using var cancellation = new CancellationTokenSource();
+        var settings = CreateSettings([library.Root]);
+        var service = CreateService(settings, new FakeScanner((folders, _, _) =>
+        {
+            cancellation.Cancel();
+            return Task.FromResult(Success(folders, [CreateTrack("late.wav")]));
+        }));
+        await service.RescanAsync(cancellation.Token);
+        Assert.Empty(service.Tracks);
+        Assert.Equal(0, settings.SaveCount);
+        Assert.Equal(LibraryScanPhase.Idle, service.ScanProgress.Phase);
+    }
+
+    [Fact]
     public async Task SuccessfulScan_RebuildsAlbumsArtistsAndFavorites()
     {
         using var library = new TemporaryMusicLibrary();
@@ -328,6 +393,82 @@ public sealed class LibraryServiceTests
         await service.AddOnlineTrackAsync(track);
         Assert.True(Assert.Single(service.Tracks).IsFavorite);
         Assert.Single(service.Favorites);
+    }
+
+    [Fact]
+    public async Task SavingResolvedTrackKeepsDescriptorInsteadOfTemporaryPlaybackSource()
+    {
+        var settings = CreateSettings();
+        var service = CreateService(settings, new FakeScanner());
+        var track = CreateTrack("online://test/song") with { IsRemote = true, Provider = "test" };
+        var resolved = OnlinePlaybackTrack.ApplyResolution(track,
+            new OnlinePlaybackResolution("https://example.test/temporary", "test", "song"));
+        await service.ToggleFavoriteAsync(resolved);
+        Assert.Null(Assert.Single(settings.Current.OnlineLibraryTracks!).PlaybackUrl);
+        Assert.Equal(track.Path, Assert.Single(service.Tracks).PlaybackSource);
+        Assert.NotNull(resolved.PlaybackUrl);
+    }
+
+    [Fact]
+    public async Task MixedLibraryPreservesOnlineFavoritesAndInterleavedOrder()
+    {
+        using var library = new TemporaryMusicLibrary();
+        var local = CreateTrack(Path.Combine(library.Root, "song.wav"));
+        var online = CreateTrack("online://test/remote") with { IsRemote = true };
+        var settings = CreateSettings([library.Root]);
+        var scanner = new FakeScanner((folders, _, _) => Task.FromResult(Success(folders, [local])));
+        var service = CreateService(settings, scanner);
+        await service.InitializeAsync();
+        await service.ToggleFavoriteAsync(online);
+        await service.ToggleFavoriteAsync(local);
+        Assert.Equal(2, service.Favorites.Count);
+        await service.PersistFavoriteOrderAsync([online, local]);
+        await service.PersistTrackOrderAsync([online, local]);
+        var reopened = CreateService(settings, scanner);
+        await reopened.InitializeAsync();
+        Assert.Equal(new[] { online.Path, local.Path }, reopened.Tracks.Select(t => t.Path));
+        Assert.Equal(new[] { online.Path, local.Path }, reopened.Favorites.Select(t => t.Path));
+        await reopened.ToggleFavoriteAsync(online);
+        Assert.Equal(local.Path, Assert.Single(reopened.Favorites).Path);
+        Assert.DoesNotContain(online.Path, settings.Current.FavoriteOrderPaths);
+        await reopened.RemoveTrackAsync(online, false);
+        Assert.DoesNotContain(online.Path, settings.Current.TrackOrderPaths);
+    }
+
+    [Fact]
+    public async Task LegacyEntriesWithoutIdsOrPathsCanBeEditedAndRemovedIndependently()
+    {
+        var settings = CreateSettings();
+        var a = new OnlineLibraryTrackEntry("test", "", "", "A", "Artist", "Album", "03:00", null, null, 180, false);
+        await settings.SaveAsync(settings.Current with { OnlineLibraryTracks = [a, a with { Title = "B" }] });
+        var service = CreateService(settings, new FakeScanner());
+        await service.InitializeAsync();
+        var first = service.Tracks.Single(t => t.Title == "A");
+        await service.ToggleFavoriteAsync(first);
+        Assert.Equal(2, settings.Current.OnlineLibraryTracks!.Count);
+        await service.RemoveTrackAsync(service.Tracks.Single(t => t.Title == "B"), false);
+        var reopened = CreateService(settings, new FakeScanner());
+        await reopened.InitializeAsync();
+        Assert.Equal(first.Path, Assert.Single(reopened.Tracks).Path);
+        Assert.Single(reopened.Favorites);
+    }
+
+    [Fact]
+    public async Task ColdStartWithUnavailableFoldersStillLoadsOnlineLibraryInSavedOrder()
+    {
+        var settings = CreateSettings(["offline"]);
+        var service = CreateService(settings, new FakeScanner());
+        var first = CreateTrack("online://test/a") with { IsRemote = true };
+        var second = CreateTrack("online://test/b") with { IsRemote = true };
+        await service.ToggleFavoriteAsync(first);
+        await service.AddOnlineTrackAsync(second);
+        await service.PersistTrackOrderAsync([second, first]);
+        var reopened = CreateService(settings, new FakeScanner((_, _, _) =>
+            Task.FromResult(new LibraryScanResult([], [new("offline", false, "offline")], ["offline"], "offline"))));
+        await reopened.InitializeAsync();
+        Assert.Equal("offline", reopened.Error);
+        Assert.Equal(new[] { second.Path, first.Path }, reopened.Tracks.Select(t => t.Path));
+        Assert.Equal(first.Path, Assert.Single(reopened.Favorites).Path);
     }
 
     [Fact]

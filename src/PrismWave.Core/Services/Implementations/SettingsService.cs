@@ -142,15 +142,58 @@ public sealed class SettingsService : ISettingsService
 
         try
         {
-            return JsonSerializer.Deserialize<SettingsSnapshot>(File.ReadAllText(_settingsPath), JsonOptions)
+            var loaded = JsonSerializer.Deserialize<SettingsSnapshot>(File.ReadAllText(_settingsPath), JsonOptions)
                 ?? throw new JsonException("The settings file contains no settings snapshot.");
+            var repaired = RepairIncompleteSettings(loaded);
+            if (repaired != loaded) BackupOriginal();
+            return repaired;
         }
         catch (JsonException)
         {
             // Keep the original bytes recoverable before startup replaces corrupt settings with defaults.
-            File.Copy(_settingsPath, _settingsPath + $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.{Guid.NewGuid():N}");
+            BackupOriginal();
             return null;
         }
+    }
+
+    private void BackupOriginal() =>
+        File.Copy(_settingsPath, _settingsPath + $".corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.{Guid.NewGuid():N}");
+
+    private static SettingsSnapshot RepairIncompleteSettings(SettingsSnapshot loaded)
+    {
+        // A syntactically valid file can still contain null constructor arguments.
+        // Preserve the rest of the user's data instead of migrating from scratch.
+        static IReadOnlyList<string> Clean(IReadOnlyList<string>? values) =>
+            values is null ? [] : values.Any(string.IsNullOrWhiteSpace)
+                ? values.Where(v => !string.IsNullOrWhiteSpace(v)).ToArray() : values;
+
+        var cache = loaded.OnlineCacheDirectory ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(cache))
+        {
+            try { _ = Path.GetFullPath(cache.Trim()); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                cache = string.Empty;
+            }
+        }
+        var online = loaded.OnlineLibraryTracks;
+        if (online?.Any(t => t is null) == true) online = online.Where(t => t is not null).ToArray();
+        return loaded with
+        {
+            Language = string.IsNullOrWhiteSpace(loaded.Language) ? "zh-CN" : loaded.Language,
+            AudioOutputDevice = string.IsNullOrWhiteSpace(loaded.AudioOutputDevice) ? "auto" : loaded.AudioOutputDevice,
+            LibraryFolders = Clean(loaded.LibraryFolders),
+            FavoritePaths = Clean(loaded.FavoritePaths),
+            FavoriteOrderPaths = Clean(loaded.FavoriteOrderPaths),
+            TrackOrderPaths = Clean(loaded.TrackOrderPaths),
+            HiddenTrackPaths = Clean(loaded.HiddenTrackPaths),
+            SearchHistory = Clean(loaded.SearchHistory),
+            OnlineCacheDirectory = cache,
+            OnlineLibraryTracks = online,
+            Migration = loaded.Migration?.Values is null
+                ? new("", false, 0, DateTimeOffset.MinValue, new Dictionary<string, object?>())
+                : loaded.Migration
+        };
     }
 
     internal static SettingsSnapshot CreateFromMigration(FlutterPreferencesMigrationResult migration)

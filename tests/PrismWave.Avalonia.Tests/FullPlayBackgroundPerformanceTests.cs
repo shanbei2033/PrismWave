@@ -78,13 +78,35 @@ public sealed class FullPlayBackgroundPerformanceTests(Xunit.Abstractions.ITestO
             Assert.Empty(callbacks);
             MotionPreferences.AnimationsEnabled = true;
             await Until(window, () => backdrop.PendingFrameCount == 0);
-            // 120 Hz timestamps must each request work. A fixed 30 Hz throttle would
-            // skip these callbacks even after the preceding worker has finished.
+            // Steady-state ambient flow paces to VSync-aligned ~30 Hz intervals instead of
+            // invalidating the entire FullPlay window at 120-180 Hz for sub-1-bit color deltas.
+            var steadyBefore = backdrop.FramesBuilt;
             for (var i = 0; i < 8; i++)
             {
                 Assert.Single(callbacks);
-                var before = backdrop.FramesBuilt;
                 callbacks.Dequeue()(TimeSpan.FromSeconds(i / 120d));
+                await Until(window, () => backdrop.PendingFrameCount == 0);
+                Assert.Single(callbacks);
+            }
+            Assert.Equal(2, backdrop.FramesBuilt - steadyBefore);
+            Assert.False(backdrop.LastFrameBuiltOnUiThread);
+
+            // Cover crossfades must still run unthrottled at full 120 Hz display refresh rate.
+            var secondPath = Path.Combine(folder, "cover2.png");
+            using (var cover2 = new SKBitmap(64, 64))
+            {
+                cover2.Erase(SKColors.CornflowerBlue);
+                using var data = cover2.Encode(SKEncodedImageFormat.Png, 100);
+                using var file = File.Create(secondPath);
+                data.SaveTo(file);
+            }
+            backdrop.SourcePath = secondPath;
+            await Until(window, () => backdrop.HasCachedFrame && backdrop.PendingFrameCount == 0);
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.Single(callbacks);
+                var before = backdrop.FramesBuilt;
+                callbacks.Dequeue()(TimeSpan.FromSeconds((8 + i) / 120d));
                 await Until(window, () => backdrop.FramesBuilt > before && backdrop.PendingFrameCount == 0);
                 Assert.False(backdrop.LastFrameBuiltOnUiThread);
                 Assert.Single(callbacks);

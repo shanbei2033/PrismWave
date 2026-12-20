@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.3-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.5.4-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -13,9 +13,14 @@
 PrismWave 是一款基于 **Avalonia 11 + Skia 和 .NET 10** 的跨平台音乐播放器，当前面向 Windows。
 支持真实本地曲库管理、在线推荐、沉浸式全屏歌词舞台、DSD HiFi 播放；服务层抽离为 UI 无关的 `PrismWave.Core`，可跨 UI 框架复用。
 
-## 2.5.3 更新
+## 2.5.4 更新
 
 后续开发只在 [`main`](https://github.com/shanbei2033/PrismWave/tree/main) 上进行。旧版 WinUI 3 的历史可通过 [`v1.1.2`](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) 查看。
+
+- **feat**：全屏播放页与 HITS 电台流光背景改用 GPU SkSL 原生着色，配合硬件圆角裁剪、全屏稳态遮挡剔除与 30 Hz 稳态流光节拍，大幅降低播放时 CPU 占用；重做浮动播放栏展开/收起及变形动画，毛玻璃与阴影全程连贯无跳变。
+- **fix**：修复歌单敏感请求头过滤、曲库扫描并发覆盖、设备切换打断缓冲、重复曲目队列同步、在线音频缓存校验及本地/在线收藏混排等稳定性问题。
+
+### 2.5.3 更新回顾
 
 - 全屏播放页的歌词在上、下和右侧边缘平滑模糊淡出。长句向左滚动时，移出画面的文字也会渐隐，静止时保留完整的行首。
 - 滚动或拖动浏览歌词时，各行文字变清晰。点击歌词即可跳转，停止操作 4 秒后自动回到当前播放行。
@@ -92,12 +97,12 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## 最新正式版 v2.5.3（Avalonia 版）
+## 最新正式版 v2.5.4（Avalonia 版）
 
-下载请前往 [v2.5.3 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.3)。
+下载请前往 [v2.5.4 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.5.4)。
 Windows x64 安装器内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
-Windows x64 安装版 2.5.0、2.5.1 和 2.5.2 均可在应用内直接增量更新至 2.5.3，无需逐版升级。首次安装或从 2.4.0 及更早版本升级，请下载完整安装包。
-完整改动请查看[版本说明](docs/releases/v2.5.3.md)。
+Windows x64 安装版 2.5.0、2.5.1、2.5.2 和 2.5.3 均可在应用内直接增量更新至 2.5.4，无需逐版升级。首次安装或从 2.4.0 及更早版本升级，请下载完整安装包。
+完整改动请查看[版本说明](docs/releases/v2.5.4.md)。
 
 ## 本地打包
 

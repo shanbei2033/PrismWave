@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Avalonia;
@@ -48,6 +49,33 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
     private bool _expanding;
 
     internal bool Active => _small is not null;
+
+    private static int _warmedUp;
+
+    internal static void WarmUp()
+    {
+        if (Interlocked.Exchange(ref _warmedUp, 1) != 0) return;
+        try
+        {
+            var sampleInfo = new SKImageInfo(8, 8, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var sampleSurface = SKSurface.Create(sampleInfo);
+            if (sampleSurface is null) return;
+            sampleSurface.Canvas.Clear(new SKColor(180, 90, 60));
+            using var sampleImage = sampleSurface.Snapshot();
+            if (sampleImage is null) return;
+            using var pair = ArtworkPair.CreateFromImage(sampleImage);
+            using var renderSurface = SKSurface.Create(new SKImageInfo(64, 64, SKColorType.Bgra8888, SKAlphaType.Premul));
+            if (renderSurface is null) return;
+            var pose = new Pose(new Point(32, 32), 64, 8, 0, .5, 1.1, default, 0, 0);
+            _ = CoverFlightMotion.Hermite(0, 1, 0, .6, .5);
+            _ = CoverFlightMotion.Hermite(default, new Point(10, 10), default, .6, .5);
+            ArtworkPair.RenderSample(renderSurface.Canvas, pair, pose);
+        }
+        catch
+        {
+            // Warmup is best-effort and must never affect startup.
+        }
+    }
 
     public SharedCoverLayer()
     {
@@ -300,7 +328,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
         private int _references = 1;
         private int _ownerDisposed;
         private readonly SKImage _front;
-        private readonly SKImage _back;
         private readonly SKShader _frontShader;
         private readonly SKShader _backShader;
         private readonly SKImage _leftEdge;
@@ -310,7 +337,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
 
         private ArtworkPair(
             SKImage front,
-            SKImage back,
             SKShader frontShader,
             SKShader backShader,
             SKImage leftEdge,
@@ -319,7 +345,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             SKShader rightEdgeShader)
         {
             _front = front;
-            _back = back;
             _frontShader = frontShader;
             _backShader = backShader;
             _leftEdge = leftEdge;
@@ -332,15 +357,32 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
         {
             var size = source.PixelSize;
             var info = new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            var bytes = new byte[info.BytesSize];
-            var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-            try { source.CopyPixels(new PixelRect(size), handle.AddrOfPinnedObject(), bytes.Length, info.RowBytes); }
-            finally { handle.Free(); }
+            var byteCount = info.BytesSize;
+            var bytes = ArrayPool<byte>.Shared.Rent(byteCount);
+            SKImage? original = null;
+            try
+            {
+                var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                try
+                {
+                    var address = handle.AddrOfPinnedObject();
+                    source.CopyPixels(new PixelRect(size), address, byteCount, info.RowBytes);
+                    original = SKImage.FromPixelCopy(info, address, info.RowBytes)
+                        ?? throw new InvalidOperationException("Could not copy cover pixels for the transition.");
+                }
+                finally { handle.Free(); }
+            }
+            finally { ArrayPool<byte>.Shared.Return(bytes); }
 
-            using var original = SKImage.FromPixelCopy(info, bytes)
-                ?? throw new InvalidOperationException("Could not copy cover pixels for the transition.");
+            using var ownedOriginal = original;
+            return CreateFromImage(ownedOriginal);
+        }
+
+        internal static ArtworkPair CreateFromImage(SKImage ownedOriginal)
+        {
+            var width = ownedOriginal.Width;
+            var height = ownedOriginal.Height;
             SKImage? front = null;
-            SKImage? back = null;
             SKImage? leftEdge = null;
             SKImage? rightEdge = null;
             SKShader? frontShader = null;
@@ -349,48 +391,39 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             SKShader? rightEdgeShader = null;
             try
             {
+                var side = (int)CoverFlightMotion.ArtworkSide;
                 using var frontSurface = SKSurface.Create(new SKImageInfo(
-                    (int)CoverFlightMotion.ArtworkSide, (int)CoverFlightMotion.ArtworkSide,
-                    SKColorType.Bgra8888, SKAlphaType.Premul))
+                    side, side, SKColorType.Bgra8888, SKAlphaType.Premul))
                     ?? throw new InvalidOperationException("Could not create the cover transition surface.");
-                var sourceSide = Math.Min(size.Width, size.Height);
+                var sourceSide = Math.Min(width, height);
                 var sourceRect = new SKRect(
-                    (size.Width - sourceSide) / 2f,
-                    (size.Height - sourceSide) / 2f,
-                    (size.Width + sourceSide) / 2f,
-                    (size.Height + sourceSide) / 2f);
-                var face = new SKRect(0, 0, (float)CoverFlightMotion.ArtworkSide, (float)CoverFlightMotion.ArtworkSide);
+                    (width - sourceSide) / 2f,
+                    (height - sourceSide) / 2f,
+                    (width + sourceSide) / 2f,
+                    (height + sourceSide) / 2f);
+                var face = new SKRect(0, 0, side, side);
                 using var imagePaint = new SKPaint { FilterQuality = SKFilterQuality.Medium, IsAntialias = true };
                 frontSurface.Canvas.Clear(SKColors.Transparent);
-                frontSurface.Canvas.DrawImage(original, sourceRect, face, imagePaint);
+                frontSurface.Canvas.DrawImage(ownedOriginal, sourceRect, face, imagePaint);
+                (leftEdge, rightEdge) = CreateEdgeExtensions(frontSurface, side);
                 front = frontSurface.Snapshot()
                     ?? throw new InvalidOperationException("Could not snapshot the cover front.");
 
-                using var backSurface = SKSurface.Create(new SKImageInfo(
-                    (int)CoverFlightMotion.ArtworkSide, (int)CoverFlightMotion.ArtworkSide,
-                    SKColorType.Bgra8888, SKAlphaType.Premul))
-                    ?? throw new InvalidOperationException("Could not create the cover back surface.");
-                backSurface.Canvas.Clear(SKColors.Transparent);
-                backSurface.Canvas.Translate((float)CoverFlightMotion.ArtworkSide, 0);
-                backSurface.Canvas.Scale(-1, 1);
-                backSurface.Canvas.DrawImage(front, face, face, imagePaint);
-                back = backSurface.Snapshot()
-                    ?? throw new InvalidOperationException("Could not snapshot the cover back.");
-                leftEdge = CreateEdgeExtension(front, rightEdge: false);
-                rightEdge = CreateEdgeExtension(front, rightEdge: true);
                 frontShader = SKShader.CreateImage(front, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp)
                     ?? throw new InvalidOperationException("Could not create the cover front shader.");
-                backShader = SKShader.CreateImage(back, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp)
+                // Mirror the front face through the shader matrix instead of rasterizing a second 420x420 surface.
+                backShader = SKShader.CreateImage(
+                    front, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp,
+                    SKMatrix.CreateScaleTranslation(-1, 1, side, 0))
                     ?? throw new InvalidOperationException("Could not create the cover back shader.");
                 leftEdgeShader = SKShader.CreateImage(leftEdge, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp)
                     ?? throw new InvalidOperationException("Could not create the left cover edge shader.");
                 rightEdgeShader = SKShader.CreateImage(rightEdge, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp)
                     ?? throw new InvalidOperationException("Could not create the right cover edge shader.");
                 var pair = new ArtworkPair(
-                    front, back, frontShader, backShader,
+                    front, frontShader, backShader,
                     leftEdge, rightEdge, leftEdgeShader, rightEdgeShader);
                 front = null;
-                back = null;
                 leftEdge = null;
                 rightEdge = null;
                 frontShader = null;
@@ -402,7 +435,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             finally
             {
                 front?.Dispose();
-                back?.Dispose();
                 leftEdge?.Dispose();
                 rightEdge?.Dispose();
                 frontShader?.Dispose();
@@ -412,47 +444,70 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             }
         }
 
-        private static SKImage CreateEdgeExtension(SKImage artwork, bool rightEdge)
+        private static (SKImage Left, SKImage Right) CreateEdgeExtensions(SKSurface frontSurface, int side)
         {
             const int depth = (int)CoverFlightMotion.CardThickness;
-            var side = (int)CoverFlightMotion.ArtworkSide;
-            using var source = SKBitmap.FromImage(artwork);
-            using var extension = new SKBitmap(new SKImageInfo(
-                depth, side, SKColorType.Bgra8888, SKAlphaType.Premul));
-            var edgeX = rightEdge ? source.Width - 1 : 0;
-            var step = rightEdge ? -1 : 1;
-
-            for (var y = 0; y < side; y++)
+            using var pixmap = frontSurface.PeekPixels()
+                ?? throw new InvalidOperationException("Could not peek cover transition pixels.");
+            var pixelSpan = pixmap.GetPixelSpan<uint>();
+            var stride = pixmap.RowBytes / sizeof(uint);
+            var pixelCount = depth * side;
+            var leftPixels = ArrayPool<uint>.Shared.Rent(pixelCount);
+            var rightPixels = ArrayPool<uint>.Shared.Rent(pixelCount);
+            try
             {
-                var color = ResolveEdgeColor(source, edgeX, step, y);
-                for (var across = 0; across < depth; across++)
-                    extension.SetPixel(across, y, color);
-            }
+                var leftSpan = leftPixels.AsSpan(0, pixelCount);
+                var rightSpan = rightPixels.AsSpan(0, pixelCount);
+                for (var y = 0; y < side; y++)
+                {
+                    var row = pixelSpan.Slice(y * stride, side);
+                    leftSpan.Slice(y * depth, depth).Fill(ResolveEdgePixel(row, 0, 1));
+                    rightSpan.Slice(y * depth, depth).Fill(ResolveEdgePixel(row, side - 1, -1));
+                }
 
-            return SKImage.FromBitmap(extension)
-                ?? throw new InvalidOperationException("Could not snapshot a cover edge extension.");
+                var edgeInfo = new SKImageInfo(depth, side, SKColorType.Bgra8888, SKAlphaType.Premul);
+                var left = SKImage.FromPixelCopy(edgeInfo, MemoryMarshal.AsBytes(leftSpan))
+                    ?? throw new InvalidOperationException("Could not snapshot the left cover edge extension.");
+                try
+                {
+                    var right = SKImage.FromPixelCopy(edgeInfo, MemoryMarshal.AsBytes(rightSpan))
+                        ?? throw new InvalidOperationException("Could not snapshot the right cover edge extension.");
+                    return (left, right);
+                }
+                catch
+                {
+                    left.Dispose();
+                    throw;
+                }
+            }
+            finally
+            {
+                ArrayPool<uint>.Shared.Return(leftPixels);
+                ArrayPool<uint>.Shared.Return(rightPixels);
+            }
         }
 
-        private static SKColor ResolveEdgeColor(SKBitmap source, int edgeX, int step, int y)
+        private static uint ResolveEdgePixel(ReadOnlySpan<uint> row, int edgeX, int step)
         {
             // Pull the visible cover color inward only when the outer artwork pixel
             // is transparent; otherwise the physical edge stays tied to that border.
-            for (var distance = 0; distance < source.Width; distance++)
+            for (var distance = 0; distance < row.Length; distance++)
             {
-                var color = source.GetPixel(Math.Clamp(edgeX + step * distance, 0, source.Width - 1), y);
-                if (color.Alpha == 0) continue;
-                if (color.Alpha == 255) return color;
+                var pixel = row[Math.Clamp(edgeX + step * distance, 0, row.Length - 1)];
+                var alpha = (byte)(pixel >> 24);
+                if (alpha == 0) continue;
+                if (alpha == 255) return pixel;
 
-                const byte fallback = 72;
-                var alpha = color.Alpha / 255d;
-                return new SKColor(
-                    (byte)Math.Round(color.Red * alpha + fallback * (1 - alpha)),
-                    (byte)Math.Round(color.Green * alpha + fallback * (1 - alpha)),
-                    (byte)Math.Round(color.Blue * alpha + fallback * (1 - alpha)));
+                // Source pixels are BGRA8888 premultiplied, so RGB already equals channel * (alpha / 255).
+                var fallbackContribution = 72d * (255 - alpha) / 255d;
+                var blue = (byte)Math.Clamp((int)Math.Round((byte)pixel + fallbackContribution), 0, 255);
+                var green = (byte)Math.Clamp((int)Math.Round((byte)(pixel >> 8) + fallbackContribution), 0, 255);
+                var red = (byte)Math.Clamp((int)Math.Round((byte)(pixel >> 16) + fallbackContribution), 0, 255);
+                return 0xFF000000u | ((uint)red << 16) | ((uint)green << 8) | blue;
             }
 
-            // An entirely transparent row still needs a visible, neutral card core.
-            return new SKColor(72, 76, 88);
+            // An entirely transparent row still needs a visible, neutral card core (RGB 72, 76, 88).
+            return 0xFF000000u | (72u << 16) | (76u << 8) | 88u;
         }
 
         internal ICustomDrawOperation CreateOperation(Pose pose)
@@ -489,7 +544,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             _leftEdgeShader.Dispose();
             _rightEdgeShader.Dispose();
             _front.Dispose();
-            _back.Dispose();
             _leftEdge.Dispose();
             _rightEdge.Dispose();
         }
@@ -499,14 +553,58 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             if (Interlocked.Exchange(ref _ownerDisposed, 1) == 0) Release();
         }
 
+        internal static void RenderSample(SKCanvas canvas, ArtworkPair artwork, Pose pose) =>
+            CoverFlightOperation.RenderToCanvas(canvas, artwork, pose, 255);
+
         private sealed class CoverFlightOperation(Rect bounds, ArtworkPair artwork, Pose pose) : ICustomDrawOperation
         {
             private const int Subdivisions = 10;
             private const int SideRows = 64;
             private const int SideDepthSteps = 4;
+            private const int CornerSteps = 16;
             private static readonly SKPoint[] TextureCoordinates = CreateTextureCoordinates();
+            private static readonly SKPoint[] SideTextureCoordinates = CreateSideTextureCoordinates();
             private static readonly ushort[] TriangleIndices = CreateTriangleIndices();
             private static readonly ushort[] SideTriangleIndices = CreateSideTriangleIndices();
+            private static readonly (double Cos, double Sin)[] TopRightArc = CreateArcTable(-Math.PI / 2, 0);
+            private static readonly (double Cos, double Sin)[] BottomRightArc = CreateArcTable(0, Math.PI / 2);
+            private static readonly (double Cos, double Sin)[] BottomLeftArc = CreateArcTable(Math.PI / 2, Math.PI);
+            private static readonly (double Cos, double Sin)[] TopLeftArc = CreateArcTable(Math.PI, Math.PI * 1.5);
+            private static readonly (double Cos, double Sin)[] TopLeftReverseArc = CreateArcTable(-Math.PI / 2, -Math.PI);
+            private static readonly (double Cos, double Sin)[] BottomLeftReverseArc = CreateArcTable(Math.PI, Math.PI / 2);
+
+            [ThreadStatic] private static SKPoint[]? s_facePositions;
+            [ThreadStatic] private static SKPoint[]? s_sidePositions;
+            [ThreadStatic] private static (double X, double Y)[]? s_sideContour;
+
+            private static (double Cos, double Sin)[] CreateArcTable(double start, double end)
+            {
+                var table = new (double, double)[CornerSteps];
+                for (var i = 0; i < CornerSteps; i++)
+                {
+                    var theta = start + (end - start) * (i + 1) / CornerSteps;
+                    table[i] = (Math.Cos(theta), Math.Sin(theta));
+                }
+                return table;
+            }
+
+            private static SKPoint[] CreateSideTextureCoordinates()
+            {
+                var rows = SideRows + 1;
+                var columns = SideDepthSteps + 1;
+                var coordinates = new SKPoint[rows * columns];
+                var side = (float)CoverFlightMotion.ArtworkSide;
+                var depth = (float)CoverFlightMotion.CardThickness;
+                for (var row = 0; row < rows; row++)
+                for (var column = 0; column < columns; column++)
+                {
+                    var across = (float)column / SideDepthSteps;
+                    coordinates[row * columns + column] = new SKPoint(
+                        across * (depth - 1),
+                        row * (side - 1f) / SideRows);
+                }
+                return coordinates;
+            }
 
             private bool _disposed;
             public Rect Bounds { get; } = bounds;
@@ -525,9 +623,13 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
                 if (context.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature feature)
                     return;
                 using var lease = feature.Lease();
-                var canvas = lease.SkCanvas;
                 var opacity = (byte)Math.Round(Math.Clamp(lease.CurrentOpacity, 0, 1) * 255);
                 if (opacity == 0) return;
+                RenderToCanvas(lease.SkCanvas, artwork, pose, opacity);
+            }
+
+            internal static void RenderToCanvas(SKCanvas canvas, ArtworkPair artwork, Pose pose, byte opacity)
+            {
                 using var save = new SKAutoCanvasRestore(canvas);
                 var side = (float)CoverFlightMotion.ArtworkSide;
                 var half = side / 2;
@@ -619,31 +721,26 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             {
                 var rows = SideRows + 1;
                 var columns = SideDepthSteps + 1;
-                var positions = new SKPoint[rows * columns];
-                var textureCoordinates = new SKPoint[positions.Length];
-                var indices = SideTriangleIndices;
-                var side = (float)CoverFlightMotion.ArtworkSide;
-                var depth = (float)CoverFlightMotion.CardThickness;
+                var positions = s_sidePositions ??= new SKPoint[rows * columns];
 
                 for (var row = 0; row < rows; row++)
-                for (var column = 0; column < columns; column++)
                 {
-                    var index = row * columns + column;
                     var y = -half + 2 * half * row / SideRows;
                     var contourX = GetSideContourX(y, half, radius, x);
-                    var across = (float)column / SideDepthSteps;
-                    var z = frontZ + (backZ - frontZ) * across;
-                    var point = CoverFlightMotion.ProjectPoint(contourX, y, z, angle, focal);
-                    positions[index] = new SKPoint(
-                        (float)(CoverFlightMotion.LayerCenter + point.X),
-                        (float)(CoverFlightMotion.LayerCenter + point.Y));
-                    textureCoordinates[index] = new SKPoint(
-                        across * (depth - 1),
-                        row * (side - 1f) / SideRows);
+                    for (var column = 0; column < columns; column++)
+                    {
+                        var index = row * columns + column;
+                        var across = (float)column / SideDepthSteps;
+                        var z = frontZ + (backZ - frontZ) * across;
+                        var point = CoverFlightMotion.ProjectPoint(contourX, y, z, angle, focal);
+                        positions[index] = new SKPoint(
+                            (float)(CoverFlightMotion.LayerCenter + point.X),
+                            (float)(CoverFlightMotion.LayerCenter + point.Y));
+                    }
                 }
 
                 return SKVertices.CreateCopy(
-                    SKVertexMode.Triangles, positions, textureCoordinates, null, indices);
+                    SKVertexMode.Triangles, positions, SideTextureCoordinates, null, SideTriangleIndices);
             }
 
             private static float GetSideContourX(float y, float half, float radius, float edgeX)
@@ -685,31 +782,28 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             private static SKPath CreateProjectedSidePath(
                 double angle, float x, float frontZ, float backZ, float half, float radius, float focal)
             {
-                const int cornerSteps = 16;
-                var contour = new List<(double X, double Y)>(cornerSteps * 2 + 4);
+                var contour = s_sideContour ??= new (double X, double Y)[CornerSteps * 2 + 2];
+                var count = 0;
 
-                void AddArc(double centerX, double centerY, double start, double end)
+                void AddArc(double centerX, double centerY, (double Cos, double Sin)[] table)
                 {
-                    for (var i = 1; i <= cornerSteps; i++)
-                    {
-                        var theta = start + (end - start) * i / cornerSteps;
-                        contour.Add((centerX + radius * Math.Cos(theta), centerY + radius * Math.Sin(theta)));
-                    }
+                    for (var i = 0; i < table.Length; i++)
+                        contour[count++] = (centerX + radius * table[i].Cos, centerY + radius * table[i].Sin);
                 }
 
                 if (x > 0)
                 {
-                    contour.Add((half - radius, -half));
-                    AddArc(half - radius, -half + radius, -Math.PI / 2, 0);
-                    contour.Add((half, half - radius));
-                    AddArc(half - radius, half - radius, 0, Math.PI / 2);
+                    contour[count++] = (half - radius, -half);
+                    AddArc(half - radius, -half + radius, TopRightArc);
+                    contour[count++] = (half, half - radius);
+                    AddArc(half - radius, half - radius, BottomRightArc);
                 }
                 else
                 {
-                    contour.Add((-half + radius, -half));
-                    AddArc(-half + radius, -half + radius, -Math.PI / 2, -Math.PI);
-                    contour.Add((-half, half - radius));
-                    AddArc(-half + radius, half - radius, Math.PI, Math.PI / 2);
+                    contour[count++] = (-half + radius, -half);
+                    AddArc(-half + radius, -half + radius, TopLeftReverseArc);
+                    contour[count++] = (-half, half - radius);
+                    AddArc(-half + radius, half - radius, BottomLeftReverseArc);
                 }
 
                 SKPoint Project((double X, double Y) point, float z)
@@ -722,9 +816,9 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
 
                 var path = new SKPath();
                 path.MoveTo(Project(contour[0], frontZ));
-                for (var i = 1; i < contour.Count; i++)
+                for (var i = 1; i < count; i++)
                     path.LineTo(Project(contour[i], frontZ));
-                for (var i = contour.Count - 1; i >= 0; i--)
+                for (var i = count - 1; i >= 0; i--)
                     path.LineTo(Project(contour[i], backZ));
                 path.Close();
                 return path;
@@ -742,7 +836,7 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
                 var radius = (float)Math.Clamp(pose.Radius, 0, half);
                 var facePath = CreateProjectedFacePath(angle, z, focal, half, radius);
                 var side = (float)CoverFlightMotion.ArtworkSide;
-                var positions = new SKPoint[(Subdivisions + 1) * (Subdivisions + 1)];
+                var positions = s_facePositions ??= new SKPoint[(Subdivisions + 1) * (Subdivisions + 1)];
                 for (var row = 0; row <= Subdivisions; row++)
                 for (var column = 0; column <= Subdivisions; column++)
                 {
@@ -811,7 +905,6 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
             private static SKPath CreateProjectedFacePath(double angle, double z, float focal, float half, float radius)
             {
                 var path = new SKPath();
-                var steps = 16;
                 SKPoint Project(double x, double y)
                 {
                     var point = CoverFlightMotion.ProjectPoint(x, y, z, angle, focal);
@@ -820,24 +913,21 @@ public sealed class SharedCoverLayer : Control, IRevealParticipant
                         (float)(CoverFlightMotion.LayerCenter + point.Y));
                 }
 
-                void Arc(double centerX, double centerY, double start, double end)
+                void Arc(double centerX, double centerY, (double Cos, double Sin)[] table)
                 {
-                    for (var i = 1; i <= steps; i++)
-                    {
-                        var angle = start + (end - start) * i / steps;
-                        path.LineTo(Project(centerX + radius * Math.Cos(angle), centerY + radius * Math.Sin(angle)));
-                    }
+                    for (var i = 0; i < table.Length; i++)
+                        path.LineTo(Project(centerX + radius * table[i].Cos, centerY + radius * table[i].Sin));
                 }
 
                 path.MoveTo(Project(-half + radius, -half));
                 path.LineTo(Project(half - radius, -half));
-                Arc(half - radius, -half + radius, -Math.PI / 2, 0);
+                Arc(half - radius, -half + radius, TopRightArc);
                 path.LineTo(Project(half, half - radius));
-                Arc(half - radius, half - radius, 0, Math.PI / 2);
+                Arc(half - radius, half - radius, BottomRightArc);
                 path.LineTo(Project(-half + radius, half));
-                Arc(-half + radius, half - radius, Math.PI / 2, Math.PI);
+                Arc(-half + radius, half - radius, BottomLeftArc);
                 path.LineTo(Project(-half, -half + radius));
-                Arc(-half + radius, -half + radius, Math.PI, Math.PI * 1.5);
+                Arc(-half + radius, -half + radius, TopLeftArc);
                 path.Close();
                 return path;
             }

@@ -30,6 +30,33 @@ public sealed class SettingsServiceConcurrencyTests
     }
 
     [Fact]
+    public async Task PartialSettingsRetainValidPreferencesAndRecoverMissingCollectionsOnce()
+    {
+        using var directory = new TestSupport.TemporaryMusicLibrary();
+        var path = Path.Combine(directory.Root, "settings.json");
+        const string original = """
+            {"language":"en-US","libraryFolders":null,"favoritePaths":["song.wav",null],
+             "onlineLibraryTracks":[null],"onlineCacheDirectory":"bad\u0000path","migration":{}}
+            """;
+        await File.WriteAllTextAsync(path, original);
+        var service = new SettingsService(new FlutterPreferencesMigrationService(), path);
+        Assert.Equal("en-US", service.Current.Language);
+        Assert.Equal("song.wav", Assert.Single(service.Current.FavoritePaths));
+        Assert.Empty(service.Current.LibraryFolders);
+        Assert.Empty(service.Current.TrackOrderPaths);
+        Assert.Empty(service.Current.FavoriteOrderPaths);
+        Assert.Empty(service.Current.HiddenTrackPaths);
+        Assert.Empty(service.Current.SearchHistory);
+        Assert.Empty(service.Current.Migration.Values);
+        Assert.Empty(service.Current.OnlineLibraryTracks!);
+        Assert.Empty(service.Current.OnlineCacheDirectory);
+        var reopened = new SettingsService(new FlutterPreferencesMigrationService(), path);
+        Assert.Equal("song.wav", Assert.Single(reopened.Current.FavoritePaths));
+        var backup = Assert.Single(Directory.GetFiles(directory.Root, "settings.json.corrupt.*"));
+        Assert.Equal(original, await File.ReadAllTextAsync(backup));
+    }
+
+    [Fact]
     public async Task ConcurrentSaves_PersistNewestCompleteSnapshot()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"PrismWave.SettingsTests.{Guid.NewGuid():N}");

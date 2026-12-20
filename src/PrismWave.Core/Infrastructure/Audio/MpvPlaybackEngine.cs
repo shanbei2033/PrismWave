@@ -72,8 +72,12 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         SetOption("audio-display", "no");
         SetOption("video", "no");
         SetOption("force-window", "no");
-        SetOption("msg-level", "all=v");
+        // Audio-only playback: avoid video-sized default demuxer buffers (150+50 MiB) and verbose log formatting.
+        SetOption("msg-level", "all=warn");
         SetOption("cache-secs", "12");
+        SetOption("demuxer-max-bytes", "24MiB");
+        SetOption("demuxer-max-back-bytes", "8MiB");
+        SetOption("ad-lavc-threads", "2");
         SetOption("cache-on-disk", "no");
         SetOption("network-timeout", "20");
         SetOption("audio-client-name", "PrismWave");
@@ -137,7 +141,7 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     public double DurationSeconds => GetDouble("duration");
     public bool IsPlaying => _loaded && !GetFlag("pause");
     public string? Error { get; private set; }
-    public event EventHandler? PlaybackEnded;
+    public event EventHandler<PlaybackLoadEventArgs>? PlaybackEnded;
     public event EventHandler<PlaybackLoadEventArgs>? PlaybackStarted;
     public event EventHandler<PlaybackFailedEventArgs>? PlaybackFailed;
     public event EventHandler? StateChanged;
@@ -295,7 +299,9 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
                 // An occupied endpoint can become available without a hotplug.
                 if (_silentOutput && _hasPhysicalOutput && _loaded && Environment.TickCount64 >= _nextOutputRetry)
                     RetryAudioOutput();
-                StateChanged?.Invoke(this, EventArgs.Empty);
+                // Avoid waking the UI thread every 250ms on MPV_EVENT_NONE timeouts.
+                if (eventId != 0)
+                    StateChanged?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception exception)
             {
@@ -335,7 +341,8 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
                     if (isLatest)
                     {
                         Error = null;
-                        PlaybackEnded?.Invoke(this, EventArgs.Empty);
+                        PlaybackEnded?.Invoke(this, new PlaybackLoadEventArgs(
+                            completedContext!.LoadSequence, completedContext.SourceKey));
                     }
                 }
                 else if (endFile.Error < 0 && completedContext is not null)

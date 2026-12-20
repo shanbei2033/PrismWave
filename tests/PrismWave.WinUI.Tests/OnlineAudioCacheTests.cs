@@ -59,6 +59,36 @@ public sealed class OnlineAudioCacheTests
     }
 
     [Fact]
+    public async Task DowngradedRecordingIsNotCachedAsLossless()
+    {
+        using var directory = new TemporaryDirectory();
+        using var client = new HttpClient(new FixedContentHandler(new byte[10]));
+        var settings = new FakeSettingsService(CreateSettings(directory.Path, 1024));
+        using var cache = new OnlineAudioCache(settings, client);
+        var track = CreateRemoteTrack("same");
+        await cache.CacheAsync(track, new OnlinePlaybackResolution("https://test/audio.mp3", "test",
+            Quality: OnlineQualityPreference.Standard));
+        Assert.Null(cache.TryGetCachedTrack(track));
+        await settings.SaveAsync(settings.Current with { OnlineQualityPreference = OnlineQualityPreference.Standard });
+        Assert.NotNull(cache.TryGetCachedTrack(track));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.PartialContent, "audio/mpeg")]
+    [InlineData(HttpStatusCode.OK, "text/html")]
+    [InlineData(HttpStatusCode.OK, "application/json")]
+    public async Task IncompleteAndErrorResponsesCannotBecomePlayableCacheEntries(HttpStatusCode status, string type)
+    {
+        using var directory = new TemporaryDirectory();
+        using var client = new HttpClient(new FixedContentHandler(new byte[10], status, type));
+        using var cache = CreateCache(directory.Path, 1024, client);
+        var track = CreateRemoteTrack("song");
+        await cache.CacheAsync(track, new OnlinePlaybackResolution("https://test/audio.mp3", "test"));
+        Assert.Null(cache.TryGetCachedTrack(track));
+        Assert.Empty(Directory.EnumerateFiles(directory.Path));
+    }
+
+    [Fact]
     public async Task QualitySwitchDoesNotReturnStandardCacheForLosslessPlayback()
     {
         using var directory = new TemporaryDirectory();
@@ -122,13 +152,14 @@ public sealed class OnlineAudioCacheTests
         }
     }
 
-    private sealed class FixedContentHandler(byte[] content) : HttpMessageHandler
+    private sealed class FixedContentHandler(byte[] content, HttpStatusCode status = HttpStatusCode.OK,
+        string type = "audio/mpeg") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
-            CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(status)
         {
-            Content = new ByteArrayContent(content)
+            Content = new ByteArrayContent(content) { Headers = { ContentType = new(type) } }
         });
     }
 

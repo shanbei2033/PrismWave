@@ -25,7 +25,7 @@ internal static class PlaybackHeaderLogSanitizer
             headers.Keys.Select(name => IsSensitive(name) ? "<redacted>" : name));
     }
 
-    private static bool IsSensitive(string name)
+    internal static bool IsSensitive(string name)
     {
         return SensitiveNameMarkers.Any(marker =>
             name.Contains(marker, StringComparison.OrdinalIgnoreCase));

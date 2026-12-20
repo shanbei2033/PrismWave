@@ -75,6 +75,21 @@ public sealed class PlaybackQueueSynchronizationTests
     }
 
     [Fact]
+    public void ConcurrentQueueChangeDuringDragDoesNotRestoreStaleTrackData()
+    {
+        var first = CreateTrack("a");
+        var second = CreateTrack("b");
+        var service = new MutablePlaybackService(first, second);
+        var vm = CreateViewModel(service);
+        vm.BeginQueueReorder();
+        vm.QueueItems.Move(0, 1);
+        service.ReplaceQueue(first with { Album = "Renamed" }, second);
+        vm.CompleteQueueReorder();
+        Assert.Equal("Renamed", service.Queue.Single(t => t.Id == "a").Album);
+        Assert.Equal(service.Queue, vm.QueueItems.Select(item => item.Track));
+    }
+
+    [Fact]
     public void QueueRows_UseResolvedCoversAndExposeCurrentState()
     {
         var trackA = CreateTrack("a");

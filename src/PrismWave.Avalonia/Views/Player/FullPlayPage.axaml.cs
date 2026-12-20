@@ -41,6 +41,8 @@ public sealed partial class FullPlayPage : UserControl
     private readonly ScaleTransform _coverScale = new() { ScaleX = 1, ScaleY = 1 };
     private Border? _coverBorder;
     private DispatcherTimer? _lyricsReturnTimer;
+    private DispatcherTimer? _deferredLyricsTimer;
+    private bool _entranceTransitionActive;
     private int _deferredLyricsLoadRevision;
     private bool _lyricsRefreshScheduled;
     private bool _isCoverSearchDialogOpen;
@@ -149,20 +151,70 @@ public sealed partial class FullPlayPage : UserControl
         };
 
         // 歌词全量文本布局成本高（每行 2 个 FormattedText），延迟到进入转场结束后执行。
-        var deferredRevision = ++_deferredLyricsLoadRevision;
-        var settleTimer = new DispatcherTimer
+        if (!_entranceTransitionActive)
         {
-            Interval = TimeSpan.FromMilliseconds(TransitionSettleMilliseconds)
-        };
-        settleTimer.Tick += (_, _) =>
-        {
-            settleTimer.Stop();
-            if (deferredRevision == _deferredLyricsLoadRevision && IsLoaded)
+            var deferredRevision = ++_deferredLyricsLoadRevision;
+            _deferredLyricsTimer?.Stop();
+            _deferredLyricsTimer = new DispatcherTimer
             {
-                RefreshLyricsStage(LyricsPositionUpdateKind.TrackChanged);
+                Interval = TimeSpan.FromMilliseconds(TransitionSettleMilliseconds)
+            };
+            _deferredLyricsTimer.Tick += (_, _) =>
+            {
+                _deferredLyricsTimer?.Stop();
+                _deferredLyricsTimer = null;
+                if (deferredRevision == _deferredLyricsLoadRevision && IsLoaded && !_entranceTransitionActive)
+                {
+                    RefreshLyricsStage(LyricsPositionUpdateKind.TrackChanged);
+                }
+            };
+            _deferredLyricsTimer.Start();
+        }
+    }
+
+    internal void BeginEntranceTransition(Task entranceTransition)
+    {
+        if (entranceTransition.IsCompleted)
+        {
+            _entranceTransitionActive = false;
+            FullPlayBackdrop.MotionActive = true;
+            return;
+        }
+
+        _entranceTransitionActive = true;
+        _deferredLyricsTimer?.Stop();
+        _deferredLyricsTimer = null;
+        // Keep the initial cover-derived frame visible while pausing continuous 60-120 Hz
+        // water redraws and lyric shaping until the cover flip finishes.
+        FullPlayBackdrop.MotionActive = false;
+        var revision = ++_deferredLyricsLoadRevision;
+        _ = CompleteEntranceTransitionAsync(entranceTransition, revision);
+    }
+
+    internal void PauseBackdropMotion()
+    {
+        FullPlayBackdrop.MotionActive = false;
+    }
+
+    private async Task CompleteEntranceTransitionAsync(Task entranceTransition, int revision)
+    {
+        try
+        {
+            await entranceTransition;
+        }
+        catch (OperationCanceledException) { }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (revision != _deferredLyricsLoadRevision || !IsLoaded)
+            {
+                return;
             }
-        };
-        settleTimer.Start();
+
+            _entranceTransitionActive = false;
+            FullPlayBackdrop.MotionActive = true;
+            RefreshLyricsStage(LyricsPositionUpdateKind.TrackChanged);
+        });
     }
 
     private void FullPlayPage_Unloaded(object? sender, RoutedEventArgs e)
@@ -170,6 +222,9 @@ public sealed partial class FullPlayPage : UserControl
         _lyricsSearchDialog?.Hide();
         CloseLyricsTools();
         SetFullPlayQueueOpen(false);
+        _deferredLyricsTimer?.Stop();
+        _deferredLyricsTimer = null;
+        _entranceTransitionActive = false;
         ++_deferredLyricsLoadRevision;
         if (_lyricsSettings is not null) _lyricsSettings.SettingsChanged -= LyricsSettings_Changed;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -243,7 +298,7 @@ public sealed partial class FullPlayPage : UserControl
 
     private void Lyrics_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_lyricsRefreshScheduled)
+        if (_lyricsRefreshScheduled || _entranceTransitionActive)
         {
             return;
         }

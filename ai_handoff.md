@@ -1,8 +1,83 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-18（`main`，PrismWave 2.5.2，已发布）
+更新于 2026-12-20（`main`，已发布版本 2.5.4）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
+
+## 长期要求：每次修完 Bug 都要启动最新构建版
+
+**用户于 2026-12-20 明确要求：每次修完 Bug，都必须主动启动包含本次修复的最新 Avalonia 构建版，无需等待用户再次提出。** 此要求同样适用于 Core、后台逻辑和非界面修复，优先于下方历史记录。
+
+完成构建和相关回归后，通过终端启动本次构建生成的程序，核对进程路径、PID 和主窗口响应。**交付时保留最新窗口运行，方便用户直接体验，除非用户明确要求关闭。** 若验证后又修改了源码，须重新构建并启动更新后的版本。构建或启动失败时应排查并如实说明，不能用旧安装版、旧进程或仅有的测试结果代替。
+
+## 2026-12-20 · PrismWave 2.5.4 发布（转场流畅度、浮动栏连贯动效、流光 GPU 加速与代码审查修复）
+
+本轮基于 `de65b00c` 合并当日“主线代码审查与修复”以及转场/浮动栏/流光 GPU 与整机性能优化，统一版本号至 `2.5.4` 并发布 GitHub Release `v2.5.4`（[版本说明](docs/releases/v2.5.4.md)，自本版起按 `feat` / `fix` 分类；含完整安装包及 `2.5.0 / 2.5.1 / 2.5.2 / 2.5.3 → 2.5.4` 全部直达增量补丁与 SHA-256 校验，位于 `artifacts/release-v2.5.4/`）。保留所有本地未跟踪的 `artifacts/`、`pics/`、`.tmp/` 与网站材料。
+
+### 1. FullPlay 封面翻转冷启动卡顿 & 浮动播放栏连贯动效
+
+- **FullPlay 封面翻转（`SharedCoverLayer.cs`、`FullPlayPage.axaml.cs`、`MainWindow.axaml.cs`）**：`ArtworkPair.Create` 改用 `ArrayPool<byte>.Shared` 消除 LOH 分配；背面着色器通过水平镜像矩阵直接复用正面图像，省去第二次 420×420 绘制；侧壁厚度纹理从双位图 + 万次 `GetPixel`/`SetPixel` 改为 `frontSurface.PeekPixels()` + `ArrayPool<uint>` + `Span<uint>.Fill`；预计算 16 步圆角三角表并复用 `[ThreadStatic]` 缓冲；启动就绪后后台预热 `SharedCoverLayer.WarmUp()` 与 `FullPlayColorField.WarmUp()`。`FullPlayPage.BeginEntranceTransition` 将歌词全量布局和流光持续重绘延后到 `FullPlayOverlay.TransitionTask` 完成后执行，避免 600 ms 翻转中途卡顿（保留首帧封面底色与独立 280 ms 兜底）。
+- **浮动播放栏开合与设置变形（`AnimatedReveal.cs`、`ShellPage.axaml(.cs)`、`BottomPlayerBar.axaml(.cs)`、`DockGlass.cs`、新增 `DockShadow.cs`）**：
+  - `AnimatedReveal` 新增可选 `CohesiveDockMotion`（仅用于 `PlayerReveal`，不改 `FullPlayOverlay`/`QueueOverlay`/`LyricsToolActions` 原有曲线）：展开 340 ms 轻快起手柔缓落位、收起 240 ms 平滑离场不生硬刹停、反向打断按剩余距离平方根缩放时长、缩放与几何进度绑定。
+  - `DockIndicator` 移除二值 `IsVisible` 显隐跳变，改由 `PlayerReveal.VisualProgressChanged` 连续驱动透明度、宽度缩放与位移交接。
+  - `DockGlass` 新增引用计数 `BackdropCache`（跨 `InvalidateVisual` 复用 GPU 模糊结果）与过渡期冻结机制 `SetTransitionFreeze`（设备坐标屏幕锚定 UV 采样，开合/横向变形期间零每帧截屏模糊、零横向挤压、零动画末跳帧）；新增半分辨率缓存阴影控件 `DockShadow` 替代无缓存 `BoxShadow`。
+  - 消除 `DockProgress` 变形期间每帧改写 `ContentHost.Margin` 触发的全页重排，升级为 320 ms `SplineEasing(.22, 1, .36, 1)`，并在 `0 < progress < 1` 期间连续插值底色、边框、阴影透明度与收起按钮宽度。
+
+### 2. 整机 CPU / 内存优化与 FullPlay 流光 GPU 加速
+
+- **流光 GPU SkSL 着色器（`FullPlayColorField.cs`、`FullPlayBackdrop.cs`）**：桌面 GPU 环境（`lease.GrContext != null`）下，`WaterFlow` 与 HITS `Radio` 改为 `SKRuntimeEffect`（Skia M88 SkSL）直接在 GPU 以窗口原生分辨率着色，96×96 模糊封面通过引用计数 `RetainedBackdropTexture` 每切歌仅上传一次，单帧 CPU 录制耗时实测 **0.033 ms**，消除稳态每帧线程池调度、CPU 逐像素循环与 `RgbaF16` 纹理反复上传销毁；Headless/软件渲染自动回退原有离 UI 线程 CPU 路径（并保留 64px 采样优化、硬件 `(Half)` 与 `[ThreadStatic]` 复用，CPU `CreateFrame` 单帧 `1.370 → 0.481 ms`，`-64.9%`）。
+- **窗口根圆角硬件裁剪与全屏遮挡剔除（`MainWindow.axaml`、`ShellPage.axaml.cs`）**：`WindowSurface` 由自定义 `RoundedSurface`（每帧全屏 `StreamGeometry` `ClipPath` 蒙版）改回原生 `Border` + `CornerRadius="12" ClipToBounds="True"`，直走 Avalonia `CompositionBorderVisual` 的 `Canvas.ClipRoundRect` 硬件快速路径；`FullPlayOverlay` 进场落稳后将底层 `Nav` 和 `PlayerLayer` 的 `Opacity` 置为 `0`（命中 `ServerCompositionVisual.Render` 首行早退且保留实时布局边界），退场前同步立即恢复为 `1`。
+- **稳态慢速流光 30 Hz VSync 对齐节拍（`FullPlayBackdrop.cs`）**：稳态低频流光（周期 14.6–23.3 秒，33 ms 内单像素色变 `< 1.2/255`）按 33 ms 休眠后对齐下一次 `RequestAnimationFrame`，避免在 120–240 Hz 显示器上每秒重绘 180 次上层封面与歌词 `OpacityMask`；680 ms 切歌渐变自动恢复满刷新率。最小化窗口时自动暂停动画。
+- **歌词、音频与网络杂项优化**：`LyricsLinePresenter.ApplyState` 增加 9 参短路并离区释放 `_edgeBitmap`；`LyricsBitmapBlur` 移除中间 `SKBitmap` 拷贝改用 `ArrayPool<byte>`（240 帧绘制 `40.30 → 6.91 ms`，`-82.9%`）；保留 `LyricsStage.OpacityMask = LyricsEdgeFade.BottomMask` 确保底部歌词柔和渐隐无生硬截断；`MpvPlaybackEngine.EventLoop` 过滤 250 ms `MPV_EVENT_NONE` 超时通知并限制纯音频缓存与解码线程；`PlaybackService.RefreshPosition` 暂停/未变化时跳过 P/Invoke 与 `Notify()`；`QueueGhostCover` 加 `DecodeMaxEdge="128"`；`AppServices` 共享单个 `SocketsHttpHandler`；`System.GC.ConserveMemory` 调为 `7`（无强制 GC 或硬内存上限）。
+
+### 实测性能结果与验证
+
+- **FullPlay 流光优化前后实测**（同一台 Windows x64，Intel i5-14600KF 20 线程 + RTX 5070 2560×1440 @ 180 Hz，Release `--goto FullPlay --play`）：
+  - 稳态任务管理器等效 CPU 均值：`4.39% – 4.70%` → **`1.16% – 1.34%`**（约 **`-71% ~ -74%`**）
+  - 稳态 1 秒峰值：`5.39% – 7.73%` → **`2.34% – 2.42%`**（约 **`-69%`**）；歌词静置秒低至 `0.23% – 0.70%`
+  - 此前首轮整机 30 秒对比（1600×900）：Home 30s CPU `6.11 → 4.86 s`（`-20.5%`）、Private 峰值 `298.15 → 288.49 MiB`（`-3.2%`）；托管堆仅 ~25 MiB，常驻内存主项为原生 `libmpv-2.dll` 与 NVIDIA D3D11 驱动基线。
+- **构建与全量测试**：Avalonia Release 构建 **0 警告、0 错误**；新增 `tests/PrismWave.Avalonia.Tests/TransitionSmoothnessTests.cs`（17 项，含 1280/1440/1600/1920 × 侧栏双态矩阵、SkSL 着色器绑定与全屏遮挡恢复）并更新 `FullPlayBackgroundPerformanceTests.cs` 同时断言 30 Hz 稳态与 120 Hz 切歌渐变；Core **749/749**、Avalonia **441/441**，合计 **1,190 项全部通过**。
+- **当前运行体验实例**：`F:\Project\PrismWave\src\PrismWave.Avalonia\bin\Release\net10.0\PrismWave.Avalonia.exe`，PID **28952**，窗口标题 `PrismWave`，`Responding = True`。
+
+## 2026-12-20 · 主线代码审查与修复（已随 2.5.4 发布）
+
+本轮基于 `main` 的 `de65b00c`，修改 Avalonia 主线和共享 Core，现已随 `v2.5.4` 一并提交与发布。详见[审查报告与回归用例](docs/qa/2026-12-20-code-audit.md)。该报告已随本次提交纳入仓库，同时保留其他本地材料。
+
+### 按优先级完成的修复
+
+- **P0 · 账号与歌单**：`OnlinePlaybackTrack.ForStorage` 统一处理保存用的曲目信息。`UserPlaylistStore` 读入、新建、添加歌曲及在线曲库保存时过滤带 Cookie、Authorization 等敏感请求头的播放信息，清除已解析在线歌曲的临时来源，保留稳定歌曲路径。旧歌单在下次成功保存时才更新磁盘文件。
+- **P0 · 曲库数据**：`LibraryService` 扫描完成后按最新设置合并歌曲，丢弃取消后的迟到结果，避免覆盖扫描期间的收藏、隐藏、在线歌曲和搜索历史。部分目录离线时保留收藏和排序位置。已丢失的历史收藏仍需从备份恢复。
+- **P1 · 启动与播放**：`SettingsService` 备份并修复缺字段、空列表项及无效缓存路径。`PlaybackService` 和 `MpvPlaybackEngineHost` 仅在输出偏好改变时切换设备，避免保存收藏打断缓冲；输出初始化失败进入可重试状态。`IPlaybackEngine.PlaybackEnded` 现在携带加载序号和来源，防止手动切歌后旧事件再跳一首。
+- **P1 · 队列与缓存**：按队列中的实际位置区分重复歌曲，移除缓冲中的歌曲时保留自动播放意图。`OnlineAudioCache` 区分降级音质，拒绝分段响应及错误页；清缓存后重播队列中的旧缓存条目会重新解析。
+- **P2 · 交互**：修复本地收藏操作导致在线收藏消失、混合顺序重启后丢失、旧版无路径歌曲重复添加，以及开播后立即跳转被重置的问题。`PlaybackViewModel` 拖拽结束时使用最新曲目数据，队列结构已变则重新同步；刷新进度时只查一次当前行。
+
+### 验证结果与接手注意
+
+- Windows、.NET SDK 10.0.301，Avalonia Release 构建 **0 警告、0 错误**。Core（`PrismWave.WinUI.Tests`）**749/749**、Avalonia **424/424**，合计 **1,173 项通过，0 失败、0 跳过**。本机结果：`.tmp/audit-1220/core-full.trx`、`.tmp/audit-1220/avalonia-full.trx`；同目录 `*-before.trx` 保存修复前的失败用例。
+- 工作区体验入口：`F:\Project\PrismWave\src\PrismWave.Avalonia\bin\Release\net10.0\PrismWave.Avalonia.exe`。首次启动确认主窗口响应、曲库扫描和初始化完成后关闭了测试实例。按用户新增要求重新构建并启动，交付时 PID 为 **20148**，主窗口响应正常并保留运行。补写本节时未检测到运行实例；下次请按文首要求重新核对路径与 PID。
+- 账号与音频异常通过模拟请求、播放引擎和可控事件复现。真实登录音源、声卡热插拔仍待实机验证。此次没有调整 FullPlay 视觉效果，12 月 19 日记录的歌词渐隐和封面翻转仍待用户验收。
+
+## 2026-12-19 · 2.5.3 跨版本增量更新（已完成）
+
+负责人反馈 2.5.1 无法直接增量更新，并要求后续版本支持跨任意数量的正式版升级。现已为 2.5.3 补齐直达补丁，并把生成与发布附件核验纳入发布工具。应用内增量更新器最早从 2.5.0 提供；2.5.0 之前仍须先用完整安装包升级。
+
+- `tools/release_assets.ps1` 按正式版号筛选 2.5.0 及之后、且早于目标版本的来源版本。`tools/build_patch.ps1` 读取各版本原始 Windows x64 payload 并按文件哈希生成直达补丁；缺少基线 payload 或存在无法安全覆盖的删除时会报错。`tools/build_installer.ps1` 正常构建新版本时自动生成所有可用来源补丁；已有 payload 时可用 `-AllPatches` 补生成缺失项，已存在且校验正确的补丁会保留。
+- 新增 `tools/sync_release_assets.ps1`，按页读取 GitHub 正式版及附件，核对完整安装包、补丁和 SHA-256 文件；带 `-Upload` 时只上传缺失附件，发现远端校验不一致会停止，不覆盖已有附件。
+- v2.5.3 现包含 `2.5.0 → 2.5.3`、`2.5.1 → 2.5.3` 和 `2.5.2 → 2.5.3` 三份直达补丁。Windows x64 安装版用户可在应用内重新检查更新并选择“重启并更新”。完整包及八个发布附件位于 `artifacts/release-v2.5.3/`。
+- 验证：更新相关测试 52/52 通过，覆盖跳过版本以及跨小版本/大版本的补丁选择；三个旧版本的实际更新组件均成功下载线上对应补丁并通过校验。重复打包后八个附件校验值未变。2.5.3 发布回归 1,149 项通过。
+- 代码及发布工具改动已提交并推送到 `origin/main`：发布提交 `c10ae50f`，跨版本补丁提交 `de65b00c`。主要文件为 `tools/build_installer.ps1`、`tools/build_patch.ps1`、新增的 `tools/release_assets.ps1` 与 `tools/sync_release_assets.ps1`、`tests/PrismWave.WinUI.Tests/IncrementalUpdateTests.cs`、README 和 v2.5.3 发布说明。
+- 后续发布需保留所有要支持升级的历史 `artifacts/release-vX/payload-win-x64/` 原始文件。完整发布构建使用 `tools/build_installer.ps1 -Version X.Y.Z`；新版本 GitHub Release 建立后使用 `tools/sync_release_assets.ps1 -Version X.Y.Z -Upload` 补齐并核验附件。若历史 payload 缺失，脚本会停止并要求恢复原始文件，不能用其它版本的补丁替代。
+
+## 2026-12-19 · FullPlay 用户验收状态
+
+负责人明确反馈 FullPlay 歌词边缘的“模糊渐隐”仍未做到，并指出封面翻转动画看不到。此前只凭代码中存在角度插值和 Headless 回归通过就汇报完成，判断有误；这两项不能标记为用户验收通过。
+
+- FullPlay 歌词边缘的模糊/淡出逻辑已随 2.5.3 发布，位于 `LyricsEdgeFade.cs` 与 `LyricsStage.cs`；此前反馈反映的是发布前的实现。当前仍缺少负责人对实际 FullPlay 显示的确认，代码和 Headless 结果不能替代实际窗口验收。
+- FullPlay 翻转轨迹仍在 `SharedCoverLayer` / `CoverFlightMotion.RotationTarget` 中（展开目标为 `Math.Tau`，收起目标为 `0`），但运行展示没有验证到翻转。最近截图对应的进程来自旧路径 `D:\PrismWave\PrismWave.Avalonia.exe`，该文件时间为 2026-12-17 13:41；截图只捕获了已落位页面，没有记录开合过程。
+- 最近一次读取本机 `%LOCALAPPDATA%\PrismWave\ui_motion.json` 得到 `0`（文件时间 2026-12-18 22:20）。这表示动效偏好为关闭；`ShellPage.BeginCoverFlight` 在 `MotionPreferences.AnimationsEnabled` 为 false 时会直接跳过封面转场。这是翻转未出现的已知原因。不要擅自改写用户偏好；验收时应先使用用户明确启用的动效设置，或用隔离配置运行，不要以关闭动效的静态截图作结论。
+- 已对转场相关测试运行定向回归，46/46 通过；当前 FullPlay 视觉调整定向回归 40/40 通过，`git diff --check` 通过。这些结果只证明代码/Headless 断言通过，不代表用户要求的模糊效果或真实窗口开合表现通过。
+- 上述 FullPlay 源码和测试文件现已包含在发布提交 `c10ae50f`；当前工作区另外有 `ai_handoff.md` 的未提交修改，以及大量 `artifacts/`、`pics/`、`.tmp/` 和网站相关未跟踪内容。保留这些本地材料，不要顺手清理或纳入跨版本更新提交。
+- 已成功将当前源码隔离发布到 `.tmp/fullplay-flip-repair-20261218/publish/PrismWave.Avalonia.exe`。此前尝试从该目录启动，但随后桌面操作被 Escape 中断，未确认窗口/进程路径，也未核验新版翻转。请先确认运行实例路径，再用动效开启的配置手工观察 FullPlay 打开和收起的连续过程；保留旧实例与现有发布物。
 
 ## 2026-12-18 · PrismWave 2.5.2 发布
 
@@ -558,7 +633,7 @@ dotnet test tests\PrismWave.Avalonia.Tests\PrismWave.Avalonia.Tests.csproj -c Re
 dotnet run --project src\PrismWave.Avalonia\PrismWave.Avalonia.csproj -c Release --no-build
 ```
 
-**强制规则：每次代码改动后都必须打开 demo 验证效果。若 demo 正在运行，先 `Get-Process PrismWave.Avalonia | Stop-Process -Force` 再重新构建启动**（旧 exe 被锁定会导致构建失败或看到旧界面）。
+**强制规则：每次代码改动后都必须启动最新构建版验证效果，并按文首长期要求保留窗口。** 若旧进程锁定输出目录，先核对可执行文件路径，只正常关闭本次工作区中需要替换的测试实例，或改用独立输出目录构建并启动。不要按进程名批量强制关闭其他实例。
 
 **运行时日志**：`%LOCALAPPDATA%\PrismWave\WinUI\startup.log`
 **崩溃排查**：Windows 事件查看器 Application 日志过滤 "PrismWave"（.NET unhandled exception 带完整堆栈）。
@@ -658,7 +733,7 @@ HITS 封面已按显示尺寸降采样。
 
 ## 6. 验证与测试工作流
 
-1. 改代码 → 构建 → 运行相关回归测试；用户要求启动应用时通过终端启动当前调试版。
+1. 改代码 → 构建 → 运行相关回归测试 → 主动启动最新 Avalonia 构建版 → 核对进程路径和窗口响应，保留窗口供用户体验。
 2. **用户于 2026-12-11 明确要求不要使用 computer-use。** 使用 Avalonia Headless/Skia 渲染、像素断言、分帧截图和终端检查，不再沿用旧版“优先 computer-use”的偏好。
 3. UI 问题先定位、记录到 `docs/qa/2026-10-10-avalonia-ui-test-findings.md`，再按文档逐一修复，修完更新文档。
 4. Avalonia 改动运行 `tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj`，涉及 Core/WinUI 时再运行 `tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj`（注意：`OnlineProviderArchitectureTests` 中有一个 80ms 优雅期时序测试，机器高负载时会偶发失败，单独重跑或停掉应用进程后重跑即可）。

@@ -1,3 +1,4 @@
+using System.Net;
 using Avalonia.Controls;
 using PrismWave.Avalonia.Infrastructure.Platform;
 using PrismWave_WinUI.Infrastructure.Audio;
@@ -63,10 +64,18 @@ public sealed class AppServices
     public static AppServices Create(Func<Window?> topLevelProvider)
     {
         var uiDispatcher = AvaloniaUiDispatcher.Instance;
+        var sharedHttpHandler = new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
+            AutomaticDecompression = DecompressionMethods.All,
+            MaxConnectionsPerServer = 8
+        };
         var migration = new FlutterPreferencesMigrationService();
         var developerLogService = new DeveloperLogService(uiDispatcher);
         var settingsService = new SettingsService(migration);
-        var coverService = new CoverService(settingsService);
+        var coverService = new CoverService(settingsService, new HttpClient(sharedHttpHandler, disposeHandler: false));
         var localMusicScanner = new LocalMusicScanner();
         var musicFolderPicker = new AvaloniaMusicFolderPicker(topLevelProvider);
         var libraryService = new LibraryService(settingsService, coverService, localMusicScanner, uiDispatcher);
@@ -74,10 +83,11 @@ public sealed class AppServices
         var musicSources = new MusicSources(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PrismWave", "music-sources.json")) { Quality = () => settingsService.Current.OnlineQualityPreference };
         var onlineProviderService = new OnlineProviderService(
+            httpClient: new HttpClient(sharedHttpHandler, disposeHandler: false),
             accountService: onlineAccountService,
             qualityPreference: () => settingsService.Current.OnlineQualityPreference) { BackupSources = musicSources };
         var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks);
-        var onlineAudioCache = new OnlineAudioCache(settingsService);
+        var onlineAudioCache = new OnlineAudioCache(settingsService, new HttpClient(sharedHttpHandler, disposeHandler: false));
         var playlists = new UserPlaylistStore();
         var history = new ListeningHistoryService();
         var recommendations = new MusicRecommendationService(history, new MusicPreferenceService(), onlineProviderService);

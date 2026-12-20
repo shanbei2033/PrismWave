@@ -24,7 +24,7 @@ public interface IPlaybackEngine : IDisposable
     double DurationSeconds { get; }
     bool IsPlaying { get; }
     string? Error { get; }
-    event EventHandler? PlaybackEnded;
+    event EventHandler<PlaybackLoadEventArgs>? PlaybackEnded;
     event EventHandler<PlaybackLoadEventArgs>? PlaybackStarted;
     event EventHandler<PlaybackFailedEventArgs>? PlaybackFailed;
     event EventHandler? StateChanged;

@@ -88,7 +88,8 @@ public sealed class UserPlaylistStore
                         throw new JsonException("歌单封面必须选择 4 首可识别的歌曲，且不能重复。");
                 }
             }
-            foreach (var item in items) Playlists.Add(item);
+            foreach (var item in items)
+                Playlists.Add(item with { Tracks = item.Tracks.Select(OnlinePlaybackTrack.ForStorage).ToArray() });
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
@@ -106,7 +107,7 @@ public sealed class UserPlaylistStore
         try
         {
             var item = new UserPlaylist(Guid.NewGuid().ToString("N"), name.Trim(),
-                firstTrack is null ? Array.Empty<TrackModel>() : new[] { firstTrack });
+                firstTrack is null ? Array.Empty<TrackModel>() : new[] { OnlinePlaybackTrack.ForStorage(firstTrack) });
             var next = Playlists.Append(item).ToArray();
             await SaveAsync(next);
             Playlists.Add(item);
@@ -198,7 +199,7 @@ public sealed class UserPlaylistStore
         {
             var old = FindPlaylist(playlistId);
             if (old.Tracks.Any(t => SameTrack(t, track))) return;
-            var updated = old with { Tracks = old.Tracks.Append(track).ToArray() };
+            var updated = old with { Tracks = old.Tracks.Append(OnlinePlaybackTrack.ForStorage(track)).ToArray() };
             await SaveAsync(Playlists.Select(p => p.Id == playlistId ? updated : p).ToArray());
             Playlists[Playlists.IndexOf(old)] = updated;
         }

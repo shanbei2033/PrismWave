@@ -73,7 +73,10 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             return;
         }
 
-        var key = CreateTrackKey(track, _settingsService.Current.OnlineQualityPreference);
+        // Some providers fall back to a lower bitrate. Never promote that
+        // response to the higher quality requested in settings.
+        var preference = _settingsService.Current.OnlineQualityPreference;
+        var key = CreateTrackKey(track, resolution.Quality > preference ? resolution.Quality : preference);
         long cacheRevision;
         lock (_gate)
         {
@@ -107,6 +110,13 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken);
             response.EnsureSuccessStatusCode();
+            var headers = response.Content.Headers;
+            if (response.StatusCode != System.Net.HttpStatusCode.OK || headers.ContentRange is not null
+                || headers.ContentType?.MediaType is { } mediaType
+                    && !mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+                    && !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+                    && !mediaType.Equals("video/mp4", StringComparison.OrdinalIgnoreCase))
+                return;
 
             long writeLimit;
             lock (_gate)

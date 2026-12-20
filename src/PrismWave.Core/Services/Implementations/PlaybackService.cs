@@ -24,6 +24,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     private CancellationTokenSource? _localStartupCancellationSource;
     private double? _pendingRecoverySeekSeconds;
     private bool _positionResetPending;
+    private bool _loadAutoplay;
+    private bool _disposed;
 
     public TrackModel? CurrentTrack { get; private set; }
     public IReadOnlyList<TrackModel> Queue => _queue;
@@ -63,10 +65,10 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             settings.AudioOutputMode,
             settings.AudioOutputDevice,
             deferInitialization: true);
-        _mpvHost.PlaybackEnded += (_, _) =>
+        _mpvHost.PlaybackEnded += (_, args) =>
         {
             var hitsRevision = CaptureHitsCallbackRevision();
-            Dispatch(() => HandleMediaEnded(hitsRevision));
+            Dispatch(() => HandleMediaEnded(args, hitsRevision));
         };
         _mpvHost.PlaybackStarted += (_, args) =>
         {
@@ -87,7 +89,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             var hitsRevision = CaptureHitsCallbackRevision();
             Dispatch(() => RefreshHostStateWhenReady(hitsRevision));
         };
-        _settingsService.SettingsChanged += (_, _) => Dispatch(ApplyAudioSettings);
+        _settingsService.SettingsChanged += OnSettingsChanged;
 
         _positionTimer = _uiDispatcher.CreateTimer(TimeSpan.FromMilliseconds(500));
         _positionTimer.Tick += (_, _) => RefreshPosition();
@@ -117,8 +119,13 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         IsPlaying = false;
         PositionSeconds = 0;
         DurationSeconds = track.DurationSeconds;
+        if (ReferenceEquals(queue, _queue)) queue = _queue.ToArray();
         _queue.Clear();
-        _queue.AddRange(queue is { Count: > 0 } ? queue : new[] { track });
+        // Each occurrence needs an independent identity even if the caller
+        // supplied the same record instance more than once.
+        var seen = new HashSet<TrackModel>(ReferenceEqualityComparer.Instance);
+        foreach (var item in queue is { Count: > 0 } ? queue : new[] { track })
+            _queue.Add(seen.Add(item) ? item : item with { });
         AdvanceQueueRevision();
         LoadCurrentTrack(autoplay: true);
         Notify();
@@ -163,9 +170,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         if (Status == PlaybackStatus.Resolving) return;
-        if (Status == PlaybackStatus.Failed && CurrentTrack.IsRemote)
+        if (Status == PlaybackStatus.Failed)
         {
-            StartupLog.Write($"online.retry: track={CurrentTrack.Id}");
+            StartupLog.Write($"playback.retry: track={CurrentTrack.Id}");
             _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
             LoadCurrentTrack(autoplay: true);
             return;
@@ -250,6 +257,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         var duration = DurationSeconds > 0 ? DurationSeconds : (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         var clamped = duration > 0 ? Math.Clamp(seconds, 0, duration) : Math.Max(0, seconds);
         _history?.ResetPosition();
+        _positionResetPending = false;
         _mpvHost.EngineIfCreated?.Seek(clamped);
 
         PositionSeconds = clamped;
@@ -275,7 +283,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         SelectForHistory(queuedTrack, manual: true);
         CurrentTrack = queuedTrack;
         _remoteRecoveryPolicy.BeginTrack(queuedTrack.Id);
-        StartupLog.Write($"queue.select: index={_queue.IndexOf(queuedTrack)}, title=\"{queuedTrack.Title}\"");
+        StartupLog.Write($"queue.select: index={index}, title=\"{queuedTrack.Title}\"");
         Error = null;
         PositionSeconds = 0;
         IsPlaying = false;
@@ -303,15 +311,15 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     public void PlayNext(TrackModel track)
     {
-        if (IsHitsSessionActive)
+        if (IsHitsSessionActive || CurrentTrack?.Id == track.Id)
         {
             return;
         }
 
-        _queue.RemoveAll(item => string.Equals(item.Id, track.Id, StringComparison.Ordinal));
-        var currentIndex = CurrentTrack is null
-            ? -1
-            : _queue.FindIndex(item => string.Equals(item.Id, CurrentTrack.Id, StringComparison.Ordinal));
+        var existing = _queue.FindIndex(item => ReferenceEquals(item, track));
+        if (existing < 0) existing = _queue.FindIndex(item => item.Id == track.Id);
+        if (existing >= 0) _queue.RemoveAt(existing);
+        var currentIndex = ((IPlaybackService)this).CurrentQueueIndex;
         _queue.Insert(Math.Clamp(currentIndex + 1, 0, _queue.Count), track);
         AdvanceQueueRevision();
         StartupLog.Write($"queue.play-next: title=\"{track.Title}\", after={currentIndex}");
@@ -342,7 +350,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        if (_queue.SequenceEqual(tracks))
+        if (_queue.SequenceEqual(tracks, ReferenceEqualityComparer.Instance))
         {
             return;
         }
@@ -372,7 +380,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         AdvanceQueueRevision();
         if (currentIndex == index)
         {
+            var autoplay = IsPlaying || (IsLoading && _loadAutoplay);
             CancelPendingLoad();
+            Error = null;
             CurrentTrack = _queue.Count == 0 ? null : _queue[Math.Min(index, _queue.Count - 1)];
             _history?.Select(CurrentTrack, manual: false);
             if (CurrentTrack is null)
@@ -387,7 +397,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             else
             {
                 _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
-                LoadCurrentTrack(autoplay: IsPlaying);
+                LoadCurrentTrack(autoplay);
             }
         }
         Notify();
@@ -471,6 +481,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         var recoverySeek = preserveRecoverySeek ? _pendingRecoverySeekSeconds : null;
         CancelPendingLoad();
+        _loadAutoplay = autoplay;
         if (preserveRecoverySeek)
         {
             _pendingRecoverySeekSeconds = recoverySeek;
@@ -485,8 +496,15 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             var cachedTrack = _onlineAudioCache.TryGetCachedTrack(CurrentTrack);
             if (cachedTrack is not null)
             {
-                CurrentTrack = cachedTrack;
                 ReplaceQueuedTrack(cachedTrack);
+                CurrentTrack = cachedTrack;
+            }
+            else if (CurrentTrack.OnlineCandidateKey?.StartsWith("cache:", StringComparison.Ordinal) == true)
+            {
+                // A queued file URL can outlive the cache or its quality setting.
+                var descriptor = CurrentTrack with { PlaybackUrl = null, PlaybackHeaders = null, OnlineCandidateKey = null };
+                ReplaceQueuedTrack(descriptor);
+                CurrentTrack = descriptor;
             }
         }
 
@@ -517,6 +535,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     private void LoadMpvTrack(TrackModel track, bool autoplay)
     {
+        _loadAutoplay = autoplay;
         _history?.ResetPosition();
         CancelLocalStartupWatchdog();
         IsLoading = true;
@@ -663,8 +682,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     private void ReplaceQueuedTrack(TrackModel track)
     {
-        var index = _queue.FindIndex(item => item.Id == track.Id);
-        if (index >= 0 && !Equals(_queue[index], track))
+        var index = _queue.FindIndex(item => ReferenceEquals(item, CurrentTrack));
+        if (index < 0) index = _queue.FindIndex(item => item.Id == track.Id);
+        if (index >= 0 && !ReferenceEquals(_queue[index], track))
         {
             _queue[index] = track;
             AdvanceQueueRevision();
@@ -688,8 +708,13 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             && uri.Scheme != Uri.UriSchemeFile;
     }
 
-    private void HandleMediaEnded(long hitsRevision = 0)
+    private void HandleMediaEnded(PlaybackLoadEventArgs args, long hitsRevision)
     {
+        var track = hitsRevision == 0 ? CurrentTrack : _hitsTrack;
+        var revision = hitsRevision == 0 ? _loadRevision : checked((int)hitsRevision);
+        if (track is null || !_mpvLoadEventGuard.TryAccept(args.LoadSequence, args.SourceKey,
+                revision, OnlinePlaybackCandidateKey.Create(track), out _)) return;
+
         if (TryHandleHitsPlaybackEnded(hitsRevision))
         {
             return;
@@ -1093,7 +1118,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         return new MpvPlaybackSnapshot(
             CurrentTrack,
             Math.Max(PositionSeconds, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0)),
-            IsPlaying || Status == PlaybackStatus.Buffering);
+            IsPlaying || (IsLoading && _loadAutoplay));
     }
 
     private void RestoreMpvPlaybackSnapshot(MpvPlaybackSnapshot snapshot)
@@ -1104,14 +1129,19 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         LoadMpvTrack(snapshot.Track, snapshot.Autoplay);
     }
 
+    private void OnSettingsChanged(object? sender, EventArgs e) => Dispatch(ApplyAudioSettings);
+
     private void ApplyAudioSettings()
     {
-        if (IsHitsSessionActive)
+        if (_disposed || IsHitsSessionActive)
         {
             return;
         }
 
         var settings = _settingsService.Current;
+        // SettingsChanged also fires for favorites, history and scan results.
+        // Keep the active load and any working fallback until the user changes output.
+        if (_mpvHost.MatchesPreference(settings.AudioOutputMode, settings.AudioOutputDevice)) return;
         var snapshot = CaptureMpvPlaybackSnapshot();
         if (snapshot is not null)
         {
@@ -1229,14 +1259,17 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
-        var enginePosition = Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
-        if (PositionSeconds < 1 && enginePosition > 5)
+        var engine = _mpvHost.EngineIfCreated;
+        if (engine is null || (!IsPlaying && Status != PlaybackStatus.Playing))
         {
             return;
         }
 
+        var previousPosition = PositionSeconds;
+        var previousDuration = DurationSeconds;
+        var enginePosition = Math.Max(0, engine.PositionSeconds);
         PositionSeconds = enginePosition;
-        var naturalDuration = (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
+        var naturalDuration = engine.DurationSeconds;
         if (naturalDuration > 0)
         {
             DurationSeconds = naturalDuration;
@@ -1248,7 +1281,11 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         _history?.Sample(PositionSeconds, DurationSeconds, IsPlaying && Status == PlaybackStatus.Playing);
-        Notify();
+        if (Math.Abs(PositionSeconds - previousPosition) > 1e-4
+            || Math.Abs(DurationSeconds - previousDuration) > 1e-4)
+        {
+            Notify();
+        }
     }
 
     private void CancelPendingLoad()
@@ -1272,7 +1309,11 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _settingsService.SettingsChanged -= OnSettingsChanged;
         _positionTimer.Stop();
+        _positionTimer.Dispose();
         CancelPendingLoad();
         _mpvHost.Dispose();
     }

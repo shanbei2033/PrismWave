@@ -273,6 +273,162 @@ public sealed class MpvPlaybackEngineHostTests
     }
 
     [Fact]
+    public async Task SavingFavoritesWhileBufferingDoesNotInvalidateTheLoadOrFallbackRoute()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new RetryResolver(), cache, new PlaybackDispatcher(), factory);
+        var song = ListeningHistoryTests.Song(1);
+        player.Play(song);
+        var engine = factory.Created.Last().Engine;
+        var load = engine.LastLoad!.Value;
+        await settings.SaveAsync(settings.Current with { FavoritePaths = [song.Path] });
+        engine.IsPlaying = true;
+        engine.RaisePlaybackStarted(load.Item3, load.Item4);
+        Assert.Equal(PlaybackStatus.Playing, player.Status);
+
+        engine.RaisePlaybackFailed("output failed", load.Item3, load.Item4);
+        Assert.Equal(2, factory.Created.Count);
+        await settings.SaveAsync(settings.Current with { SearchHistory = ["song"] });
+        Assert.Equal(2, factory.Created.Count);
+        var fallback = factory.Created.Last().Engine;
+        var retry = fallback.LastLoad!.Value;
+        fallback.IsPlaying = true;
+        fallback.RaisePlaybackStarted(retry.Item3, retry.Item4);
+        Assert.True(player.IsPlaying);
+    }
+
+    [Fact]
+    public async Task DeviceSwitchWhenAllOutputsFailReportsFailureAndAllowsRetry()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new RetryResolver(), cache, new PlaybackDispatcher(), factory);
+        player.Play(ListeningHistoryTests.Song(1));
+        factory.FailAll = true;
+        await settings.SaveAsync(settings.Current with { AudioOutputDevice = "device-2" });
+        Assert.Equal(PlaybackStatus.Failed, player.Status);
+        Assert.False(player.IsLoading);
+        factory.FailAll = false;
+        player.TogglePlayPause();
+        Assert.Equal(PlaybackStatus.Buffering, player.Status);
+        Assert.Equal("device-2", factory.Created.Last().OutputDevice);
+        Assert.NotNull(factory.Created.Last().Engine.LastLoad);
+    }
+
+    [Fact]
+    public void ResolvingSecondCopyOnlyUpdatesSelectedOccurrenceAndNextStartsItsNeighbor()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new OnlinePlaybackResolver(), cache, new PlaybackDispatcher(), factory);
+        var song = new TrackModel("one", "online://audius/one", "Song", "Artist", "Album", "03:00", null, true, "audius");
+        var middle = ListeningHistoryTests.Song(2);
+        var last = ListeningHistoryTests.Song(3);
+        player.Play(middle, [song, middle, song, last]);
+        player.PlayQueueItemAt(2);
+        Assert.Null(player.Queue[0].PlaybackUrl);
+        Assert.Same(player.Queue[2], player.CurrentTrack);
+        Assert.NotNull(player.CurrentTrack!.PlaybackUrl);
+        player.Next();
+        Assert.Same(last, player.CurrentTrack);
+    }
+
+    [Fact]
+    public void EarlySeekAndDelayedFirstSampleCannotLeaveProgressStuckAtZero()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        var dispatcher = new PlaybackDispatcher();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new RetryResolver(), cache, dispatcher, factory);
+        var a = ListeningHistoryTests.Song(1);
+        var b = ListeningHistoryTests.Song(2);
+        player.Play(a, [a, b]);
+        var engine = factory.Created.Last().Engine;
+        engine.IsPlaying = true;
+        var load = engine.LastLoad!.Value;
+        engine.RaisePlaybackStarted(load.Item3, load.Item4);
+        player.Seek(30);
+        dispatcher.Sample();
+        Assert.Equal(30, player.PositionSeconds);
+        player.Next();
+        load = engine.LastLoad!.Value;
+        engine.RaisePlaybackStarted(load.Item3, load.Item4);
+        dispatcher.Sample();
+        Assert.Equal(0, player.PositionSeconds);
+        engine.PositionSeconds = 8;
+        dispatcher.Sample();
+        engine.PositionSeconds = 9;
+        dispatcher.Sample();
+        Assert.Equal(9, player.PositionSeconds);
+    }
+
+    [Fact]
+    public void PlayNextTargetsSelectedOccurrenceAndRemovingBufferingTrackKeepsAutoplay()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new RetryResolver(), cache, new PlaybackDispatcher(), factory);
+        var a = ListeningHistoryTests.Song(1);
+        var b = ListeningHistoryTests.Song(2);
+        var c = ListeningHistoryTests.Song(3);
+        player.Play(a, [a, b, a]);
+        player.PlayQueueItemAt(2);
+        player.PlayNext(c);
+        Assert.Same(c, player.Queue[3]);
+        player.RemoveQueueItemAt(2);
+        Assert.Same(c, player.CurrentTrack);
+        Assert.True(factory.Created.Last().Engine.LastLoad!.Value.Item2);
+        player.PlayNext(c);
+        Assert.Same(c, player.Queue[2]);
+        Assert.Equal(3, player.Queue.Count);
+    }
+
+    [Fact]
+    public void MissingCacheEntryTriggersFreshResolutionWhenReplayingQueue()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new OnlinePlaybackResolver(), cache, new PlaybackDispatcher(), factory);
+        var stale = new TrackModel("one", "online://audius/one", "Song", "Artist", "Album", "03:00", null,
+            true, "audius", PlaybackUrl: "file:///C:/cache/missing.mp3", OnlineCandidateKey: "cache:old");
+        player.Play(stale);
+        Assert.StartsWith("https://", player.CurrentTrack!.PlaybackSource);
+        Assert.Same(player.CurrentTrack, Assert.Single(player.Queue));
+    }
+
+    [Fact]
+    public void EndQueuedBeforeManualSkipDoesNotSkipAnotherSong()
+    {
+        using var library = new TestSupport.TemporaryMusicLibrary();
+        var settings = new TestSettings(library.Root);
+        var factory = new FakePlaybackEngineFactory();
+        var dispatcher = new PlaybackDispatcher();
+        using var cache = new OnlineAudioCache(settings);
+        using var player = new PlaybackService(settings, new RetryResolver(), cache, dispatcher, factory);
+        var a = ListeningHistoryTests.Song(1);
+        var b = ListeningHistoryTests.Song(2);
+        player.Play(a, [a, b]);
+        dispatcher.Defer = true;
+        factory.Created.Last().Engine.RaisePlaybackEnded();
+        player.Next();
+        dispatcher.Drain();
+        Assert.Same(b, player.CurrentTrack);
+    }
+
+    [Fact]
     public async Task PlaybackServiceSeparatesNaturalEndsManualSkipsSingleLoopAndHits()
     {
         using var library = new TestSupport.TemporaryMusicLibrary();
@@ -371,17 +527,33 @@ public sealed class MpvPlaybackEngineHostTests
 
     private sealed class TestSettings(string directory) : ISettingsService
     {
-        public SettingsSnapshot Current { get; } = new("zh-CN", true, true, "wasapi_shared", "auto", true, 220,
+        public SettingsSnapshot Current { get; private set; } = new("zh-CN", true, true, "wasapi_shared", "auto", true, 220,
             [], [], [], [], [], [], new("", false, 0, DateTimeOffset.MinValue, new Dictionary<string, object?>()),
             OnlineCacheDirectory: directory);
-        public event EventHandler? SettingsChanged { add { } remove { } }
-        public Task SaveAsync(SettingsSnapshot snapshot) => Task.CompletedTask;
+        public event EventHandler? SettingsChanged;
+        public Task SaveAsync(SettingsSnapshot snapshot)
+        {
+            Current = snapshot;
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class PlaybackDispatcher : IUiDispatcher, IUiDispatcherTimer
     {
         public bool HasThreadAccess => true;
-        public void Enqueue(Action action) => action();
+        private readonly Queue<Action> _pending = new();
+        public bool Defer { get; set; }
+        public void Enqueue(Action action)
+        {
+            if (Defer) _pending.Enqueue(action);
+            else action();
+        }
+        public void Drain()
+        {
+            Defer = false;
+            while (_pending.TryDequeue(out var action)) action();
+        }
         public IUiDispatcherTimer CreateTimer(TimeSpan interval) => this;
         public event EventHandler? Tick;
         public void Sample() => Tick?.Invoke(this, EventArgs.Empty);
@@ -393,7 +565,7 @@ public sealed class MpvPlaybackEngineHostTests
     private sealed class FakePlaybackEngineFactory : IPlaybackEngineFactory
     {
         public List<CreatedEngine> Created { get; } = [];
-        public bool FailAll { get; init; }
+        public bool FailAll { get; set; }
         public int Attempts { get; private set; }
 
         public IPlaybackEngine Create(AudioOutputRoute route, string outputDevice)
@@ -422,7 +594,7 @@ public sealed class MpvPlaybackEngineHostTests
         public bool IsDisposed { get; private set; }
         public int StopCount { get; private set; }
         public (double, bool, long, string)? LastLoad { get; private set; }
-        public event EventHandler? PlaybackEnded;
+        public event EventHandler<PlaybackLoadEventArgs>? PlaybackEnded;
         public event EventHandler<PlaybackLoadEventArgs>? PlaybackStarted;
         public event EventHandler<PlaybackFailedEventArgs>? PlaybackFailed;
         public event EventHandler? StateChanged;
@@ -462,7 +634,8 @@ public sealed class MpvPlaybackEngineHostTests
         public void RaisePlaybackFailed(string message, long sequence, string sourceKey) =>
             PlaybackFailed?.Invoke(this, new PlaybackFailedEventArgs(message, sequence, sourceKey));
 
-        public void RaisePlaybackEnded() => PlaybackEnded?.Invoke(this, EventArgs.Empty);
+        public void RaisePlaybackEnded() =>
+            PlaybackEnded?.Invoke(this, new PlaybackLoadEventArgs(LastLoad?.Item3 ?? 0, LastLoad?.Item4 ?? ""));
         public void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -39,6 +39,9 @@ public sealed class LyricsLinePresenter : Control
     private LyricsKaraokeReveal? _karaokeReveal;
     private DrawingGroup? _baseDrawing;
     private DrawingGroup? _highlightDrawing;
+    private bool _hasAppliedState;
+    private double _lastTop, _lastScale, _lastOpacity, _lastBlurAmount, _lastKaraoke, _lastActivation, _lastHorizontalOffset, _lastBrowseClarity;
+    private Rect _lastStageViewport;
 
     /// <summary>行盒高度（含行距余量），由布局缓存提供。</summary>
     public double LineHeight { get; private set; }
@@ -55,6 +58,7 @@ public sealed class LyricsLinePresenter : Control
     public void SetContent(FormattedText baseText, FormattedText highlightText, double lineHeight, string text)
     {
         _text = text;
+        _hasAppliedState = false;
         ReleaseDrawings();
         _baseText = baseText;
         _highlightText = highlightText;
@@ -67,6 +71,7 @@ public sealed class LyricsLinePresenter : Control
     internal void SetContent(FormattedText baseText, Func<FormattedText> highlightFactory, double lineHeight, string text)
     {
         _text = text;
+        _hasAppliedState = false;
         ReleaseDrawings();
         _baseText = baseText;
         _highlightText = null;
@@ -79,6 +84,7 @@ public sealed class LyricsLinePresenter : Control
 
     internal void ClearContent()
     {
+        _hasAppliedState = false;
         _baseText = null;
         _highlightText = null;
         _highlightFactory = null;
@@ -94,6 +100,7 @@ public sealed class LyricsLinePresenter : Control
         base.OnPropertyChanged(change);
         if (change.Property == IsVisibleProperty && !IsVisible)
         {
+            _hasAppliedState = false;
             ReleaseBlurredBitmap();
             ReleaseDrawings();
             if (_highlightFactory is not null) _highlightText = null;
@@ -112,6 +119,31 @@ public sealed class LyricsLinePresenter : Control
         Rect viewport = default,
         double browseClarity = 0)
     {
+        if (_hasAppliedState
+            && _lastTop == top
+            && _lastScale == scale
+            && _lastOpacity == opacity
+            && _lastBlurAmount == blurAmount
+            && _lastKaraoke == karaokeProgress
+            && _lastActivation == activation
+            && _lastHorizontalOffset == horizontalOffset
+            && _lastStageViewport == viewport
+            && _lastBrowseClarity == browseClarity)
+        {
+            return;
+        }
+
+        _hasAppliedState = true;
+        _lastTop = top;
+        _lastScale = scale;
+        _lastOpacity = opacity;
+        _lastBlurAmount = blurAmount;
+        _lastKaraoke = karaokeProgress;
+        _lastActivation = activation;
+        _lastHorizontalOffset = horizontalOffset;
+        _lastStageViewport = viewport;
+        _lastBrowseClarity = browseClarity;
+
         // Avalonia Matrix 为行向量约定（p' = p*M1*M2，M1 先作用），关于锚点 (0, LineHeight/2) 缩放：
         // T(0,-a) × S × T(0,+a)，再并上位移。顺序写反会把内容拉向原点。
         var anchorY = LineHeight / 2;
@@ -153,9 +185,19 @@ public sealed class LyricsLinePresenter : Control
         var bounds = viewport.TransformToAABB(_transform.Matrix.Invert());
         var ink = new Rect(-_horizontalOffset, 0, text.Width, LineHeight).Inflate(EdgePadding);
         var mask = LyricsEdgeFade.MaskBounds(bounds, ink, _horizontalOffset);
-        if (mask.Width <= 0) return default;
+        if (mask.Width <= 0)
+        {
+            ReleaseEdgeBitmap();
+            return default;
+        }
         _edgeBitmap ??= BuildBlurredBitmap(text, EdgeSigma, EdgePadding);
         return mask;
+    }
+
+    private void ReleaseEdgeBitmap()
+    {
+        _edgeBitmap?.Dispose();
+        _edgeBitmap = null;
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -176,11 +218,12 @@ public sealed class LyricsLinePresenter : Control
             var ink = new Rect(-EdgePadding - _horizontalOffset, -EdgePadding,
                 edge.PixelSize.Width, edge.PixelSize.Height);
             using var clip = context.PushClip(ink.Intersect(_edgeViewport));
+            var pushInk = _inkOpacity < 0.999;
             using (context.PushOpacityMask(LyricsEdgeFade.BlurMask, _edgeViewport))
-            using (context.PushOpacity(_inkOpacity))
+            using (pushInk ? context.PushOpacity(_inkOpacity) : default)
                 context.DrawImage(edge, ink);
             using (context.PushOpacityMask(LyricsEdgeFade.NormalMask, _edgeViewport))
-            using (context.PushOpacity(_inkOpacity))
+            using (pushInk ? context.PushOpacity(_inkOpacity) : default)
                 DrawLine(context);
             return;
         }
@@ -189,7 +232,9 @@ public sealed class LyricsLinePresenter : Control
 
     private void DrawLine(DrawingContext context)
     {
-        using var horizontal = context.PushTransform(Matrix.CreateTranslation(-_horizontalOffset, 0));
+        using var horizontal = _horizontalOffset != 0
+            ? context.PushTransform(Matrix.CreateTranslation(-_horizontalOffset, 0))
+            : default;
         if (_blurMix <= 0.02)
         {
             DrawSharp(context, 1);
@@ -220,7 +265,7 @@ public sealed class LyricsLinePresenter : Control
     private void DrawSharp(DrawingContext context, double opacity)
     {
         if (_baseText is null) return;
-        using var opacityPush = context.PushOpacity(opacity);
+        using var opacityPush = opacity < 0.999 ? context.PushOpacity(opacity) : default;
         (_baseDrawing ??= RecordText(_baseText)).Draw(context);
         if (_karaokeProgress > 0 && _activation > 0.001)
             _highlightText ??= _highlightFactory?.Invoke();

@@ -6,5 +6,5 @@ public static class ApplicationVersion
 {
     public static string Current { get; } = typeof(ApplicationVersion).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
-        ?? typeof(ApplicationVersion).Assembly.GetName().Version?.ToString(3) ?? "2.5.3";
+        ?? typeof(ApplicationVersion).Assembly.GetName().Version?.ToString(3) ?? "2.5.4";
 }

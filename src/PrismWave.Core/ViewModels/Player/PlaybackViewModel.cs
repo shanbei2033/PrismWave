@@ -508,6 +508,26 @@ public sealed partial class PlaybackViewModel : ObservableObject
     public void CompleteQueueReorder()
     {
         _isQueueReorderActive = false;
+        if (_observedQueueRevision != _playbackService.QueueRevision)
+        {
+            // A resolution or an external queue edit landed during the drag.
+            // Rebase the drop on the live records only if the same rows remain.
+            var current = _playbackService.Queue;
+            if (Queue.Select(t => t.Id).SequenceEqual(current.Select(t => t.Id)))
+            {
+                var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+                var latest = new Dictionary<string, TrackModel>(StringComparer.Ordinal);
+                foreach (var track in current)
+                {
+                    var occurrence = occurrences.GetValueOrDefault(track.Id);
+                    occurrences[track.Id] = occurrence + 1;
+                    latest[$"{track.Id}\u001f{occurrence}"] = track;
+                }
+                _playbackService.ReorderQueue(QueueItems.Select(item => latest[item.EntryId]).ToArray());
+            }
+            Refresh();
+            return;
+        }
         _playbackService.ReorderQueue(QueueItems.Select(item => item.Track).ToArray());
     }
 
@@ -866,6 +886,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
     private void RefreshQueueCurrentState()
     {
+        var currentIndex = _playbackService.CurrentQueueIndex;
         for (var index = 0; index < QueueItems.Count; index++)
         {
             var item = QueueItems[index];
@@ -873,7 +894,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
                 item.Track,
                 index + 1,
                 item.CoverPath,
-                index == _playbackService.CurrentQueueIndex);
+                index == currentIndex);
         }
     }
 

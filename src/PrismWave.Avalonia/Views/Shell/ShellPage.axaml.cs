@@ -17,6 +17,7 @@ using PrismWave.Avalonia.Views.Player;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Infrastructure.Navigation;
 using PrismWave_WinUI.ViewModels.Shell;
+using SkiaSharp;
 
 namespace PrismWave.Avalonia.Views.Shell;
 
@@ -31,6 +32,10 @@ public partial class ShellPage : UserControl
     private ShellViewModel Shell => _shell;
     private string _displayedRoute = "";
     private PropertyReturnState? _propertiesReturn;
+    private readonly ScaleTransform _dockIndicatorScale = new(1, 1);
+    private readonly TranslateTransform _dockIndicatorOffset = new(0, 0);
+    private double _playerVisualProgress;
+    private int _immersiveOcclusionRevision;
     private sealed record PropertyReturnState(string Route, Control? Page, Control? Immersive,
         bool QueueOpen, Control? Focus, (ScrollViewer View, Vector Offset)[] Scrolls);
 
@@ -55,7 +60,12 @@ public partial class ShellPage : UserControl
         {
             if (e.OffsetDelta != default) ShellBottomPlayerBar.RefreshBackdrop();
         }, RoutingStrategies.Bubble, handledEventsToo: true);
+        PlayerReveal.TransitionStateChanged += OnPlayerRevealTransitionChanged;
+        PlayerReveal.VisualProgressChanged += UpdateDockIndicator;
+        DockIndicator.RenderTransform = new TransformGroup { Children = { _dockIndicatorScale, _dockIndicatorOffset } };
         DataContext = Shell;
+        _playerVisualProgress = Shell.IsPlayerExpanded ? 1 : 0;
+        UpdateDockIndicator(_playerVisualProgress);
         DockProgress = Shell.FloatingDockEnabled ? 1 : 0;
         Nav.PropertyChanged += (_, args) =>
         {
@@ -120,6 +130,7 @@ public partial class ShellPage : UserControl
         }
 
         _isShellLoaded = false;
+        SetUnderlyingShellOccluded(false);
         EndCoverFlight();
         MotionPreferences.Changed -= UpdateDockMotion;
         Shell.NavigationRequested -= Shell_NavigationRequested;
@@ -182,6 +193,7 @@ public partial class ShellPage : UserControl
         {
             _propertiesReturn ??= CapturePropertiesReturn();
             Shell.CloseQueuePaneCommand.Execute(null);
+            SetUnderlyingShellOccluded(false);
             EndCoverFlight();
             _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
             ShowRoute(request.Route);
@@ -199,7 +211,10 @@ public partial class ShellPage : UserControl
                 _propertiesReturn = null;
                 ContentHost.Content = saved.Page;
                 if (saved.Immersive is not null)
+                {
                     ShowImmersive(FullPlayOverlay, FullPlayHost, saved.Immersive);
+                    ScheduleUnderlyingShellOcclusion(FullPlayOverlay.TransitionTask);
+                }
                 else HideFullPlay();
                 _displayedRoute = request.Route;
                 SyncSelection(request.Route);
@@ -244,15 +259,60 @@ public partial class ShellPage : UserControl
     private void ShowImmersive(string route)
     {
         // Reuse the exiting page so a second click does not replace its bitmap or lyrics.
-        if (route == "FullPlay" && CoverFlight.Active && FullPlayHost.Content is FullPlayPage)
+        if (route == "FullPlay" && CoverFlight.Active && FullPlayHost.Content is FullPlayPage existing)
         {
+            SetUnderlyingShellOccluded(false);
             FullPlayOverlay.IsExpanded = true;
+            existing.BeginEntranceTransition(FullPlayOverlay.TransitionTask);
+            ScheduleUnderlyingShellOcclusion(FullPlayOverlay.TransitionTask);
             return;
         }
         EndCoverFlight();
         var page = _createPage(route);
-        if (page is FullPlayPage player && !FullPlayOverlay.IsVisible) BeginCoverFlight(player);
+        if (page is FullPlayPage player && !FullPlayOverlay.IsVisible)
+        {
+            SetUnderlyingShellOccluded(false);
+            BeginCoverFlight(player);
+        }
         ShowImmersive(FullPlayOverlay, FullPlayHost, page);
+        if (page is FullPlayPage fullPlay) fullPlay.BeginEntranceTransition(FullPlayOverlay.TransitionTask);
+        ScheduleUnderlyingShellOcclusion(FullPlayOverlay.TransitionTask);
+    }
+
+    private void ScheduleUnderlyingShellOcclusion(Task entranceTransition)
+    {
+        var revision = ++_immersiveOcclusionRevision;
+        if (entranceTransition.IsCompleted)
+        {
+            if (FullPlayOverlay.IsExpanded && FullPlayOverlay.Opacity >= 0.999)
+                SetUnderlyingShellOccluded(true);
+            return;
+        }
+        _ = OccludeAfterTransitionAsync(entranceTransition, revision);
+    }
+
+    private async Task OccludeAfterTransitionAsync(Task entranceTransition, int revision)
+    {
+        try { await entranceTransition; }
+        catch (OperationCanceledException) { return; }
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (revision != _immersiveOcclusionRevision || !_isShellLoaded) return;
+            if (FullPlayOverlay.IsExpanded && FullPlayOverlay.IsVisible && FullPlayOverlay.Opacity >= 0.999)
+                SetUnderlyingShellOccluded(true);
+        });
+    }
+
+    // Avalonia's compositor does not perform opaque occlusion culling across sibling subtrees.
+    // Setting Opacity = 0 on Nav and PlayerLayer once the opaque FullPlay/Hits overlay settles
+    // causes ServerCompositionVisual.Render to early-return (skipping HomePage artwork and
+    // DockGlass snapshot+blur passes on every backdrop frame) while keeping live layout bounds.
+    private void SetUnderlyingShellOccluded(bool occluded)
+    {
+        if (!occluded) ++_immersiveOcclusionRevision;
+        var targetOpacity = occluded ? 0d : 1d;
+        if (Nav.Opacity != targetOpacity) Nav.Opacity = targetOpacity;
+        if (PlayerLayer.Opacity != targetOpacity) PlayerLayer.Opacity = targetOpacity;
     }
 
     private void BeginCoverFlight(FullPlayPage page)
@@ -280,8 +340,12 @@ public partial class ShellPage : UserControl
 
     private void HideFullPlay()
     {
-        if (FullPlayOverlay.IsExpanded && FullPlayHost.Content is FullPlayPage page &&
-            FullPlayHost.TransitionTask.IsCompleted && !CoverFlight.Active) BeginCoverFlight(page);
+        SetUnderlyingShellOccluded(false);
+        if (FullPlayOverlay.IsExpanded && FullPlayHost.Content is FullPlayPage page)
+        {
+            if (FullPlayHost.TransitionTask.IsCompleted && !CoverFlight.Active) BeginCoverFlight(page);
+            if (MotionPreferences.AnimationsEnabled) page.PauseBackdropMotion();
+        }
         _ = HideFullPlayAsync(FullPlayOverlay, FullPlayHost);
     }
 
@@ -363,7 +427,7 @@ public partial class ShellPage : UserControl
         ShellBottomPlayerBar.Classes.Set("motion", MotionPreferences.AnimationsEnabled);
         Transitions = MotionPreferences.AnimationsEnabled
             ? new Transitions { new DoubleTransition { Property = DockProgressProperty,
-                Duration = TimeSpan.FromMilliseconds(280), Easing = new SplineEasing(.22, .75, .25, 1) } }
+                Duration = TimeSpan.FromMilliseconds(320), Easing = new SplineEasing(.22, 1, .36, 1) } }
             : null;
     }
 
@@ -390,16 +454,75 @@ public partial class ShellPage : UserControl
             Shell.ToggleDockCommand.Execute(null);
     }
 
+    private void UpdateDockIndicator(double barProgress)
+    {
+        _playerVisualProgress = barProgress;
+        var show = Shell.FloatingDockEnabled && barProgress < 0.48;
+        var t = show ? Math.Clamp((0.48 - barProgress) / 0.48, 0, 1) : 0;
+        var eased = t * t * (3 - 2 * t);
+        DockIndicator.IsVisible = eased > 0.001;
+        DockIndicator.Opacity = eased;
+        _dockIndicatorScale.ScaleX = 0.52 + 0.48 * eased;
+        _dockIndicatorOffset.Y = 6 * (1 - eased);
+    }
+
+    private void OnPlayerRevealTransitionChanged(bool active, bool expanding)
+    {
+        SKRectI? restingCaptureArea = null;
+        if (active && expanding) restingCaptureArea = ComputeRestingDockCaptureArea();
+        ShellBottomPlayerBar.SetRevealTransition(active, expanding, restingCaptureArea);
+    }
+
+    private SKRectI? ComputeRestingDockCaptureArea()
+    {
+        if (TopLevel.GetTopLevel(this) is not { } topLevel) return null;
+        var width = PlayerLayer.Bounds.Width;
+        var fallbackHeight = Shell.FloatingDockEnabled ? 92d : 100d;
+        var height = Math.Max(fallbackHeight, Math.Max(PlayerLayer.Bounds.Height, ShellBottomPlayerBar.Bounds.Height));
+        if (width <= 0 || height <= 0) return null;
+        if (PlayerLayer.TranslatePoint(default, topLevel) is not { } origin) return null;
+
+        var scale = topLevel.RenderScaling;
+        if (!(scale > 0) || !double.IsFinite(scale)) scale = 1;
+        var maxWidth = Math.Max(1, (int)Math.Floor(topLevel.ClientSize.Width * scale));
+        var maxHeight = Math.Max(1, (int)Math.Floor(topLevel.ClientSize.Height * scale));
+        var bottomEdge = origin.Y + PlayerLayer.Bounds.Height;
+        var left = Math.Clamp((int)Math.Floor(origin.X * scale), 0, maxWidth - 1);
+        var top = Math.Clamp((int)Math.Floor((bottomEdge - height) * scale), 0, maxHeight - 1);
+        var right = Math.Clamp((int)Math.Ceiling((origin.X + width) * scale), left + 1, maxWidth);
+        // Extend capture to window bottom so the pill's slide-in path through the 14px bottom gap is covered 1:1.
+        return new SKRectI(left, top, right, maxHeight);
+    }
+
+    private SKRectI? ComputeMorphStripCaptureArea()
+    {
+        if (TopLevel.GetTopLevel(this) is not { } topLevel) return null;
+        var scale = topLevel.RenderScaling;
+        if (!(scale > 0) || !double.IsFinite(scale)) scale = 1;
+        var maxWidth = Math.Max(1, (int)Math.Floor(topLevel.ClientSize.Width * scale));
+        var maxHeight = Math.Max(1, (int)Math.Floor(topLevel.ClientSize.Height * scale));
+        var stripHeight = (int)Math.Ceiling(116 * scale);
+        var top = Math.Clamp(maxHeight - stripHeight, 0, maxHeight - 1);
+        return new SKRectI(0, top, maxWidth, maxHeight);
+    }
+
     private void LayoutPlayer()
     {
         var progress = Math.Clamp(DockProgress, 0, 1);
         var sidebar = Nav.IsPaneOpen ? Nav.OpenPaneLength : Nav.CompactPaneLength;
         var inset = Math.Max(16, (Bounds.Width - sidebar - 1180) / 2);
-        QueueOverlay.Margin = new Thickness(0, 46, 0, 6 * progress);
-        PlayerLayer.Margin = new Thickness((sidebar + inset) * progress, 0, inset * progress, 14 * progress);
-        SidebarLayout.Margin = new Thickness(0, 46, 0, 100 * (1 - progress));
-        ContentHost.Margin = new Thickness(0, 0, 0, 100 * (1 - progress));
-        ShellBottomPlayerBar.SetDockProgress(progress);
+        var queueMargin = new Thickness(0, 46, 0, 6 * progress);
+        if (QueueOverlay.Margin != queueMargin) QueueOverlay.Margin = queueMargin;
+        var playerMargin = new Thickness((sidebar + inset) * progress, 0, inset * progress, 14 * progress);
+        if (PlayerLayer.Margin != playerMargin) PlayerLayer.Margin = playerMargin;
+        var sidebarMargin = new Thickness(0, 46, 0, 100 * (1 - progress));
+        if (SidebarLayout.Margin != sidebarMargin) SidebarLayout.Margin = sidebarMargin;
+        // Avoid re-measuring the entire routed page on every frame of the dock morph.
+        var contentMargin = Shell.FloatingDockEnabled || progress > 0 ? default : new Thickness(0, 0, 0, 100);
+        if (ContentHost.Margin != contentMargin) ContentHost.Margin = contentMargin;
+        var morphStrip = progress is > 0 and < 1 ? ComputeMorphStripCaptureArea() : null;
+        ShellBottomPlayerBar.SetDockProgress(progress, morphStrip);
+        UpdateDockIndicator(_playerVisualProgress);
     }
 
     private void SyncSelection(string route)

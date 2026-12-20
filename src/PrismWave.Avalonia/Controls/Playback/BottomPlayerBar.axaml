@@ -10,7 +10,6 @@
       <Setter Property="Background" Value="#3823232D" />
       <Setter Property="BorderBrush" Value="#1FFFFFFF" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="BoxShadow" Value="0 7 24 -3 #40000000" />
     </Style>
     <Style Selector="playback|BottomPlayerBar.floating.motion Button.icon, playback|BottomPlayerBar.floating.motion Button.transportPlay">
       <Setter Property="RenderTransform" Value="scale(1)" />
@@ -28,6 +27,7 @@
     <Style Selector="playback|BottomPlayerBar.floating TextBlock.detail"><Setter Property="Foreground" Value="#F0F0F6" /></Style>
   </UserControl.Styles>
   <Grid>
+  <playback:DockShadow x:Name="Shadow" IsVisible="False" IsHitTestVisible="False" />
   <playback:DockGlass x:Name="Glass" IsVisible="False" IsHitTestVisible="False" />
   <Border x:Name="PlayerSurface" MinHeight="100" Padding="22,10">
     <Grid x:Name="PlayerLayout" ColumnDefinitions="*,440,*" ColumnSpacing="26">

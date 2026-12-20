@@ -59,8 +59,9 @@
     </SplitView>
     <Grid x:Name="PlayerLayer" Grid.RowSpan="2" VerticalAlignment="Bottom">
       <Border x:Name="DockIndicator" Width="46" Height="4" CornerRadius="2" Background="#70FFFFFF"
-              HorizontalAlignment="Center" VerticalAlignment="Bottom" IsHitTestVisible="False" IsVisible="{Binding !IsPlayerExpanded}" />
-      <media:AnimatedReveal x:Name="PlayerReveal" EnterDuration="0:0:0.42" ExitDuration="0:0:0.26" ClosedScale="0.96" IsExpanded="{Binding IsPlayerExpanded}" ClosedOffsetY="124">
+              HorizontalAlignment="Center" VerticalAlignment="Bottom" IsHitTestVisible="False"
+              RenderTransformOrigin="50%,50%" />
+      <media:AnimatedReveal x:Name="PlayerReveal" CohesiveDockMotion="True" EnterDuration="0:0:0.34" ExitDuration="0:0:0.24" ClosedScale="0.96" IsExpanded="{Binding IsPlayerExpanded}" ClosedOffsetY="106">
         <playback:BottomPlayerBar x:Name="ShellBottomPlayerBar" DockCommand="{Binding #ShellRoot.DataContext.ToggleDockCommand}"
                                   DockLabel="{Binding #ShellRoot.DataContext.DockToggleLabel}"
                                   DataContext="{Binding Playback}" FullPlayCommand="{Binding #ShellRoot.DataContext.OpenFullPlayCommand}"

@@ -54,7 +54,7 @@
     </Style>
   </Window.Styles>
 
-  <media:RoundedSurface x:Name="WindowSurface" CornerRadius="12" Background="{StaticResource PrismSurfaceBrush}">
+  <Border x:Name="WindowSurface" CornerRadius="12" ClipToBounds="True" Background="{StaticResource PrismSurfaceBrush}">
     <Panel>
       <ContentControl x:Name="ShellHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       <controls:UpdateNotification x:Name="StartupUpdateNotification" HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -80,5 +80,5 @@
         </Button>
       </StackPanel>
     </Panel>
-  </media:RoundedSurface>
+  </Border>
 </Window>

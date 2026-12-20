@@ -135,6 +135,8 @@ public sealed partial class LibraryService : ILibraryService
         var (revision, scanCancellation) = BeginScan(cancellationToken);
         try
         {
+            var scanToken = scanCancellation.Token;
+            scanToken.ThrowIfCancellationRequested();
             IsScanning = true;
             Error = null;
             ReplaceFolders(_settingsService.Current.LibraryFolders);
@@ -147,9 +149,7 @@ public sealed partial class LibraryService : ILibraryService
                 if (IsCurrentScan(revision))
                 {
                     _folderStatuses.Clear();
-                    var onlineTracks = new List<TrackModel>();
-                    MergeOnlineTracks(onlineTracks, _settingsService.Current.OnlineLibraryTracks);
-                    ReplaceTracks(onlineTracks, _settingsService.Current.FavoriteOrderPaths);
+                    RestoreOnlineTracks();
                     IsScanning = false;
                     ScanProgress = new LibraryScanProgress(revision, LibraryScanPhase.Completed, 0, 0, null);
                     Notify();
@@ -175,7 +175,8 @@ public sealed partial class LibraryService : ILibraryService
                 _folders.ToList(),
                 customCovers,
                 progress,
-                scanCancellation.Token);
+                scanToken);
+            scanToken.ThrowIfCancellationRequested();
             if (!IsCurrentScan(revision))
             {
                 return;
@@ -184,6 +185,7 @@ public sealed partial class LibraryService : ILibraryService
             ReplaceFolderStatuses(scanResult.FolderStatuses);
             if (scanResult.FatalError is not null)
             {
+                if (_tracks.Count == 0) RestoreOnlineTracks();
                 Error = scanResult.FatalError;
                 ScanProgress = new LibraryScanProgress(
                     revision,
@@ -195,24 +197,11 @@ public sealed partial class LibraryService : ILibraryService
                 return;
             }
 
-            var ordered = ApplyStoredTrackOrder(
-                scanResult.Tracks,
-                settings.TrackOrderPaths,
-                settings.HiddenTrackPaths);
-
-            var activePaths = ordered.Select(track => track.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var favoritePaths = settings.FavoritePaths
-                .Where(activePaths.Contains)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var favoriteSet = favoritePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var favoriteOrder = SanitizeOrder(settings.FavoriteOrderPaths, favoritePaths, activePaths);
-            var tracks = ordered
-                .Select(track => track with { IsFavorite = favoriteSet.Contains(track.Path) })
-                .ToList();
-
-            MergeOnlineTracks(tracks, settings.OnlineLibraryTracks);
-            ReplaceTracks(tracks, favoriteOrder);
+            // Metadata enumeration may take minutes. Only the file list belongs to
+            // this scan; favorites, hidden tracks and online entries are live edits.
+            settings = _settingsService.Current;
+            var tracks = BuildTracks(scanResult.Tracks, settings);
+            ReplaceTracks(tracks, settings.FavoriteOrderPaths);
             Error = scanResult.Warnings.FirstOrDefault();
             ScanProgress = new LibraryScanProgress(
                 revision,
@@ -222,17 +211,14 @@ public sealed partial class LibraryService : ILibraryService
                 null);
             StartupLog.Write($"library.scan.complete: tracks={tracks.Count}, albums={_albums.Count}, artists={_artists.Count}");
 
+            // An incomplete scan is not evidence that a song was removed.
+            if (scanResult.Warnings.Count > 0 || scanResult.FolderStatuses.Any(folder => !folder.IsAvailable))
+                return;
+
             var normalizedOrder = tracks.Select(track => track.Path).ToList();
-            if (!SequenceEqual(settings.TrackOrderPaths, normalizedOrder)
-                || !SequenceEqual(settings.FavoritePaths, favoritePaths)
-                || !SequenceEqual(settings.FavoriteOrderPaths, favoriteOrder))
+            if (!SequenceEqual(settings.TrackOrderPaths, normalizedOrder))
             {
-                await SaveSettingsAsync(settings with
-                {
-                    TrackOrderPaths = normalizedOrder,
-                    FavoritePaths = favoritePaths,
-                    FavoriteOrderPaths = favoriteOrder
-                });
+                await SaveSettingsAsync(settings with { TrackOrderPaths = normalizedOrder });
             }
         }
         catch (OperationCanceledException) when (scanCancellation.IsCancellationRequested)
@@ -272,7 +258,7 @@ public sealed partial class LibraryService : ILibraryService
     {
         if (track.IsRemote)
         {
-            await ToggleOnlineFavoriteAsync(track);
+            await SaveOnlineTrackAsync(track, toggleFavorite: true);
             return;
         }
 
@@ -302,12 +288,14 @@ public sealed partial class LibraryService : ILibraryService
             FavoritePaths = favorites,
             FavoriteOrderPaths = favoriteOrder
         });
-        ApplyFavoriteFlags(favorites, favoriteOrder);
+        ApplyFavoriteFlags(_settingsService.Current.FavoritePaths, _settingsService.Current.FavoriteOrderPaths);
         StartupLog.Write($"library.favorite: path={track.Path}, favorite={favorites.Contains(track.Path, StringComparer.OrdinalIgnoreCase)}");
         Notify();
     }
 
-    public async Task AddOnlineTrackAsync(TrackModel track)
+    public Task AddOnlineTrackAsync(TrackModel track) => SaveOnlineTrackAsync(track, toggleFavorite: false);
+
+    private async Task SaveOnlineTrackAsync(TrackModel track, bool toggleFavorite)
     {
         if (!track.IsRemote || string.IsNullOrWhiteSpace(track.Path))
         {
@@ -315,15 +303,31 @@ public sealed partial class LibraryService : ILibraryService
         }
 
         var descriptor = track.Path;
-        var entries = (_settingsService.Current.OnlineLibraryTracks ?? [])
-            .Where(e => !PathsEqual(e.Path, descriptor))
-            .ToList();
-        var stored = (_settingsService.Current.OnlineLibraryTracks ?? []).FirstOrDefault(e => PathsEqual(e.Path, descriptor));
+        var settings = _settingsService.Current;
+        var entries = (settings.OnlineLibraryTracks ?? []).ToList();
+        var index = entries.FindIndex(e => PathsEqual(EntryPath(e), descriptor));
+        var stored = index >= 0 ? entries[index] : null;
         var current = _tracks.FirstOrDefault(t => PathsEqual(t.Path, descriptor));
-        track = track with { IsFavorite = track.IsFavorite || stored?.IsFavorite == true || current?.IsFavorite == true };
-        entries.Add(ToEntry(track));
+        var favorite = toggleFavorite
+            ? stored?.IsFavorite != true
+            : track.IsFavorite || stored?.IsFavorite == true || current?.IsFavorite == true;
+        if (toggleFavorite && current is not null) track = current;
+        track = OnlinePlaybackTrack.ForStorage(track) with { IsFavorite = favorite };
+        if (index < 0) entries.Add(ToEntry(track));
+        else entries[index] = toggleFavorite
+            ? stored! with { Path = descriptor, IsFavorite = favorite }
+            : ToEntry(track);
 
-        await SaveSettingsAsync(_settingsService.Current with { OnlineLibraryTracks = entries });
+        var order = settings.FavoriteOrderPaths.ToList();
+        if (!favorite) order.RemoveAll(path => PathsEqual(path, descriptor));
+        else if (!order.Contains(descriptor, StringComparer.OrdinalIgnoreCase)) order.Add(descriptor);
+        await SaveSettingsAsync(settings with { OnlineLibraryTracks = entries, FavoriteOrderPaths = order });
+        if (!ReferenceEquals(entries, _settingsService.Current.OnlineLibraryTracks))
+        {
+            var latest = _settingsService.Current.OnlineLibraryTracks?.FirstOrDefault(e => PathsEqual(EntryPath(e), descriptor));
+            if (latest is null) return;
+            track = FromEntry(latest);
+        }
 
         var existingIndex = _tracks.FindIndex(t => PathsEqual(t.Path, descriptor));
         if (existingIndex >= 0)
@@ -336,7 +340,7 @@ public sealed partial class LibraryService : ILibraryService
         }
 
         RebuildDerivedCollections(_settingsService.Current.FavoriteOrderPaths);
-        StartupLog.Write($"library.online.add: provider={track.Provider}, title=\"{track.Title}\"");
+        StartupLog.Write($"library.online.save: provider={track.Provider}, favorite={track.IsFavorite}");
         Notify();
     }
 
@@ -345,51 +349,10 @@ public sealed partial class LibraryService : ILibraryService
         return _tracks.Any(t => t.IsRemote && PathsEqual(t.Path, descriptor));
     }
 
-    private async Task ToggleOnlineFavoriteAsync(TrackModel track)
-    {
-        var descriptor = track.Path;
-        var entries = (_settingsService.Current.OnlineLibraryTracks ?? []).ToList();
-        var index = entries.FindIndex(e => PathsEqual(e.Path, descriptor));
-
-        if (index < 0)
-        {
-            var entry = ToEntry(track) with { IsFavorite = true };
-            entries.Add(entry);
-            await SaveSettingsAsync(_settingsService.Current with { OnlineLibraryTracks = entries });
-
-            var trackWithFavorite = track with { IsFavorite = true };
-            var existingIndex = _tracks.FindIndex(t => PathsEqual(t.Path, descriptor));
-            if (existingIndex >= 0)
-            {
-                _tracks[existingIndex] = trackWithFavorite;
-            }
-            else
-            {
-                _tracks.Add(trackWithFavorite);
-            }
-        }
-        else
-        {
-            var existing = entries[index];
-            entries[index] = existing with { IsFavorite = !existing.IsFavorite };
-            await SaveSettingsAsync(_settingsService.Current with { OnlineLibraryTracks = entries });
-
-            var trackIndex = _tracks.FindIndex(t => PathsEqual(t.Path, descriptor));
-            if (trackIndex >= 0)
-            {
-                _tracks[trackIndex] = _tracks[trackIndex] with { IsFavorite = !_tracks[trackIndex].IsFavorite };
-            }
-        }
-
-        RebuildDerivedCollections(_settingsService.Current.FavoriteOrderPaths);
-        StartupLog.Write($"library.online.favorite: descriptor={descriptor}");
-        Notify();
-    }
-
     public async Task PersistTrackOrderAsync(IReadOnlyList<TrackModel> visibleTracks)
     {
         var reordered = MergeVisibleOrder(
-            _tracks.Select(track => track.Path).ToList(),
+            IncludeUnavailable(_settingsService.Current.TrackOrderPaths, _tracks),
             visibleTracks.Select(track => track.Path).ToList());
         if (reordered.Count == 0)
         {
@@ -405,7 +368,7 @@ public sealed partial class LibraryService : ILibraryService
     public async Task PersistFavoriteOrderAsync(IReadOnlyList<TrackModel> visibleTracks)
     {
         var reordered = MergeVisibleOrder(
-            _favorites.Select(track => track.Path).ToList(),
+            IncludeUnavailable(_settingsService.Current.FavoriteOrderPaths, _favorites),
             visibleTracks.Select(track => track.Path).ToList());
         if (reordered.Count == 0)
         {
@@ -424,9 +387,15 @@ public sealed partial class LibraryService : ILibraryService
         {
             var descriptor = track.Path;
             var entries = (_settingsService.Current.OnlineLibraryTracks ?? [])
-                .Where(e => !PathsEqual(e.Path, descriptor))
+                .Where(e => !PathsEqual(EntryPath(e), descriptor))
                 .ToList();
-            await SaveSettingsAsync(_settingsService.Current with { OnlineLibraryTracks = entries });
+            await SaveSettingsAsync(_settingsService.Current with
+            {
+                OnlineLibraryTracks = entries,
+                TrackOrderPaths = _settingsService.Current.TrackOrderPaths.Where(p => !PathsEqual(p, descriptor)).ToList(),
+                FavoriteOrderPaths = _settingsService.Current.FavoriteOrderPaths.Where(p => !PathsEqual(p, descriptor)).ToList()
+            });
+            if (_settingsService.Current.OnlineLibraryTracks?.Any(e => PathsEqual(EntryPath(e), descriptor)) == true) return;
             _tracks.RemoveAll(t => PathsEqual(t.Path, descriptor));
             RebuildDerivedCollections(_settingsService.Current.FavoriteOrderPaths);
             StartupLog.Write($"library.online.remove: descriptor={descriptor}");
@@ -517,19 +486,24 @@ public sealed partial class LibraryService : ILibraryService
         Notify();
     }
 
-    private static IReadOnlyList<TrackModel> ApplyStoredTrackOrder(
-        IReadOnlyList<TrackModel> tracks,
-        IReadOnlyList<string> savedOrder,
-        IReadOnlyList<string> hiddenPaths)
+    private static List<TrackModel> BuildTracks(IReadOnlyList<TrackModel> local, SettingsSnapshot settings)
     {
-        var hidden = hiddenPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var byPath = tracks
-            .Where(track => !hidden.Contains(track.Path))
-            .GroupBy(track => track.Path, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var hidden = settings.HiddenTrackPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var favorites = settings.FavoritePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var byPath = new Dictionary<string, TrackModel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var track in local)
+        {
+            if (!hidden.Contains(track.Path))
+                byPath.TryAdd(track.Path, track with { IsFavorite = favorites.Contains(track.Path) });
+        }
+        foreach (var entry in settings.OnlineLibraryTracks ?? [])
+        {
+            var track = FromEntry(entry);
+            byPath.TryAdd(track.Path, track);
+        }
         var ordered = new List<TrackModel>(byPath.Count);
 
-        foreach (var path in savedOrder)
+        foreach (var path in settings.TrackOrderPaths)
         {
             if (byPath.Remove(path, out var track))
             {
@@ -537,27 +511,13 @@ public sealed partial class LibraryService : ILibraryService
             }
         }
 
-        ordered.AddRange(byPath.Values.OrderBy(track => track.Title, StringComparer.CurrentCultureIgnoreCase));
+        ordered.AddRange(byPath.Values.Where(t => !t.IsRemote).OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase));
+        ordered.AddRange(byPath.Values.Where(t => t.IsRemote));
         return ordered;
     }
 
-    private static List<string> SanitizeOrder(
-        IReadOnlyList<string> preferredOrder,
-        IReadOnlyList<string> members,
-        IReadOnlySet<string> activePaths)
-    {
-        var memberSet = members.Where(activePaths.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var result = new List<string>();
-        foreach (var path in preferredOrder.Concat(members))
-        {
-            if (memberSet.Remove(path))
-            {
-                result.Add(path);
-            }
-        }
-
-        return result;
-    }
+    private static List<string> IncludeUnavailable(IReadOnlyList<string> saved, IEnumerable<TrackModel> tracks) =>
+        saved.Concat(tracks.Select(t => t.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static List<string> MergeVisibleOrder(IReadOnlyList<string> fullOrder, IReadOnlyList<string> visibleOrder)
     {
@@ -586,6 +546,7 @@ public sealed partial class LibraryService : ILibraryService
         var favorites = favoritePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < _tracks.Count; index++)
         {
+            if (_tracks[index].IsRemote) continue;
             _tracks[index] = _tracks[index] with { IsFavorite = favorites.Contains(_tracks[index].Path) };
         }
 
@@ -690,9 +651,7 @@ public sealed partial class LibraryService : ILibraryService
     private Task CompleteEmptyInitializationAsync()
     {
         _folderStatuses.Clear();
-        var onlineTracks = new List<TrackModel>();
-        MergeOnlineTracks(onlineTracks, _settingsService.Current.OnlineLibraryTracks);
-        ReplaceTracks(onlineTracks, _settingsService.Current.FavoriteOrderPaths);
+        RestoreOnlineTracks();
         Error = null;
         IsScanning = false;
         ScanProgress = LibraryScanProgress.Idle;
@@ -802,6 +761,9 @@ public sealed partial class LibraryService : ILibraryService
         track.IsFavorite,
         track.Genre);
 
+    private static string EntryPath(OnlineLibraryTrackEntry entry) =>
+        string.IsNullOrWhiteSpace(entry.Path) ? FromEntry(entry).Path : entry.Path;
+
     private static TrackModel FromEntry(OnlineLibraryTrackEntry entry)
     {
         var provider = string.IsNullOrWhiteSpace(entry.Provider) ? "Online" : entry.Provider.Trim();
@@ -842,35 +804,10 @@ public sealed partial class LibraryService : ILibraryService
         Genre: entry.Genre);
     }
 
-    private static void MergeOnlineTracks(
-        List<TrackModel> tracks,
-        IReadOnlyList<OnlineLibraryTrackEntry>? entries)
+    private void RestoreOnlineTracks()
     {
-        if (entries is null || entries.Count == 0)
-        {
-            return;
-        }
-
-        var existingPaths = tracks
-            .Select(track => track.Path)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var entry in entries)
-        {
-            var path = !string.IsNullOrWhiteSpace(entry.Path)
-                ? entry.Path
-                : $"online://{entry.Provider.ToLowerInvariant()}/{Uri.EscapeDataString(entry.ProviderTrackId)}";
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                continue;
-            }
-
-            if (!existingPaths.Contains(path))
-            {
-                tracks.Add(FromEntry(entry));
-                existingPaths.Add(path);
-            }
-        }
+        var settings = _settingsService.Current;
+        ReplaceTracks(BuildTracks([], settings), settings.FavoriteOrderPaths);
     }
 
     private static string AlbumIdOf(TrackModel track) => AlbumIdOf(track, ArtistCredits.Primary(track.Artist));

@@ -48,11 +48,18 @@ public partial class MainWindow : Window
         {
             // Let the first interactive frame settle; the network request never blocks startup.
             await _startupReady.Task.WaitAsync(_windowLifetime.Token);
+            _ = Task.Run(WarmUpTransitionPaths);
             await Task.Delay(900, _windowLifetime.Token);
             await App.Services.About.CheckAtStartupAsync(_windowLifetime.Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception exception) { StartupLog.Write("Startup update check failed", exception); }
+    }
+
+    private static void WarmUpTransitionPaths()
+    {
+        Controls.Media.SharedCoverLayer.WarmUp();
+        Controls.Media.FullPlayColorField.WarmUp();
     }
 
     private void Settings_PropertyChanged(object? sender, PropertyChangedEventArgs e)

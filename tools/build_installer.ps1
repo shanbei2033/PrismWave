@@ -3,14 +3,18 @@
 param(
     [Parameter(ParameterSetName='Full')]
     [Parameter(ParameterSetName='Patch', Mandatory)]
-    [Parameter(ParameterSetName='All', Mandatory)]
+    [Parameter(ParameterSetName='Universal', Mandatory)]
     [string]$Version,
-    [Parameter(ParameterSetName='All', Mandatory)]
-    [switch]$AllPatches,
+    [Parameter(ParameterSetName='Universal', Mandatory)]
+    [Alias('AllPatches')]
+    [switch]$UniversalPatch,
+    [Parameter(ParameterSetName='Universal')]
+    [string]$BaseVersion = '2.5.0',
     [Parameter(ParameterSetName='Patch', Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$PatchFrom,
     [Parameter(ParameterSetName='Patch')]
+    [Parameter(ParameterSetName='Universal')]
     [string]$OutputDir,
     [string]$IsccPath
 )
@@ -50,8 +54,8 @@ function Write-InstallerChecksum([string]$installerPath) {
 }
 
 . (Join-Path $PSScriptRoot 'build_patch.ps1')
-if ($PSCmdlet.ParameterSetName -eq 'All') {
-    New-PrismWavePatches -To $Version
+if ($PSCmdlet.ParameterSetName -eq 'Universal') {
+    New-PrismWaveUniversalPatch -To $Version -BaseVersion $BaseVersion -Destination $OutputDir
     return
 }
 if ($PSCmdlet.ParameterSetName -eq 'Patch') {

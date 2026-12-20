@@ -112,7 +112,7 @@ Windows x64 安装版 2.5.0、2.5.1、2.5.2 和 2.5.3 均可在应用内直接�
 .\tools\build_installer.ps1
 ```
 
-脚本读取项目版本，将完整安装包、从 2.5.0 起各保留版本的直达补丁和校验文件输出到 `artifacts/release-v<版本号>/`。请保留原始发布文件，按[发布流程](docs/qa/2026-12-16-performance-updates.md#后续发布)核对历史版本的补丁。
+脚本读取项目版本，将完整安装包、适用于各兼容版本的单份通用增量补丁（`PrismWave-Patch-<版本号>.exe`）和校验文件输出到 `artifacts/release-v<版本号>/`。请保留原始发布文件，按[发布流程](docs/qa/2026-12-16-performance-updates.md#后续发布)核对发布附件。
 
 ## 音频说明
 

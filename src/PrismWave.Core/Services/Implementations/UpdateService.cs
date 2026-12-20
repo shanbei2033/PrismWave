@@ -90,7 +90,8 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
                 return Failed("No stable release available");
             var releaseUrl = $"{ReleaseRoot}/tag/{Uri.EscapeDataString(tag.GetString()!)}";
             string? downloadUrl = null;
-            UpdatePatch? patch = null;
+            UpdatePatch? universalPatch = null;
+            UpdatePatch? legacyPatch = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 var rid = (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux") + "-" +
@@ -106,13 +107,17 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
                         !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var assetUri) ||
                         assetUri.AbsoluteUri != $"{ReleaseRoot}/download/{Uri.EscapeDataString(tag.GetString()!)}/{Uri.EscapeDataString(filename)}") continue;
                     if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
-                        filename == PatchName(version) && assetUri.AbsoluteUri == PatchUrl(version) &&
                         asset.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number &&
                         size.TryGetInt64(out var bytes) && bytes is > 0 and <= MaxPatchSize &&
                         asset.TryGetProperty("digest", out var digest) && digest.ValueKind == JsonValueKind.String &&
                         digest.GetString() is { Length: 71 } hash && hash.StartsWith("sha256:", StringComparison.Ordinal) &&
                         hash.AsSpan(7).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
-                        patch = new UpdatePatch(assetUri.AbsoluteUri, bytes, hash[7..]);
+                    {
+                        if (filename == UniversalPatchName(version) && assetUri.AbsoluteUri == UniversalPatchUrl(version))
+                            universalPatch = new UpdatePatch(assetUri.AbsoluteUri, bytes, hash[7..]);
+                        else if (filename == LegacyPatchName(version) && assetUri.AbsoluteUri == LegacyPatchUrl(version))
+                            legacyPatch = new UpdatePatch(assetUri.AbsoluteUri, bytes, hash[7..]);
+                    }
                     // Keep the established installer name so existing Windows releases
                     // and this release agree on the asset used for upgrades.
                     if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
@@ -128,6 +133,7 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
                 }
                 downloadUrl ??= portableUrl;
             }
+            var patch = universalPatch ?? legacyPatch;
             return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
                 CurrentVersion, version, downloadUrl, releaseUrl,
                 Patch: patch != null && (_installation == null || _installation.Value != null) ? patch : null);

@@ -26,7 +26,18 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir={#InstallerOutputDir}
-#ifdef PatchFrom
+#if defined(UniversalPatch) || defined(PatchFrom)
+#define IsPatchBuild
+#endif
+#ifdef UniversalPatch
+#ifndef PatchMinVersion
+#define PatchMinVersion "2.5.0"
+#endif
+OutputBaseFilename=PrismWave-Patch-{#MyAppVersion}
+DisableDirPage=yes
+CloseApplications=no
+UninstallLogMode=append
+#elif defined(PatchFrom)
 OutputBaseFilename=PrismWave-Patch-{#PatchFrom}-{#MyAppVersion}
 DisableDirPage=yes
 CloseApplications=no
@@ -55,7 +66,7 @@ VersionInfoProductVersion={#MyAppVersion}
 Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-#ifdef PatchFrom
+#ifdef IsPatchBuild
 [Files]
 #include PayloadDir + "\files.iss"
 #else

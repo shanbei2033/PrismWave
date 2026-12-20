@@ -1,23 +1,117 @@
 # Loaded by build_installer.ps1. Keep the patch path independent of dotnet publish.
 . (Join-Path $PSScriptRoot 'release_assets.ps1')
 
-function New-PrismWavePatches([string]$To) {
+function New-PrismWaveUniversalPatch([string]$To, [string]$BaseVersion = '2.5.0', [string]$Destination, [hashtable]$TargetIndex) {
+    foreach ($release in $BaseVersion, $To) {
+        if ($release -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a stable x.y.z version.' }
+    }
+    if ([version]$BaseVersion -ge [version]$To) { throw 'Universal patch target must be newer than the runtime baseline.' }
+    if (-not $Destination) { $Destination = Join-Path $artifactsRoot "release-v$To" }
+    $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    $newRoot = Join-Path $artifactsRoot "release-v$To\payload-win-x64"
+    $new = if ($null -ne $TargetIndex) { $TargetIndex } else { Get-PayloadIndex $newRoot $To }
+
+    $baseRoot = Join-Path $artifactsRoot "release-v$BaseVersion\payload-win-x64"
+    if (-not (Test-Path -LiteralPath $baseRoot)) {
+        throw "Missing runtime baseline payload: $baseRoot"
+    }
+    $baseIndex = Get-PayloadIndex $baseRoot $BaseVersion
+    $removed = @($baseIndex.Keys | Where-Object { -not $new.ContainsKey($_) })
+    if ($removed.Count) {
+        throw "Universal patch cannot safely remove baseline files. Bump BaseVersion or use a full installer. Removed: $($removed -join ', ')"
+    }
+
+    # Gather all archived releases >= BaseVersion and < To so any file that ever varied
+    # across any supported source version is included in the single universal overlay.
     $tags = Get-ChildItem -LiteralPath $artifactsRoot -Directory -Filter 'release-v*' |
         ForEach-Object { $_.Name.Substring('release-'.Length) }
-    $sources = @(Get-PatchSources -Tags $tags -To $To | Sort-Object { [version]$_ } -Unique)
+    $history = @($BaseVersion) + @(Get-PatchSources -Tags $tags -To $To | Where-Object { [version]$_ -ge [version]$BaseVersion }) |
+        Sort-Object { [version]$_ } -Unique
+    $historyIndexes = @()
+    foreach ($ver in $history) {
+        $root = Join-Path $artifactsRoot "release-v$ver\payload-win-x64"
+        if (Test-Path -LiteralPath $root) {
+            $historyIndexes += ,$(if ($ver -eq $BaseVersion) { $baseIndex } else { Get-PayloadIndex $root $ver })
+        }
+    }
+
+    $overlay = [System.Collections.Generic.List[string]]::new()
+    $runtime = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in ($new.Keys | Sort-Object)) {
+        $isAppOwned = $name -match '^(PrismWave\.Avalonia\.|PrismWave\.Core\.)'
+        $varies = $isAppOwned
+        if (-not $varies) {
+            foreach ($idx in $historyIndexes) {
+                if (-not $idx.ContainsKey($name) -or $idx[$name] -ne $new[$name]) {
+                    $varies = $true
+                    break
+                }
+            }
+        }
+        if ($varies) { $overlay.Add($name) } else { $runtime.Add($name) }
+    }
+    if (-not $overlay.Count) { throw 'No overlay files found for universal patch.' }
+
+    $fileName = "PrismWave-Patch-$To.exe"
+    $output = Join-Path $Destination $fileName
+    if (Test-Path -LiteralPath $output) {
+        Assert-ReleaseAsset $output
+        Write-Output "Keeping verified universal patch -> $To ($($overlay.Count) overlay, $($runtime.Count) runtime checks)"
+        return
+    }
+    if (Test-Path -LiteralPath "$output.sha256") {
+        throw "Orphan checksum exists without patch executable: $output.sha256"
+    }
+
+    Write-Output ("Universal patch (>= {0} -> {1}): {2} overlay files, {3} shared runtime checks (scanned {4} archived baselines)." -f `
+        $BaseVersion, $To, $overlay.Count, $runtime.Count, $historyIndexes.Count)
+    Write-Output $overlay
+
+    [IO.Directory]::CreateDirectory($Destination) | Out-Null
+    $stage = Join-Path $Destination ([guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        $files = foreach ($name in $overlay) {
+            $copy = Join-Path $stage "payload\$name"
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy)) | Out-Null
+            [IO.File]::Copy((Join-Path $newRoot $name), $copy)
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne $new[$name]) { throw "Payload changed during build: $name" }
+            $dir = [IO.Path]::GetDirectoryName($name)
+            if ($dir) { $dir = '\' + $dir }
+            'Source: "{#PayloadDir}\payload\' + $name + '"; DestDir: "{app}' + $dir + '"; Flags: ignoreversion'
+        }
+        $checks = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in $runtime) {
+            $checks.Add("  CheckRuntimeFile('$name', '$($new[$name])');")
+        }
+        foreach ($name in $overlay) {
+            $checks.Add("  CheckOverlayFile('$name', '$($new[$name])');")
+        }
+        $encoding = [Text.UTF8Encoding]::new($true)
+        [IO.File]::WriteAllLines((Join-Path $stage 'files.iss'), [string[]]$files, $encoding)
+        [IO.File]::WriteAllLines((Join-Path $stage 'checks.iss'), [string[]]$checks, $encoding)
+        & $IsccPath '/Q' ("/DMyAppVersion=$To") '/DUniversalPatch=1' ("/DPatchMinVersion=$BaseVersion") `
+            ("/DPayloadDir=$stage") ("/DInstallerOutputDir=$stage") (Join-Path $PSScriptRoot 'setup.iss')
+        if ($LASTEXITCODE -ne 0) { throw 'Inno Setup universal patch compilation failed.' }
+        $compiled = Join-Path $stage $fileName
+        if ((Get-Item -LiteralPath $compiled).Length -gt 128MB) { throw 'Universal patch exceeds the client limit of 128 MiB. Use a full installer.' }
+        Write-InstallerChecksum $compiled | Out-Null
+        [IO.File]::Move($compiled, $output)
+        [IO.File]::Move("$compiled.sha256", "$output.sha256")
+        Get-Item -LiteralPath $output, "$output.sha256" | Select-Object FullName, Length
+        Get-Content -LiteralPath "$output.sha256"
+    } finally {
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $Destination.TrimEnd('\')) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+        }
+    }
+}
+
+function New-PrismWavePatches([string]$To) {
     $destination = Join-Path $artifactsRoot "release-v$To"
     Assert-ReleaseAsset (Join-Path $destination "PrismWave-Setup-$To.exe")
     $target = Get-PayloadIndex (Join-Path $destination 'payload-win-x64') $To
-    foreach ($from in $sources) {
-        $output = Join-Path $destination "PrismWave-Patch-$from-$To.exe"
-        if (Test-Path -LiteralPath $output) {
-            Assert-ReleaseAsset $output
-            Write-Output "Keeping verified patch $from -> $To"
-            continue
-        }
-        Write-Output "Building direct patch $from -> $To"
-        New-PrismWavePatch -From $from -To $To -Destination $destination -TargetIndex $target
-    }
+    New-PrismWaveUniversalPatch -To $To -Destination $destination -TargetIndex $target
 }
 
 function Get-PayloadIndex([string]$Root, [string]$Release) {

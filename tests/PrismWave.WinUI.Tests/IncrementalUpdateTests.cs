@@ -19,6 +19,36 @@ public sealed class IncrementalUpdateTests : IDisposable
         Patch: new UpdatePatch(Root + FileName, _data.Length, Hash));
 
     [Theory]
+    [InlineData("2.5.0", "2.5.5")]
+    [InlineData("2.5.4", "2.10.0")]
+    [InlineData("2.99.0", "3.0.0")]
+    public async Task SingleUniversalPatchAppliesToAnyInstalledVersionAndIsPreferred(string current, string target)
+    {
+        if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64) return;
+        var root = $"https://github.com/shanbei2033/PrismWave/releases/download/v{target}/";
+        var universalName = $"PrismWave-Patch-{target}.exe";
+        var legacyName = $"PrismWave-Patch-{current}-{target}.exe";
+        var assets = new object[]
+        {
+            new { name = legacyName, browser_download_url = root + legacyName, size = _data.Length, digest = "sha256:" + Hash },
+            new { name = universalName, browser_download_url = root + universalName, size = _data.Length, digest = "sha256:" + Hash }
+        };
+        var json = JsonSerializer.Serialize(new { tag_name = "v" + target, assets });
+        ProcessStartInfo? invocation = null;
+        using var client = new HttpClient(new Handler(req =>
+            req.RequestUri!.AbsoluteUri.EndsWith(universalName, StringComparison.Ordinal)
+                ? new ByteArrayContent(_data)
+                : new StringContent(json)));
+        var updater = new UpdateService(client, current, _directory, info => invocation = info);
+        var release = await updater.CheckForUpdatesAsync();
+        Assert.True(release.HasUpdate);
+        Assert.Equal(root + universalName, release.Patch?.Url);
+        await updater.PrepareAsync(release, new Progress<int>(), default);
+        await updater.StartInstallerAsync(release, default);
+        Assert.Equal(Path.Combine(_directory, universalName), invocation!.FileName);
+    }
+
+    [Theory]
     [InlineData("2.5.0", "2.5.3")]
     [InlineData("2.5.1", "2.10.0")]
     [InlineData("2.5.2", "4.0.0")]

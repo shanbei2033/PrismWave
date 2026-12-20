@@ -40,16 +40,26 @@ public sealed partial class UpdateService
     internal UpdateService(HttpClient client, string currentVersion, string directory, Action<ProcessStartInfo> launch)
         : this(client, currentVersion) => (_patchDirectory, _launch) = (directory, launch);
 
-    private string PatchName(string version) => $"PrismWave-Patch-{CurrentVersion}-{version}.exe";
-    private string PatchUrl(string version) => $"{ReleaseRoot}/download/v{version}/{PatchName(version)}";
+    // Single universal patch shared across all compatible installed versions (preferred),
+    // with fallback to legacy version-paired patch names for older releases.
+    private static string UniversalPatchName(string version) => $"PrismWave-Patch-{version}.exe";
+    private static string UniversalPatchUrl(string version) => $"{ReleaseRoot}/download/v{version}/{UniversalPatchName(version)}";
+    private string LegacyPatchName(string version) => $"PrismWave-Patch-{CurrentVersion}-{version}.exe";
+    private string LegacyPatchUrl(string version) => $"{ReleaseRoot}/download/v{version}/{LegacyPatchName(version)}";
 
     private (UpdatePatch Patch, string Path) GetPatch(UpdateCheckResult release)
     {
         if (!release.HasUpdate || release.CurrentVersion != CurrentVersion || release.LatestVersion is not { } version ||
             !Version.TryParse(version, out var parsed) || parsed.ToString() != version || !IsNewerVersion(version, CurrentVersion) ||
-            release.Patch is not { Size: > 0 and <= MaxPatchSize, Sha256.Length: 64 } patch || patch.Url != PatchUrl(version))
+            release.Patch is not { Size: > 0 and <= MaxPatchSize, Sha256.Length: 64 } patch)
             throw new InvalidDataException("Incompatible update.");
-        return (patch, Path.Combine(_patchDirectory, PatchName(version)));
+
+        if (patch.Url == UniversalPatchUrl(version))
+            return (patch, Path.Combine(_patchDirectory, UniversalPatchName(version)));
+        if (patch.Url == LegacyPatchUrl(version))
+            return (patch, Path.Combine(_patchDirectory, LegacyPatchName(version)));
+
+        throw new InvalidDataException("Incompatible update.");
     }
 
     public async Task PrepareAsync(UpdateCheckResult release, IProgress<int> progress, CancellationToken token)

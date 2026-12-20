@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)]
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')]
     [string]$Version,
-    [switch]$Upload
+    [switch]$Upload,
+    [switch]$LegacyPatches
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release_assets.ps1')
@@ -17,15 +18,21 @@ $releases = gh api "repos/$repo/releases?per_page=100" --paginate --jq '.[] | {i
 if ($LASTEXITCODE -ne 0 -or !$releases) { throw 'Cannot enumerate official releases.' }
 $target = @($releases | Where-Object { $_.tag_name -ceq "v$Version" -and !$_.prerelease })
 if ($target.Count -ne 1) { throw "Expected one stable release or draft v$Version." }
-$tags = $releases | Where-Object { !$_.draft -and !$_.prerelease } | Select-Object -ExpandProperty tag_name
-$sources = @(Get-PatchSources -Tags $tags -To $Version | Sort-Object { [version]$_ } -Unique)
 $names = @("PrismWave-Setup-$Version.exe")
-foreach ($from in $sources) { $names += "PrismWave-Patch-$from-$Version.exe" }
+if ($LegacyPatches) {
+    $tags = $releases | Where-Object { !$_.draft -and !$_.prerelease } | Select-Object -ExpandProperty tag_name
+    $sources = @(Get-PatchSources -Tags $tags -To $Version | Sort-Object { [version]$_ } -Unique)
+    foreach ($from in $sources) { $names += "PrismWave-Patch-$from-$Version.exe" }
+    $summary = "Direct upgrades from: $($sources -join ', ')"
+} else {
+    $names += "PrismWave-Patch-$Version.exe"
+    $summary = "Single universal patch (>= 2.5.0 -> $Version)"
+}
 $expected = @{}
 foreach ($name in $names) {
     $path = Join-Path $dir $name
     if (!(Test-Path -LiteralPath $path)) {
-        throw "Missing $name. Restore the original payload and run build_installer.ps1 -Version $Version -AllPatches."
+        throw "Missing $name. Restore the original payload and run build_installer.ps1 -Version $Version -UniversalPatch."
     }
     Assert-ReleaseAsset $path
     foreach ($file in @($path, "$path.sha256")) {
@@ -59,4 +66,4 @@ if ($Upload -and $missing.Count) {
     $missing = @(Get-MissingAssets)
 }
 if ($missing.Count) { throw "Missing release assets: $($missing -join ', ')" }
-Write-Output "Verified $($expected.Count) assets for v$Version. Direct upgrades from: $($sources -join ', ')"
+Write-Output "Verified $($expected.Count) assets for v$Version. $summary"

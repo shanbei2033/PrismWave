@@ -10,6 +10,16 @@
 
 完成构建和相关回归后，通过终端启动本次构建生成的程序，核对进程路径、PID 和主窗口响应。**交付时保留最新窗口运行，方便用户直接体验，除非用户明确要求关闭。** 若验证后又修改了源码，须重新构建并启动更新后的版本。构建或启动失败时应排查并如实说明，不能用旧安装版、旧进程或仅有的测试结果代替。
 
+## 2026-12-20 · 单一通用增量补丁架构升级（已提交，自下一版生效）
+
+用户决定告别“每增加一个历史版本就多打一份补丁”的 `O(N)` 模式，改为**每次发版只打包 1 份通用增量补丁 `PrismWave-Patch-<目标版本>.exe`**（加 `.sha256` + 完整安装包与 `.sha256`，每版恒定 4 个附件）：
+
+- **客户端（`UpdateService.cs`、`UpdateService.Patch.cs`）**：优先匹配单份通用补丁 `PrismWave-Patch-{version}.exe`（校验官方 URL、≤128 MiB 体积与 SHA-256 摘要），同时向下兼容旧格式 `PrismWave-Patch-{CurrentVersion}-{version}.exe`。
+- **打包与安装器（`tools/setup.iss`、`tools/update.iss`、`tools/patch.iss`、`tools/build_patch.ps1`、`tools/build_installer.ps1`、`tools/sync_release_assets.ps1`）**：
+  - `build_installer.ps1` 默认对比自运行底座基线（`2.5.0`）起所有归档版本，将跨版本不变的共享运行时（约 228 个 `.NET 10 / Avalonia / SkiaSharp / libmpv` 文件）通过 `CheckRuntimeFile` 做 SHA-256 校验，仅将业务主程序与曾变动文件（如 5 个核心文件，约 2.87 MiB）打入 `PrismWave-Patch-<版本>.exe` 并以 `CheckOverlayFile` 执行实时备份、覆盖、失败回滚与目标校验；注册表版本检查放宽为 `>= PatchMinVersion (2.5.0)` 且 `< Target`。
+  - `sync_release_assets.ps1` 默认核验并上传 4 个附件（完整包 + 单份通用补丁及各自 `.sha256`）；核验旧版（如 `v2.5.4`）时可用 `-LegacyPatches`。
+- **验证与兼容性说明**：已对 `v2.5.4` 真实 payload 演练 `.\tools\build_installer.ps1 -Version 2.5.4 -UniversalPatch`，Inno Setup 6 一次编译成功（5 个覆盖文件 + 228 项运行时校验）；更新相关测试 46/46 通过（Core 全量 752/752）。**注意**：已发布的 `v2.5.0–v2.5.4` 客户端仍按旧命名查找补丁，已发布的 `v2.5.4` Release 已包含全部 4 份旧格式补丁；自升级至包含本改动的新版本（`v2.5.5+`）后，后续迭代将全程仅需 1 份通用增量补丁。
+
 ## 2026-12-20 · PrismWave 2.5.4 发布（转场流畅度、浮动栏连贯动效、流光 GPU 加速与代码审查修复）
 
 本轮基于 `de65b00c` 合并当日“主线代码审查与修复”以及转场/浮动栏/流光 GPU 与整机性能优化，统一版本号至 `2.5.4` 并发布 GitHub Release `v2.5.4`（[版本说明](docs/releases/v2.5.4.md)，自本版起按 `feat` / `fix` 分类；含完整安装包及 `2.5.0 / 2.5.1 / 2.5.2 / 2.5.3 → 2.5.4` 全部直达增量补丁与 SHA-256 校验，位于 `artifacts/release-v2.5.4/`）。保留所有本地未跟踪的 `artifacts/`、`pics/`、`.tmp/` 与网站材料。

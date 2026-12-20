@@ -62,7 +62,7 @@ begin
   end;
 end;
 
-#ifdef PatchFrom
+#ifdef IsPatchBuild
 #include "patch.iss"
 #endif
 
@@ -71,7 +71,7 @@ var
   ResultCode: Integer;
 begin
   Result := True;
-#ifdef PatchFrom
+#ifdef IsPatchBuild
   if not IsUpdateMode or not WizardSilent then
   begin
     UpdateError('Start this patch through PrismWave with /UPDATE /SILENT /DIR=... /WAITPID=...');
@@ -97,17 +97,17 @@ begin
   try
     RequestedDir := RemoveBackslashUnlessRoot(ArgumentValue('/DIR='));
     WaitPID := ArgumentValue('/WAITPID=');
-#ifdef PatchFrom
+#ifdef IsPatchBuild
     if WaitPID = '' then RaiseException('Missing /WAITPID. Start the update from PrismWave.');
 #endif
     if (WaitPID <> '') and (RequestedDir = '') then RaiseException('Missing /DIR for PrismWave update.');
     if (RequestedDir <> '') and (CompareText(RequestedDir, ExpandConstant('{app}')) <> 0) then
       RaiseException('Installation directory differs from /DIR: ' + RequestedDir);
-#ifdef PatchFrom
+#ifdef IsPatchBuild
     CheckRegistration;
 #endif
     if WaitPID <> '' then WaitForClient(WaitPID);
-#ifdef PatchFrom
+#ifdef IsPatchBuild
     CheckRegistration;
     VerifyPatch(False);
 #endif
@@ -122,13 +122,13 @@ var
   ExePath: String;
   ResultCode: Integer;
 begin
-#ifdef PatchFrom
+#ifdef IsPatchBuild
   if CurStep = ssInstall then RestoreOnAbort := True;
   if CurStep = ssPostInstall then RestoreOnAbort := False;
 #endif
   if (CurStep <> ssPostInstall) or not IsUpdateMode then Exit;
   try
-#ifdef PatchFrom
+#ifdef IsPatchBuild
     VerifyPatch(True);
 #endif
     ExePath := ExpandConstant('{app}\{#MyAppExeName}');

@@ -118,7 +118,7 @@ Install the .NET 10 SDK and Inno Setup 6, then run the following command.
 .\tools\build_installer.ps1
 ```
 
-The script writes the installer, direct patches from every archived release since 2.5.0, and their SHA-256 checksums to `artifacts/release-v<version>/`. Keep the original release payloads and [verify coverage](docs/qa/2026-12-16-performance-updates.md#后续发布) before publishing.
+The script writes the full installer, a single universal patch (`PrismWave-Patch-<version>.exe`) shared across all compatible releases, and their SHA-256 checksums to `artifacts/release-v<version>/`. Keep the original release payloads and [verify coverage](docs/qa/2026-12-16-performance-updates.md#后续发布) before publishing.
 
 ## Audio notes
 

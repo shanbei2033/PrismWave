@@ -62,6 +62,10 @@ public partial class App : Application
             Window = new MainWindow(launchSize);
             Window.Activate();
             StartupLog.Write("Window activated");
+            if (Services.SettingsService.Current.OnlineModeEnabled)
+            {
+                _ = PrewarmCommunityTtmlIndexesAsync();
+            }
             await Services.LibraryService.InitializeAsync();
             StartupLog.Write("Local library initialized");
         }
@@ -69,6 +73,18 @@ public partial class App : Application
         {
             StartupLog.Write("OnLaunched failed", exception);
             throw;
+        }
+    }
+
+    private static async Task PrewarmCommunityTtmlIndexesAsync()
+    {
+        try
+        {
+            await Services.CommunityTtmlLyricsClient.PrewarmIndexesAsync();
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write("WinUI community TTML prewarm failed", exception);
         }
     }
 

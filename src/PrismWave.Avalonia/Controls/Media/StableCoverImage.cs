@@ -261,7 +261,7 @@ public sealed class StableCoverImage : Panel
     {
         for (var attempt = 0; ; attempt++)
         {
-            var bytes = await store.GetAsync(uri).ConfigureAwait(false);
+            var bytes = await store.GetAsync(uri, maxEdge).ConfigureAwait(false);
             try
             {
                 using var buffered = new MemoryStream(bytes, writable: false);

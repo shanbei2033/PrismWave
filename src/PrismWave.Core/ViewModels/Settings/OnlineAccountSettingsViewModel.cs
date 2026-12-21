@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.Services.Implementations;
 
 namespace PrismWave_WinUI.ViewModels.Settings;
 
@@ -46,6 +47,38 @@ public sealed partial class OnlineAccountSettingsViewModel : ObservableObject, I
     {
         get => _isLoginEnabled;
         set => SetProperty(ref _isLoginEnabled, value);
+    }
+
+    public bool SupportsManualNeteaseLogin => _accountService is OnlineAccountService;
+
+    /// <summary>
+    /// Verifies and stores a manually pasted NetEase MUSIC_U session credential for headless/proxy environments.
+    /// Never logs or re-exposes the raw credential.
+    /// </summary>
+    public async Task<OnlineAccountSnapshot?> SignInNeteaseWithManualSessionAsync(
+        string rawSession,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _accountService is not OnlineAccountService service || string.IsNullOrWhiteSpace(rawSession))
+        {
+            return null;
+        }
+
+        try
+        {
+            var snapshot = await service.SignInWithNeteaseCookieAsync(rawSession, cancellationToken);
+            ApplySnapshot(snapshot);
+            return snapshot;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch
+        {
+            ApplySnapshot(_accountService.GetSnapshot("netease"));
+            return new OnlineAccountSnapshot("netease", OnlineProviderAuthState.Failed);
+        }
     }
 
     public async Task RefreshAccountsAsync(CancellationToken cancellationToken = default)

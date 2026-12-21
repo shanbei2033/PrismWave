@@ -15,6 +15,9 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 {
     private const int MaximumSearchEntries = 128;
     private const int MaximumResolutionEntries = 256;
+    private const int MaximumQqMediaMidEntries = 512;
+    private const int MaximumJsonResponseBytes = 2 * 1024 * 1024;
+    private const string NeteasePcCookie = "os=pc; appver=3.0.18.203152; channel=netease";
     private const string TaiheAppId = "16073360";
     private const string TaiheSignSalt = "0b50b02fd0d73a9c4c8c3a781c30845f";
     private static readonly TimeSpan ProviderSearchTimeout = TimeSpan.FromSeconds(4);
@@ -26,10 +29,23 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     private static readonly TimeSpan PlaybackBudget = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan ExpirationSafetyMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan AccountPreferenceGrace = TimeSpan.FromMilliseconds(250);
-    private long _compatibilityRetryAfter;
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Lazy<Encoding> Gb18030Encoding = new(() =>
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding("GB18030");
+    });
+    private long _gdPlaybackDeferUntil;
+    private long _gdMetadataDeferUntil;
     private readonly Dictionary<string, DateTimeOffset> _unsupportedGdSources = new();
+    private readonly Dictionary<string, string> _qqMediaMidBySongMid = new(StringComparer.OrdinalIgnoreCase);
     private readonly SourcePriority _priority;
     private readonly SemaphoreSlim _compatibilitySlots = new(2, 2);
+
+    static OnlineProviderService()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
     private static readonly IReadOnlyList<string> Providers = Array.AsReadOnly(
         new[] { "audius", "netease", "kuwo", "migu", "qq", "kugou", "taihe" });
     private static readonly Regex BracketPattern = new(
@@ -964,7 +980,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 CleanText(artist),
                 CleanText(ReadString(item, "album") ?? string.Empty),
                 0,
-                NormalizeUrl(ReadString(item, "pic")
+                UpgradeCoverUrl(ReadString(item, "pic")
                     ?? ReadString(item, "pic_url")
                     ?? ReadString(item, "cover"))));
         }
@@ -1070,7 +1086,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             var value = root.ValueKind == JsonValueKind.String
                 ? root.GetString()
                 : ReadString(root, "url") ?? ReadString(root, "pic") ?? ReadString(root, "cover");
-            return NormalizeUrl(value);
+            return UpgradeCoverUrl(value);
         }
         catch (OperationCanceledException)
         {
@@ -1117,7 +1133,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             }
 
             var cover = item.TryGetProperty("artwork", out var artwork)
-                ? AudiusArtwork.Parse(artwork)
+                ? UpgradeCoverUrl(AudiusArtwork.Parse(artwork))
                 : null;
 
             var duration = ReadDouble(item, "duration");
@@ -1275,55 +1291,50 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         string query,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<OnlineProviderTrackModel> smartboxResults = Array.Empty<OnlineProviderTrackModel>();
-        var smartboxUri = new Uri(
-            $"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={Uri.EscapeDataString(query)}&format=json");
-        using (var smartboxDocument = await GetJsonAsync(smartboxUri, QqHeaders, cancellationToken))
+        var encodedQuery = Uri.EscapeDataString(query);
+        foreach (var host in new[] { "shc6.y.qq.com", "shc.y.qq.com" })
         {
-            if (smartboxDocument is not null
-                && smartboxDocument.RootElement.TryGetProperty("data", out var smartboxData)
-                && smartboxData.TryGetProperty("song", out var smartboxSong)
-                && smartboxSong.TryGetProperty("itemlist", out var smartboxItems)
-                && smartboxItems.ValueKind == JsonValueKind.Array)
+            var searchUri = new Uri(
+                $"https://{host}/soso/fcgi-bin/client_search_cp"
+                + $"?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=12&w={encodedQuery}&format=json");
+            using var document = await GetQqJsonAsync(searchUri, QqHeaders, cancellationToken);
+            if (document is not null
+                && document.RootElement.TryGetProperty("data", out var data)
+                && data.TryGetProperty("song", out var song)
+                && song.TryGetProperty("list", out var list)
+                && list.ValueKind == JsonValueKind.Array)
             {
-                smartboxResults = smartboxItems.EnumerateArray()
-                    .Select(ParseQqSmartboxTrack)
+                var results = list.EnumerateArray()
+                    .Select(ParseQqTrack)
                     .Where(track => track is not null)
                     .Select(track => track!)
                     .Take(10)
                     .ToList();
+                if (results.Count > 0)
+                {
+                    return results;
+                }
             }
         }
 
-        // Keep usable smartbox results even when the legacy search endpoint stalls.
-        var legacyUri = new Uri(
-            "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"
-            + $"?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=10&w={Uri.EscapeDataString(query)}&format=json");
-        using var legacyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        legacyTimeout.CancelAfter(TimeSpan.FromMilliseconds(smartboxResults.Count > 0 ? 650 : 2000));
-        JsonDocument? legacy;
-        try { legacy = await GetJsonAsync(legacyUri, QqHeaders, legacyTimeout.Token); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return smartboxResults; }
-        using var legacyDocument = legacy;
-        if (legacyDocument is not null
-            && legacyDocument.RootElement.TryGetProperty("data", out var data)
-            && data.TryGetProperty("song", out var song)
-            && song.TryGetProperty("list", out var list)
-            && list.ValueKind == JsonValueKind.Array)
+        var smartboxUri = new Uri(
+            $"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={encodedQuery}&format=json");
+        using var smartboxDocument = await GetQqJsonAsync(smartboxUri, QqHeaders, cancellationToken);
+        if (smartboxDocument is not null
+            && smartboxDocument.RootElement.TryGetProperty("data", out var smartboxData)
+            && smartboxData.TryGetProperty("song", out var smartboxSong)
+            && smartboxSong.TryGetProperty("itemlist", out var smartboxItems)
+            && smartboxItems.ValueKind == JsonValueKind.Array)
         {
-            var results = list.EnumerateArray()
-                .Select(ParseQqTrack)
+            return smartboxItems.EnumerateArray()
+                .Select(ParseQqSmartboxTrack)
                 .Where(track => track is not null)
                 .Select(track => track!)
                 .Take(10)
                 .ToList();
-            if (results.Count > 0)
-            {
-                return results;
-            }
         }
 
-        return smartboxResults;
+        return Array.Empty<OnlineProviderTrackModel>();
     }
 
     private async Task<IReadOnlyList<OnlineProviderTrackModel>> SearchKugouAsync(
@@ -1414,53 +1425,202 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         double durationSeconds,
         CancellationToken cancellationToken)
     {
-        var officialUri = new Uri(
-            $"https://music.163.com/api/song/enhance/player/url?id={Uri.EscapeDataString(trackId)}&ids=%5B{Uri.EscapeDataString(trackId)}%5D&br=320000");
-        using (var document = await GetJsonAsync(officialUri, NeteaseHeaders, cancellationToken))
+        var (level, encodeType) = GetNeteaseV1Level(_qualityPreference());
+        var v1Headers = AddHeaders(
+            NeteaseHeaders,
+            ("Cookie", NeteasePcCookie),
+            ("Origin", "https://music.163.com"));
+        var trialRejected = false;
+        var music163Unavailable = false;
+
+        foreach (var host in new[] { "interface3.music.163.com", "music.163.com" })
         {
-            if (document is not null
-                && document.RootElement.TryGetProperty("data", out var data)
-                && data.ValueKind == JsonValueKind.Array)
-            {
-                var item = data.EnumerateArray().FirstOrDefault();
-                var url = NormalizeUrl(ReadString(item, "url"));
-                if (!IsDirectPlayableUrl(url) && item.ValueKind == JsonValueKind.Object)
-                    StartupLog.Write($"online.providers.no-url: provider=netease, id={trackId}, code={ReadDouble(item, "code")}, fee={ReadDouble(item, "fee")}");
-                if (IsDirectPlayableUrl(url))
+            var v1Uri = new Uri($"https://{host}/api/song/enhance/player/url/v1");
+            var outcome = await PostFormJsonAsync(
+                v1Uri,
+                new Dictionary<string, string>
                 {
-                    return new OnlinePlaybackResolution(
-                        url!,
-                        "netease",
-                        trackId,
-                        PlaybackHeaders("netease"),
-                        coverUrl,
-                        durationSeconds);
+                    ["ids"] = $"[{trackId}]",
+                    ["level"] = level,
+                    ["encodeType"] = encodeType
+                },
+                v1Headers,
+                cancellationToken);
+            using var document = outcome.Document;
+            if (host == "music.163.com" && (outcome.TransportOrServerError || outcome.CircuitOpen))
+            {
+                music163Unavailable = true;
+            }
+
+            var isTrial = false;
+            if (document is not null
+                && TryParseNeteasePlaybackItem(
+                    document.RootElement,
+                    trackId,
+                    coverUrl,
+                    durationSeconds,
+                    out var resolution,
+                    out isTrial))
+            {
+                return resolution;
+            }
+            else if (isTrial)
+            {
+                trialRejected = true;
+                break;
+            }
+        }
+
+        if (!trialRejected && !music163Unavailable)
+        {
+            var officialUri = new Uri(
+                $"https://music.163.com/api/song/enhance/player/url?id={Uri.EscapeDataString(trackId)}&ids=%5B{Uri.EscapeDataString(trackId)}%5D&br=320000");
+            using var document = await GetJsonAsync(officialUri, NeteaseHeaders, cancellationToken);
+            if (document is not null
+                && TryParseNeteasePlaybackItem(
+                    document.RootElement,
+                    trackId,
+                    coverUrl,
+                    durationSeconds,
+                    out var resolution,
+                    out _))
+            {
+                return resolution;
+            }
+        }
+
+        return await ResolveGdStudioAsync(
+            "netease",
+            "pyncmd",
+            trackId,
+            coverUrl,
+            durationSeconds,
+            cancellationToken);
+    }
+
+    private static (string Level, string EncodeType) GetNeteaseV1Level(OnlineQualityPreference preference) =>
+        preference switch
+        {
+            OnlineQualityPreference.Lossless => ("lossless", "flac"),
+            OnlineQualityPreference.High => ("exhigh", "mp3"),
+            _ => ("standard", "mp3")
+        };
+
+    private static bool TryParseNeteasePlaybackItem(
+        JsonElement root,
+        string trackId,
+        string? coverUrl,
+        double durationSeconds,
+        out OnlinePlaybackResolution? resolution,
+        out bool isTrial)
+    {
+        resolution = null;
+        isTrial = false;
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var item = data.EnumerateArray().FirstOrDefault();
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (IsNeteaseTrialClip(item, durationSeconds))
+        {
+            isTrial = true;
+            StartupLog.Write($"online.providers.trial-rejected: provider=netease, id={trackId}");
+            return false;
+        }
+
+        var url = NormalizeUrl(ReadString(item, "url"));
+        if (!IsDirectPlayableUrl(url))
+        {
+            StartupLog.Write($"online.providers.no-url: provider=netease, id={trackId}, code={ReadDouble(item, "code")}, fee={ReadDouble(item, "fee")}");
+            return false;
+        }
+
+        var actualBitrate = (int)ReadDouble(item, "br");
+        var actualType = ReadString(item, "type");
+        var quality = actualBitrate > 0 || !string.IsNullOrWhiteSpace(actualType)
+            ? MapNeteaseQuality(actualBitrate, actualType)
+            : OnlineQualityPreference.Lossless;
+        resolution = new OnlinePlaybackResolution(
+            url!,
+            "netease",
+            trackId,
+            PlaybackHeaders("netease"),
+            coverUrl,
+            durationSeconds,
+            Quality: quality);
+        return true;
+    }
+
+    internal static bool IsNeteaseTrialClip(JsonElement item, double durationSeconds)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (item.TryGetProperty("freeTrialInfo", out var trial))
+        {
+            if (trial.ValueKind == JsonValueKind.Object)
+            {
+                return true;
+            }
+
+            if (trial.ValueKind == JsonValueKind.String)
+            {
+                var raw = trial.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(raw) && !raw.Equals("null", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
                 }
             }
-        }
-
-        foreach (var bitrate in new[] { "999", "320" })
-        {
-            var fallbackUri = new Uri(
-                $"https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={Uri.EscapeDataString(trackId)}&br={bitrate}");
-            using var document = await GetJsonAsync(fallbackUri, PyncmdHeaders, cancellationToken);
-            var url = document is null
-                ? null
-                : NormalizeUrl(WebUtility.HtmlDecode(ReadString(document.RootElement, "url") ?? string.Empty));
-            if (IsDirectPlayableUrl(url))
+            else if (trial.ValueKind is JsonValueKind.Array or JsonValueKind.Number or JsonValueKind.True)
             {
-                return new OnlinePlaybackResolution(
-                    url!,
-                    "pyncmd",
-                    trackId,
-                    PlaybackHeaders("netease"),
-                    coverUrl,
-                    durationSeconds);
+                return true;
             }
         }
 
-        return null;
+        var returnedTimeMs = ReadDouble(item, "time");
+        if (returnedTimeMs > 0)
+        {
+            if (durationSeconds >= AudioStreamTrialGuard.FullTrackDurationFloorSeconds && returnedTimeMs <= 45_000)
+            {
+                return true;
+            }
+
+            if (durationSeconds <= 0 && returnedTimeMs <= 35_000)
+            {
+                return true;
+            }
+
+            if (returnedTimeMs <= 35_000 && ReadDouble(item, "fee") is 1 or 4)
+            {
+                return true;
+            }
+        }
+
+        var sizeBytes = (long)ReadDouble(item, "size");
+        if (sizeBytes > 0 && AudioStreamTrialGuard.IsLikelyTrialClip(sizeBytes, durationSeconds))
+        {
+            return true;
+        }
+
+        return false;
     }
+
+    private static OnlineQualityPreference MapNeteaseQuality(int actualBitrate, string? type) =>
+        actualBitrate >= 900000 || string.Equals(type, "flac", StringComparison.OrdinalIgnoreCase)
+            ? OnlineQualityPreference.Lossless
+            : actualBitrate >= 256000
+                ? OnlineQualityPreference.High
+                : OnlineQualityPreference.Standard;
 
     private async Task<OnlinePlaybackResolution?> ResolveKuwoAsync(
         string trackId,
@@ -1540,13 +1700,39 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         double durationSeconds,
         CancellationToken cancellationToken)
     {
-        var payload = JsonSerializer.Serialize(new Dictionary<string, object>
+        var effectiveMid = TryGetQqMediaMid(trackId) ?? trackId;
+        var filenames = BuildQqFilenameCascade(effectiveMid, _qualityPreference());
+        var commAttempts = new Dictionary<string, object>[]
         {
-            ["req_0"] = new Dictionary<string, object>
+            new()
             {
-                ["module"] = "vkey.GetVkeyServer",
-                ["method"] = "CgiGetVkey",
-                ["param"] = new Dictionary<string, object>
+                ["ct"] = 24,
+                ["cv"] = 0,
+                ["platform"] = "yqq",
+                ["uin"] = "0",
+                ["authst"] = string.Empty,
+                ["format"] = "json"
+            },
+            new()
+            {
+                ["ct"] = 11,
+                ["cv"] = 13050008,
+                ["platform"] = "h5",
+                ["uin"] = "0",
+                ["format"] = "json"
+            }
+        };
+
+        var musicuUri = new Uri("https://u.y.qq.com/cgi-bin/musicu.fcg");
+        var postHeaders = AddHeaders(QqHeaders, ("Origin", "https://y.qq.com"));
+
+        foreach (var comm in commAttempts)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var payload = new Dictionary<string, object> { ["comm"] = comm };
+            for (var index = 0; index < filenames.Count; index++)
+            {
+                var param = new Dictionary<string, object>
                 {
                     ["guid"] = "0",
                     ["songmid"] = new[] { trackId },
@@ -1554,38 +1740,167 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     ["uin"] = "0",
                     ["loginflag"] = 0,
                     ["platform"] = "20"
+                };
+                if (filenames[index] is { } filename)
+                {
+                    param["filename"] = new[] { filename };
                 }
+
+                payload[$"req_{index}"] = new Dictionary<string, object>
+                {
+                    ["module"] = "vkey.GetVkeyServer",
+                    ["method"] = "CgiGetVkey",
+                    ["param"] = param
+                };
             }
-        });
-        var uri = new Uri(
-            $"https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data={Uri.EscapeDataString(payload)}");
-        using var document = await GetJsonAsync(uri, QqHeaders, cancellationToken);
-        if (document is null
-            || !document.RootElement.TryGetProperty("req_0", out var request)
-            || !request.TryGetProperty("data", out var data)
-            || !data.TryGetProperty("midurlinfo", out var entries)
-            || entries.ValueKind != JsonValueKind.Array)
+
+            var jsonBody = JsonSerializer.Serialize(payload);
+            var outcome = await PostStringJsonAsync(musicuUri, jsonBody, "application/json", postHeaders, cancellationToken);
+            using var document = outcome.Document;
+            if (document is null)
+            {
+                if (outcome.CircuitOpen)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            var resolved = ParseQqBatchedResolution(
+                document.RootElement,
+                trackId,
+                filenames,
+                coverUrl,
+                durationSeconds);
+            if (resolved is not null)
+            {
+                return resolved;
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<string?> BuildQqFilenameCascade(
+        string mediaMid,
+        OnlineQualityPreference preference) =>
+        preference switch
+        {
+            OnlineQualityPreference.Lossless =>
+                [$"F000{mediaMid}.flac", $"M800{mediaMid}.mp3", $"M500{mediaMid}.mp3", $"C400{mediaMid}.m4a", null],
+            OnlineQualityPreference.High =>
+                [$"M800{mediaMid}.mp3", $"M500{mediaMid}.mp3", $"C400{mediaMid}.m4a", null],
+            _ =>
+                [$"M500{mediaMid}.mp3", $"C400{mediaMid}.m4a", null]
+        };
+
+    private static OnlinePlaybackResolution? ParseQqBatchedResolution(
+        JsonElement root,
+        string trackId,
+        IReadOnlyList<string?> requestedFilenames,
+        string? coverUrl,
+        double durationSeconds)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        var entry = entries.EnumerateArray().FirstOrDefault();
-        var purl = ReadString(entry, "purl");
-        if (string.IsNullOrWhiteSpace(purl))
+        for (var index = 0; index < Math.Max(requestedFilenames.Count, 5); index++)
+        {
+            if (!root.TryGetProperty($"req_{index}", out var request)
+                || !request.TryGetProperty("data", out var data)
+                || !data.TryGetProperty("midurlinfo", out var entries)
+                || entries.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            var entry = entries.EnumerateArray().FirstOrDefault();
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var purl = ReadString(entry, "purl");
+            if (string.IsNullOrWhiteSpace(purl))
+            {
+                continue;
+            }
+
+            var sizeBytes = (long)ReadDouble(entry, "size");
+            if (sizeBytes > 0 && AudioStreamTrialGuard.IsLikelyTrialClip(sizeBytes, durationSeconds))
+            {
+                StartupLog.Write($"online.providers.trial-rejected: provider=qq, id={trackId}, bytes={sizeBytes}");
+                continue;
+            }
+
+            string? url;
+            if (IsDirectPlayableUrl(purl))
+            {
+                url = purl;
+            }
+            else
+            {
+                var trimmedPurl = purl.TrimStart('/');
+                var baseUrl = SelectQqSipBase(data);
+                url = string.IsNullOrWhiteSpace(baseUrl)
+                    ? $"http://ws.stream.qqmusic.qq.com/{trimmedPurl}"
+                    : $"{baseUrl.TrimEnd('/')}/{trimmedPurl}";
+            }
+
+            if (!IsDirectPlayableUrl(url))
+            {
+                continue;
+            }
+
+            var actualFilename = ReadString(entry, "filename")
+                ?? (index < requestedFilenames.Count ? requestedFilenames[index] : null)
+                ?? purl;
+            var actualQuality = actualFilename.StartsWith("F000", StringComparison.OrdinalIgnoreCase)
+                ? OnlineQualityPreference.Lossless
+                : actualFilename.StartsWith("M800", StringComparison.OrdinalIgnoreCase)
+                    ? OnlineQualityPreference.High
+                    : OnlineQualityPreference.Standard;
+            return new OnlinePlaybackResolution(
+                url!,
+                "qq",
+                trackId,
+                PlaybackHeaders("qq"),
+                coverUrl,
+                durationSeconds,
+                Quality: actualQuality);
+        }
+
+        return null;
+    }
+
+    private static string? SelectQqSipBase(JsonElement data)
+    {
+        if (!data.TryGetProperty("sip", out var sip) || sip.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
 
-        var url = IsDirectPlayableUrl(purl)
-            ? purl
-            : $"http://ws.stream.qqmusic.qq.com/{purl.TrimStart('/')}";
-        return new OnlinePlaybackResolution(
-            url,
-            "qq",
-            trackId,
-            PlaybackHeaders("qq"),
-            coverUrl,
-            durationSeconds);
+        string? httpFallback = null;
+        foreach (var item in sip.EnumerateArray())
+        {
+            var value = item.ValueKind == JsonValueKind.String ? item.GetString()?.Trim() : null;
+            if (!IsDirectPlayableUrl(value))
+            {
+                continue;
+            }
+
+            if (value!.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+
+            httpFallback ??= value;
+        }
+
+        return httpFallback;
     }
 
     private async Task<OnlinePlaybackResolution?> ResolveKugouAsync(
@@ -1640,7 +1955,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     "taihe",
                     trackId,
                     PlaybackHeaders("taihe"),
-                    coverUrl ?? NormalizeUrl(ReadString(data, "pic")),
+                    coverUrl ?? UpgradeCoverUrl(ReadString(data, "pic")),
                     durationSeconds);
             }
         }
@@ -1667,12 +1982,25 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             var uri = new Uri(
                 $"https://music-api.gdstudio.xyz/api.php?types=url&source={Uri.EscapeDataString(source)}&id={Uri.EscapeDataString(trackId)}&br={bitrate}");
             using var document = await GetJsonAsync(uri, PyncmdHeaders, cancellationToken);
-            var url = document is null
-                ? null
-                : NormalizeUrl(WebUtility.HtmlDecode(
-                    ReadString(document.RootElement, "url") ?? string.Empty));
+            if (document is null)
+            {
+                continue;
+            }
+
+            var root = document.RootElement;
+            var url = NormalizeUrl(WebUtility.HtmlDecode(
+                ReadString(root, "url") ?? string.Empty));
             if (!IsDirectPlayableUrl(url))
             {
+                continue;
+            }
+
+            var reportedBr = ReadDouble(root, "br");
+            var reportedSize = ReadDouble(root, "size");
+            if (AudioStreamTrialGuard.IsLikelyGdStudioTrial(reportedBr, reportedSize, durationSeconds))
+            {
+                StartupLog.Write(
+                    $"online.providers.trial-rejected: provider={provider}, source=gdstudio, id={trackId}, br={reportedBr}, size={reportedSize}");
                 continue;
             }
 
@@ -1788,11 +2116,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     var now = _timeProvider.GetUtcNow();
                     var retry = response.Headers.RetryAfter;
                     var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.FromSeconds(30));
-                    DeferCompatibility(until);
+                    DeferCompatibility(uri, until);
                 }
                 else if (compatibility && (int)response.StatusCode >= 500)
                 {
-                    DeferCompatibility(_timeProvider.GetUtcNow().AddSeconds(5));
+                    DeferCompatibility(uri, _timeProvider.GetUtcNow().AddSeconds(5));
                 }
                 else if (compatibility && response.StatusCode == HttpStatusCode.BadRequest
                     && await UnsupportedGdSourceAsync(response.Content, timeout.Token))
@@ -1831,7 +2159,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         {
             throw;
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
         {
             StartupLog.Write(
                 $"online.providers.http.json: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
@@ -1839,7 +2167,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
-            if (compatibility) DeferCompatibility(_timeProvider.GetUtcNow().AddSeconds(5));
+            if (compatibility) DeferCompatibility(uri, _timeProvider.GetUtcNow().AddSeconds(5));
             else _priority.Failed(endpoint);
             StartupLog.Write(
                 $"online.providers.http.error: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
@@ -1849,6 +2177,297 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         {
             if (compatibility) _compatibilitySlots.Release();
         }
+    }
+
+    private async Task<JsonDocument?> GetQqJsonAsync(
+        Uri uri,
+        IReadOnlyDictionary<string, string> headers,
+        CancellationToken cancellationToken)
+    {
+        var endpoint = "http:" + uri.Host + uri.AbsolutePath;
+        if (!double.IsFinite(_priority.Rank(endpoint)))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RequestTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            ApplyHeaders(request, headers);
+            using var response = await _httpClient.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                if ((int)response.StatusCode is 408 or 429 or >= 500)
+                {
+                    _priority.Failed(endpoint);
+                }
+
+                StartupLog.Write(
+                    $"online.providers.http.status: host={uri.Host}, path={uri.AbsolutePath}, status={(int)response.StatusCode}");
+                return null;
+            }
+
+            _priority.Reset(endpoint);
+            var payloadBytes = await ReadDecodedResponseBytesAsync(response, timeout.Token);
+            var charset = response.Content.Headers.ContentType?.CharSet;
+            return ParseQqJsonPayload(payloadBytes, charset);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        {
+            StartupLog.Write(
+                $"online.providers.http.json: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _priority.Failed(endpoint);
+            StartupLog.Write(
+                $"online.providers.http.error: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return null;
+        }
+    }
+
+    private Task<PostJsonOutcome> PostFormJsonAsync(
+        Uri uri,
+        IReadOnlyDictionary<string, string> formFields,
+        IReadOnlyDictionary<string, string> headers,
+        CancellationToken cancellationToken) =>
+        SendPostJsonAsync(uri, () => new FormUrlEncodedContent(formFields), headers, cancellationToken);
+
+    private Task<PostJsonOutcome> PostStringJsonAsync(
+        Uri uri,
+        string body,
+        string mediaType,
+        IReadOnlyDictionary<string, string> headers,
+        CancellationToken cancellationToken) =>
+        SendPostJsonAsync(uri, () => new StringContent(body, Encoding.UTF8, mediaType), headers, cancellationToken);
+
+    private async Task<PostJsonOutcome> SendPostJsonAsync(
+        Uri uri,
+        Func<HttpContent> createContent,
+        IReadOnlyDictionary<string, string> headers,
+        CancellationToken cancellationToken)
+    {
+        var endpoint = "http:" + uri.Host + uri.AbsolutePath;
+        if (!double.IsFinite(_priority.Rank(endpoint)))
+        {
+            return new PostJsonOutcome(null, TransportOrServerError: false, CircuitOpen: true);
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RequestTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = createContent() };
+            ApplyHeaders(request, headers);
+            using var response = await _httpClient.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                var isServerOrThrottle = (int)response.StatusCode is 408 or 429 or >= 500;
+                if (isServerOrThrottle)
+                {
+                    _priority.Failed(endpoint);
+                }
+
+                StartupLog.Write(
+                    $"online.providers.http.status: host={uri.Host}, path={uri.AbsolutePath}, status={(int)response.StatusCode}");
+                return new PostJsonOutcome(null, TransportOrServerError: isServerOrThrottle, CircuitOpen: false);
+            }
+
+            _priority.Reset(endpoint);
+            var payloadBytes = await ReadDecodedResponseBytesAsync(response, timeout.Token);
+            var charset = response.Content.Headers.ContentType?.CharSet;
+            return new PostJsonOutcome(
+                ParseQqJsonPayload(payloadBytes, charset),
+                TransportOrServerError: false,
+                CircuitOpen: false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        {
+            StartupLog.Write(
+                $"online.providers.http.json: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return new PostJsonOutcome(null, TransportOrServerError: false, CircuitOpen: false);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _priority.Failed(endpoint);
+            StartupLog.Write(
+                $"online.providers.http.error: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return new PostJsonOutcome(null, TransportOrServerError: true, CircuitOpen: false);
+        }
+    }
+
+    private static async Task<byte[]> ReadDecodedResponseBytesAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var encoding = response.Content.Headers.ContentEncoding.LastOrDefault()?.ToLowerInvariant();
+        Stream source = encoding switch
+        {
+            "gzip" => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: false),
+            "deflate" => new DeflateStream(stream, CompressionMode.Decompress, leaveOpen: false),
+            "br" => new BrotliStream(stream, CompressionMode.Decompress, leaveOpen: false),
+            _ => stream
+        };
+        try
+        {
+            using var buffer = new MemoryStream();
+            var chunk = System.Buffers.ArrayPool<byte>.Shared.Rent(16 * 1024);
+            try
+            {
+                long total = 0;
+                while (true)
+                {
+                    var read = await source.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                    if (total > MaximumJsonResponseBytes)
+                    {
+                        throw new InvalidDataException($"Provider JSON payload exceeded {MaximumJsonResponseBytes} bytes.");
+                    }
+
+                    buffer.Write(chunk, 0, read);
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(chunk);
+            }
+
+            return buffer.ToArray();
+        }
+        finally
+        {
+            if (!ReferenceEquals(source, stream))
+            {
+                await source.DisposeAsync();
+            }
+        }
+    }
+
+    internal static JsonDocument? ParseQqJsonPayload(byte[] payloadBytes, string? charset = null)
+    {
+        if (payloadBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var text = DecodeTextWithGb18030Fallback(payloadBytes, charset);
+        var jsonText = StripOptionalJsonpWrapper(text);
+        if (string.IsNullOrWhiteSpace(jsonText))
+        {
+            return null;
+        }
+
+        return JsonDocument.Parse(jsonText);
+    }
+
+    internal static string DecodeTextWithGb18030Fallback(byte[] bytes, string? charset = null)
+    {
+        if (!string.IsNullOrWhiteSpace(charset)
+            && (charset.Contains("gb18030", StringComparison.OrdinalIgnoreCase)
+                || charset.Contains("gbk", StringComparison.OrdinalIgnoreCase)
+                || charset.Contains("gb2312", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Gb18030Encoding.Value.GetString(bytes);
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Gb18030Encoding.Value.GetString(bytes);
+        }
+    }
+
+    internal static string StripOptionalJsonpWrapper(string raw)
+    {
+        var trimmed = raw.TrimStart('\uFEFF').Trim();
+        if (trimmed.Length == 0 || trimmed[0] is '{' or '[')
+        {
+            return trimmed;
+        }
+
+        var openParen = trimmed.IndexOf('(');
+        var closeParen = trimmed.LastIndexOf(')');
+        if (openParen > 0 && closeParen > openParen)
+        {
+            var prefix = trimmed[..openParen].Trim();
+            if (prefix.Length > 0 && prefix.All(static ch => char.IsLetterOrDigit(ch) || ch is '_' or '$' or '.'))
+            {
+                var inner = trimmed[(openParen + 1)..closeParen].Trim();
+                if (inner.Length > 0 && inner[0] is '{' or '[')
+                {
+                    return inner;
+                }
+            }
+        }
+
+        return trimmed;
+    }
+
+    private void RecordQqMediaMid(string songMid, string? mediaMid)
+    {
+        if (string.IsNullOrWhiteSpace(songMid) || string.IsNullOrWhiteSpace(mediaMid))
+        {
+            return;
+        }
+
+        lock (_cacheGate)
+        {
+            if (_qqMediaMidBySongMid.Count >= MaximumQqMediaMidEntries
+                && !_qqMediaMidBySongMid.ContainsKey(songMid))
+            {
+                _qqMediaMidBySongMid.Clear();
+            }
+
+            _qqMediaMidBySongMid[songMid.Trim()] = mediaMid.Trim();
+        }
+    }
+
+    private string? TryGetQqMediaMid(string songMid)
+    {
+        lock (_cacheGate)
+        {
+            return _qqMediaMidBySongMid.GetValueOrDefault(songMid);
+        }
+    }
+
+    private static bool IsGdPlaybackRequest(Uri uri)
+    {
+        var query = uri.Query.TrimStart('?');
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.Equals("types=url", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static async Task<bool> UnsupportedGdSourceAsync(HttpContent content, CancellationToken token)
@@ -1867,16 +2486,27 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     private bool GdDeferred(Uri uri)
     {
         var now = _timeProvider.GetUtcNow();
-        if (now.UtcTicks < Interlocked.Read(ref _compatibilityRetryAfter)) return true;
+        var deferUntil = IsGdPlaybackRequest(uri)
+            ? Interlocked.Read(ref _gdPlaybackDeferUntil)
+            : Interlocked.Read(ref _gdMetadataDeferUntil);
+        if (now.UtcTicks < deferUntil) return true;
         lock (_cacheGate) return _unsupportedGdSources.GetValueOrDefault(GdKey(uri)) > now;
     }
 
-    private void DeferCompatibility(DateTimeOffset until)
+    private void DeferCompatibility(Uri uri, DateTimeOffset until)
     {
+        var isPlayback = IsGdPlaybackRequest(uri);
         lock (_cacheGate)
         {
-            if (until.UtcTicks > _compatibilityRetryAfter)
-                Interlocked.Exchange(ref _compatibilityRetryAfter, until.UtcTicks);
+            if (isPlayback)
+            {
+                if (until.UtcTicks > _gdPlaybackDeferUntil)
+                    Interlocked.Exchange(ref _gdPlaybackDeferUntil, until.UtcTicks);
+            }
+            else if (until.UtcTicks > _gdMetadataDeferUntil)
+            {
+                Interlocked.Exchange(ref _gdMetadataDeferUntil, until.UtcTicks);
+            }
         }
     }
 
@@ -1939,7 +2569,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             CleanText(artist),
             CleanText(album),
             durationMs / 1000d,
-            UpgradeNeteaseCover(cover),
+            UpgradeCoverUrl(cover),
             Genre: ReadString(item, "genre"));
     }
 
@@ -1958,7 +2588,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             ?? ReadString(item, "albumPic"));
         if (cover is not null)
         {
-            cover = cover.Replace("{size}", "500", StringComparison.OrdinalIgnoreCase);
+            cover = UpgradeCoverUrl(cover.Replace("{size}", "500", StringComparison.OrdinalIgnoreCase));
         }
         else
         {
@@ -2015,7 +2645,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             if (url.StartsWith("/data/", StringComparison.Ordinal) || url.StartsWith("data/", StringComparison.Ordinal))
                 url = "https://d.musicapp.migu.cn/" + url.TrimStart('/');
             if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
-                return uri.AbsoluteUri;
+                return ArtworkUrlNormalizer.UpgradeToHd(uri.AbsoluteUri);
         }
 
         return null;
@@ -2044,10 +2674,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             cover);
     }
 
-    private static OnlineProviderTrackModel? ParseQqTrack(JsonElement item)
+    private OnlineProviderTrackModel? ParseQqTrack(JsonElement item)
     {
-        var id = ReadString(item, "mid");
-        var title = ReadString(item, "title") ?? ReadString(item, "name");
+        var id = ReadString(item, "mid") ?? ReadString(item, "songmid");
+        var title = ReadString(item, "title") ?? ReadString(item, "name") ?? ReadString(item, "songname");
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title))
         {
             return null;
@@ -2059,7 +2689,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         if (item.TryGetProperty("album", out var rawAlbum) && rawAlbum.ValueKind == JsonValueKind.Object)
         {
             album = ReadString(rawAlbum, "name") ?? string.Empty;
-            cover = NormalizeUrl(ReadString(rawAlbum, "picUrl"));
+            cover = UpgradeCoverUrl(ReadString(rawAlbum, "picUrl"));
             if (cover is null)
             {
                 var albumMid = ReadString(rawAlbum, "mid");
@@ -2069,6 +2699,24 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 }
             }
         }
+        else
+        {
+            album = ReadString(item, "albumname") ?? string.Empty;
+            var legacyAlbumMid = ReadString(item, "albummid") ?? ReadString(item, "album_mid");
+            if (!string.IsNullOrWhiteSpace(legacyAlbumMid))
+            {
+                cover = BuildQqCover(legacyAlbumMid);
+            }
+        }
+
+        string? mediaMid = null;
+        if (item.TryGetProperty("file", out var fileElement) && fileElement.ValueKind == JsonValueKind.Object)
+        {
+            mediaMid = ReadString(fileElement, "media_mid");
+        }
+
+        mediaMid ??= ReadString(item, "media_mid") ?? ReadString(item, "strMediaMid");
+        RecordQqMediaMid(id, mediaMid);
 
         return new OnlineProviderTrackModel(
             "qq",
@@ -2084,7 +2732,8 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     {
         return string.IsNullOrWhiteSpace(albumMid)
             ? null
-            : $"https://y.gtimg.cn/music/photo_new/T002R500x500M000{Uri.EscapeDataString(albumMid)}.jpg";
+            : ArtworkUrlNormalizer.UpgradeToHd(
+                $"https://y.gtimg.cn/music/photo_new/T002R500x500M000{Uri.EscapeDataString(albumMid)}.jpg");
     }
 
     private static OnlineProviderTrackModel? ParseKugouTrack(JsonElement item)
@@ -2103,7 +2752,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             CleanText(ReadString(item, "singername") ?? string.Empty),
             CleanText(ReadString(item, "album_name") ?? ReadString(item, "albumName") ?? string.Empty),
             ReadDouble(item, "duration"),
-            NormalizeUrl(ReadString(item, "imgUrl")));
+            UpgradeCoverUrl(ReadString(item, "imgUrl")));
     }
 
     private static OnlineProviderTrackModel? ParseKugouCurrentTrack(JsonElement item)
@@ -2115,10 +2764,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             return null;
         }
 
-        var cover = NormalizeUrl(ReadString(item, "Image"));
+        var cover = UpgradeCoverUrl(ReadString(item, "Image"));
         if (cover is not null)
         {
-            cover = cover.Replace("{size}", "400", StringComparison.OrdinalIgnoreCase);
+            cover = cover.Replace("{size}", "480", StringComparison.OrdinalIgnoreCase);
         }
 
         return new OnlineProviderTrackModel(
@@ -2152,7 +2801,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 ?? ReadString(item, "albumName")
                 ?? string.Empty),
             ReadDouble(item, "duration"),
-            NormalizeUrl(ReadString(item, "pic")));
+            UpgradeCoverUrl(ReadString(item, "pic")));
     }
 
     private static IEnumerable<JsonElement> EnumerateTaiheTracks(JsonElement element)
@@ -2462,15 +3111,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             : trimmed;
     }
 
-    private static string? UpgradeNeteaseCover(string? value)
+    private static string? UpgradeCoverUrl(string? value)
     {
         var url = NormalizeUrl(value);
-        if (url is null || url.Contains("param=", StringComparison.OrdinalIgnoreCase))
-        {
-            return url;
-        }
-
-        return $"{url}{(url.Contains('?') ? '&' : '?')}param=512y512";
+        return url is null ? null : ArtworkUrlNormalizer.UpgradeToHd(url);
     }
 
     private static bool IsDirectPlayableUrl(string? value)
@@ -2679,7 +3323,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     ["br"] = bitrate.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 })
             };
-            ApplyHeaders(request, AddHeaders(NeteaseHeaders, ("Cookie", context.Session.CookieHeader)));
+            ApplyHeaders(
+                request,
+                AddHeaders(
+                    NeteaseHeaders,
+                    ("Cookie", $"{context.Session.CookieHeader}; {NeteasePcCookie}")));
             var response = await SendAccountJsonAsync(request, cancellationToken);
             using var document = response.Document;
             if (response.AuthenticationFailed || document is null)
@@ -2704,6 +3352,12 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             if (IsAuthenticationCode(itemCode))
             {
                 return new AccountResolutionResult(null, AuthenticationFailed: true);
+            }
+
+            if (IsNeteaseTrialClip(item, context.DurationSeconds))
+            {
+                StartupLog.Write($"online.providers.trial-rejected: provider=netease, account=true, id={context.ProviderTrackId}");
+                continue;
             }
 
             var url = NormalizeUrl(ReadString(item, "url"));
@@ -2760,13 +3414,18 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                 OnlineQualityPreference.High => $"M800{context.ProviderTrackId}{context.ProviderTrackId}.mp3",
                 _ => $"M500{context.ProviderTrackId}{context.ProviderTrackId}.mp3"
             };
+            var keyst = context.Session.Cookies.GetValueOrDefault("qm_keyst")
+                ?? context.Session.Cookies.GetValueOrDefault("qqmusic_key")
+                ?? string.Empty;
             var payload = JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["comm"] = new Dictionary<string, object>
                 {
                     ["ct"] = 24,
                     ["cv"] = 0,
-                    ["uin"] = uin
+                    ["platform"] = "yqq",
+                    ["uin"] = uin,
+                    ["authst"] = keyst
                 },
                 ["req_0"] = new Dictionary<string, object>
                 {
@@ -2923,6 +3582,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
     private sealed record AccountJsonResponse(
         JsonDocument? Document,
         bool AuthenticationFailed);
+
+    private sealed record PostJsonOutcome(
+        JsonDocument? Document,
+        bool TransportOrServerError,
+        bool CircuitOpen);
 
     private sealed class CandidateAttemptBudget
     {

@@ -40,7 +40,15 @@ public sealed record SettingsSnapshot(
     bool AutoCheckUpdate = true,
     string IgnoredUpdateVersion = "",
     double LyricsFontSize = LyricsDisplayDefaults.FontSize,
-    bool FloatingDockEnabled = false);
+    bool FloatingDockEnabled = false,
+    bool AmllLyricsEnabled = true,
+    bool LunaBeatLyricsEnabled = true,
+    bool ZennmnLyricsEnabled = true,
+    bool NetEaseLyricsEnabled = true,
+    bool QqLyricsEnabled = true,
+    bool KugouLyricsEnabled = true,
+    bool LrcLibLyricsEnabled = true,
+    bool GdStudioLyricsEnabled = true);
 
 public static class LyricsDisplayDefaults
 {

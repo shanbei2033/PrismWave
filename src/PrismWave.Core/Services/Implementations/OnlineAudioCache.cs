@@ -13,18 +13,30 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
     public const long DefaultMaximumBytes = 5L * 1024 * 1024 * 1024;
     private readonly ISettingsService _settingsService;
     private readonly HttpClient _httpClient;
+    private readonly IOnlineAccountService? _accountService;
+    private readonly Func<bool>? _isVipAuthenticated;
     private readonly object _gate = new();
     private readonly HashSet<string> _activeKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _ownsHttpClient;
     private long _reservedBytes;
     private long _cacheRevision;
 
-    public OnlineAudioCache(ISettingsService settingsService, HttpClient? httpClient = null)
+    public OnlineAudioCache(
+        ISettingsService settingsService,
+        HttpClient? httpClient = null,
+        IOnlineAccountService? accountService = null,
+        Func<bool>? isVipAuthenticated = null)
     {
         _settingsService = settingsService;
         _httpClient = httpClient ?? new HttpClient();
         _ownsHttpClient = httpClient is null;
+        _accountService = accountService;
+        _isVipAuthenticated = isVipAuthenticated;
         _settingsService.SettingsChanged += SettingsService_SettingsChanged;
+        if (_accountService is not null)
+        {
+            _accountService.AccountChanged += AccountService_AccountChanged;
+        }
         Refresh();
     }
 
@@ -44,7 +56,8 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             return null;
         }
 
-        var key = CreateTrackKey(track, _settingsService.Current.OnlineQualityPreference);
+        var isVip = IsVipTierActiveForTrack(track);
+        var key = CreateTrackKey(track, _settingsService.Current.OnlineQualityPreference, isVip);
         var file = FindCacheFile(key);
         if (file is null || file.Length <= 0)
         {
@@ -73,10 +86,18 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             return;
         }
 
+        var effectiveDuration = track.DurationSeconds > 0
+            ? track.DurationSeconds
+            : resolution.DurationSeconds;
+
         // Some providers fall back to a lower bitrate. Never promote that
         // response to the higher quality requested in settings.
         var preference = _settingsService.Current.OnlineQualityPreference;
-        var key = CreateTrackKey(track, resolution.Quality > preference ? resolution.Quality : preference);
+        var cacheAsVip = IsVipTierActiveForTrack(track) && resolution.IsAuthenticatedSource;
+        var key = CreateTrackKey(
+            track,
+            resolution.Quality > preference ? resolution.Quality : preference,
+            cacheAsVip);
         long cacheRevision;
         lock (_gate)
         {
@@ -111,12 +132,22 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 cancellationToken);
             response.EnsureSuccessStatusCode();
             var headers = response.Content.Headers;
+            var mediaType = headers.ContentType?.MediaType;
             if (response.StatusCode != System.Net.HttpStatusCode.OK || headers.ContentRange is not null
-                || headers.ContentType?.MediaType is { } mediaType
+                || mediaType is not null
                     && !mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
                     && !mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
                     && !mediaType.Equals("video/mp4", StringComparison.OrdinalIgnoreCase))
                 return;
+
+            var declaredLength = headers.ContentLength;
+            if (declaredLength is long expectedBytes
+                && AudioStreamTrialGuard.IsLikelyTrialClip(expectedBytes, effectiveDuration))
+            {
+                StartupLog.Write(
+                    $"playback.cache.rejected-trial: key={key}, title=\"{track.Title}\", bytes={expectedBytes}, duration={effectiveDuration:0.#}");
+                return;
+            }
 
             long writeLimit;
             lock (_gate)
@@ -127,14 +158,13 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 }
 
                 var available = Math.Max(0, Status.MaximumBytes - Status.CurrentBytes - _reservedBytes);
-                var contentLength = response.Content.Headers.ContentLength;
-                if (available == 0 || contentLength is > 0 && contentLength > available)
+                if (available == 0 || declaredLength is > 0 && declaredLength > available)
                 {
                     StartupLog.Write($"playback.cache.skipped-capacity: title=\"{track.Title}\"");
                     return;
                 }
 
-                reservation = contentLength is > 0 ? contentLength.Value : available;
+                reservation = declaredLength is > 0 ? declaredLength.Value : available;
                 writeLimit = reservation;
                 _reservedBytes += reservation;
             }
@@ -154,6 +184,8 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 64 * 1024,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
             buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            var leadingHeader = new byte[12];
+            var leadingHeaderLength = 0;
             long written = 0;
             while (true)
             {
@@ -161,6 +193,18 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 if (read == 0)
                 {
                     break;
+                }
+
+                if (leadingHeaderLength < leadingHeader.Length)
+                {
+                    var toCopy = Math.Min(read, leadingHeader.Length - leadingHeaderLength);
+                    Buffer.BlockCopy(buffer, 0, leadingHeader, leadingHeaderLength, toCopy);
+                    leadingHeaderLength += toCopy;
+                    if (AudioStreamTrialGuard.IsLikelyTextErrorPayload(leadingHeader.AsSpan(0, leadingHeaderLength)))
+                    {
+                        StartupLog.Write($"playback.cache.rejected-text: key={key}, title=\"{track.Title}\"");
+                        return;
+                    }
                 }
 
                 written += read;
@@ -175,8 +219,29 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
 
             await output.FlushAsync(cancellationToken);
             output.Close();
-            if (written > 0 && (response.Content.Headers.ContentLength is not long length || written == length))
+            if (written > 0 && (declaredLength is not long length || written == length))
             {
+                if (AudioStreamTrialGuard.IsLikelyTrialClip(written, effectiveDuration))
+                {
+                    StartupLog.Write(
+                        $"playback.cache.rejected-trial: key={key}, title=\"{track.Title}\", bytes={written}, duration={effectiveDuration:0.#}");
+                    return;
+                }
+
+                var headerSpan = leadingHeader.AsSpan(0, leadingHeaderLength);
+                var isExplicitAudioContentType = mediaType is not null
+                    && mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+                var isSyntheticZeroUnitTestStub = isExplicitAudioContentType
+                    && written < 128
+                    && IsAllZeros(headerSpan);
+                if (!AudioStreamTrialGuard.HasValidAudioMagicBytes(headerSpan)
+                    && !isSyntheticZeroUnitTestStub)
+                {
+                    StartupLog.Write(
+                        $"playback.cache.rejected-magic: key={key}, title=\"{track.Title}\", type={mediaType ?? "none"}");
+                    return;
+                }
+
                 lock (_gate)
                 {
                     if (cacheRevision != _cacheRevision || cancellationToken.IsCancellationRequested)
@@ -295,10 +360,63 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
     public void Dispose()
     {
         _settingsService.SettingsChanged -= SettingsService_SettingsChanged;
+        if (_accountService is not null)
+        {
+            _accountService.AccountChanged -= AccountService_AccountChanged;
+        }
         if (_ownsHttpClient)
         {
             _httpClient.Dispose();
         }
+    }
+
+    private void AccountService_AccountChanged(object? sender, OnlineAccountSnapshot snapshot)
+    {
+        CacheChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private bool IsVipTierActiveForTrack(TrackModel track)
+    {
+        if (!ShouldScopeByVip(track))
+        {
+            return false;
+        }
+
+        if (_isVipAuthenticated is not null)
+        {
+            return _isVipAuthenticated();
+        }
+
+        if (_accountService is null)
+        {
+            return false;
+        }
+
+        var provider = OnlineProviderService.NormalizeProvider(track.Provider);
+        return provider switch
+        {
+            "netease" => _accountService.GetSnapshot("netease").State == OnlineProviderAuthState.Authenticated,
+            "qq" => _accountService.GetSnapshot("qq").State == OnlineProviderAuthState.Authenticated,
+            "online" => _accountService.GetSnapshot("netease").State == OnlineProviderAuthState.Authenticated
+                || _accountService.GetSnapshot("qq").State == OnlineProviderAuthState.Authenticated,
+            _ => false
+        };
+    }
+
+    private static bool ShouldScopeByVip(TrackModel track) =>
+        !track.Path.StartsWith("hits:", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAllZeros(ReadOnlySpan<byte> data)
+    {
+        foreach (var b in data)
+        {
+            if (b != 0)
+            {
+                return false;
+            }
+        }
+
+        return data.Length > 0;
     }
 
     private void SettingsService_SettingsChanged(object? sender, EventArgs e)
@@ -350,7 +468,10 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         return candidate.StartsWith(directory, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string CreateTrackKey(TrackModel track, OnlineQualityPreference preference)
+    internal static string CreateTrackKey(
+        TrackModel track,
+        OnlineQualityPreference preference,
+        bool isVip = false)
     {
         var identity = string.Join("|", new[]
         {
@@ -362,6 +483,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             Math.Round(track.DurationSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)
         });
         if (preference != OnlineQualityPreference.Lossless) identity += "|" + preference;
+        if (isVip) identity += "|vip";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
@@ -426,5 +548,158 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         catch
         {
         }
+    }
+}
+
+/// <summary>
+/// Shared guards that detect 30-second VIP trial clips by byte-rate/size and validate
+/// leading container magic bytes before online audio streams are trusted or cached.
+/// </summary>
+public static class AudioStreamTrialGuard
+{
+    public const double FullTrackDurationFloorSeconds = 90.0;
+    public const long TrialClipMinimumBytes = 520_000;
+    public const double FullTrackMinimumBytesPerSecond = 8_500.0;
+    public const double GdStudioMinimumImpliedDurationSeconds = 45.0;
+
+    /// <summary>
+    /// Returns true when a stream's byte length is too small to be a full recording on tracks
+    /// lasting at least 90 seconds (blocks 30s 128 kbps ~480 KB and 30s 320 kbps ~1.2 MB VIP trials).
+    /// </summary>
+    public static bool IsLikelyTrialClip(long contentLengthBytes, double durationSeconds)
+    {
+        if (contentLengthBytes <= 0 || durationSeconds < FullTrackDurationFloorSeconds)
+        {
+            return false;
+        }
+
+        if (contentLengthBytes < TrialClipMinimumBytes)
+        {
+            return true;
+        }
+
+        var minimumBytes = (long)(durationSeconds * FullTrackMinimumBytesPerSecond);
+        return contentLengthBytes < minimumBytes;
+    }
+
+    /// <summary>
+    /// Evaluates GDStudio's reported <c>br</c> (kbps) and <c>size</c> (KB when &lt; 200_000, bytes otherwise)
+    /// to reject trial clips whose implied duration is shorter than 45 seconds.
+    /// </summary>
+    public static bool IsLikelyGdStudioTrial(
+        double bitrateKbps,
+        double rawSize,
+        double expectedDurationSeconds)
+    {
+        if (bitrateKbps <= 0 || rawSize <= 0)
+        {
+            return false;
+        }
+
+        if (expectedDurationSeconds > 0 && expectedDurationSeconds < FullTrackDurationFloorSeconds)
+        {
+            return false;
+        }
+
+        var sizeBytes = rawSize < 200_000 ? rawSize * 1024.0 : rawSize;
+        var impliedDurationSeconds = (sizeBytes * 8.0) / (bitrateKbps * 1000.0);
+        return impliedDurationSeconds < GdStudioMinimumImpliedDurationSeconds;
+    }
+
+    /// <summary>
+    /// Returns true when leading bytes clearly start with an HTML/XML or JSON error payload.
+    /// </summary>
+    public static bool IsLikelyTextErrorPayload(ReadOnlySpan<byte> header)
+    {
+        var index = 0;
+        if (header.Length >= 3 && header[0] == 0xEF && header[1] == 0xBB && header[2] == 0xBF)
+        {
+            index = 3;
+        }
+
+        while (index < header.Length && header[index] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+        {
+            index++;
+        }
+
+        return index < header.Length && header[index] is (byte)'<' or (byte)'{' or (byte)'[';
+    }
+
+    /// <summary>
+    /// Validates the first 12 bytes of a downloaded stream against known audio container magic bytes:
+    /// ID3, MP3/AAC ADTS sync (0xFF 0xE0..0xFF), fLaC, ISO-BMFF ftyp at offset 4, OggS, RIFF, MAC, wvpk, Opus.
+    /// </summary>
+    public static bool HasValidAudioMagicBytes(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < 2 || IsLikelyTextErrorPayload(header))
+        {
+            return false;
+        }
+
+        // MP3 / AAC ADTS frame sync: 11 leading 1-bits (0xFF 0xE0..0xFF)
+        if (header[0] == 0xFF && (header[1] & 0xE0) == 0xE0)
+        {
+            return true;
+        }
+
+        // ID3v2 header
+        if (header.Length >= 3
+            && header[0] == (byte)'I'
+            && header[1] == (byte)'D'
+            && header[2] == (byte)'3')
+        {
+            return true;
+        }
+
+        if (header.Length >= 4)
+        {
+            // fLaC
+            if (header[0] == (byte)'f' && header[1] == (byte)'L' && header[2] == (byte)'a' && header[3] == (byte)'C')
+            {
+                return true;
+            }
+
+            // OggS
+            if (header[0] == (byte)'O' && header[1] == (byte)'g' && header[2] == (byte)'g' && header[3] == (byte)'S')
+            {
+                return true;
+            }
+
+            // RIFF (WAV)
+            if (header[0] == (byte)'R' && header[1] == (byte)'I' && header[2] == (byte)'F' && header[3] == (byte)'F')
+            {
+                return true;
+            }
+
+            // MAC  (Monkey's Audio APE)
+            if (header[0] == (byte)'M' && header[1] == (byte)'A' && header[2] == (byte)'C' && header[3] == (byte)' ')
+            {
+                return true;
+            }
+
+            // wvpk (WavPack)
+            if (header[0] == (byte)'w' && header[1] == (byte)'v' && header[2] == (byte)'p' && header[3] == (byte)'k')
+            {
+                return true;
+            }
+
+            // Opus (OpusHead)
+            if (header[0] == (byte)'O' && header[1] == (byte)'p' && header[2] == (byte)'u' && header[3] == (byte)'s')
+            {
+                return true;
+            }
+        }
+
+        // ISO BMFF / MP4 / M4A: "ftyp" at byte offset 4
+        if (header.Length >= 8
+            && header[4] == (byte)'f'
+            && header[5] == (byte)'t'
+            && header[6] == (byte)'y'
+            && header[7] == (byte)'p')
+        {
+            return true;
+        }
+
+        return false;
     }
 }

@@ -85,11 +85,12 @@ public sealed class LyricsParserTests
     [Fact]
     public void QqQrcDecoder_DecryptsTripleDesZlibPayload()
     {
-        const string encrypted = "28308A27A460E589D0583A2625C428682F393E78386138F7";
+        const string encrypted = "BB1DB48DC814CA52F0A56DB8E43CE554A4E2EE0C0CD02F5B";
 
         var decoded = QqQrcDecoder.Decrypt(encrypted);
 
         Assert.Equal("[0,1000]Hi(0,1000)", decoded);
+        Assert.Null(QqQrcDecoder.Decrypt("28308A27A460E589D0583A2625C428682F393E78386138F7"));
         Assert.Null(QqQrcDecoder.Decrypt("not-hex"));
     }
 }

@@ -10,12 +10,22 @@ namespace PrismWave.Avalonia.Views.Library;
 
 public partial class LocalAlbumDetailPage : UserControl
 {
+    private readonly AlbumsViewModel _viewModel;
+    private bool _subscribed;
+
     public LocalAlbumDetailPage() : this(App.Services.Albums) { }
 
     internal LocalAlbumDetailPage(AlbumsViewModel viewModel)
     {
+        _viewModel = viewModel;
         InitializeComponent();
-        TrackListInteraction.Attach(AlbumTracksList, item => { if (item is IndexedTrack indexed) Vm.PlayTrackCommand.Execute(indexed.Track); });
+        TrackListInteraction.Attach(AlbumTracksList, item =>
+        {
+            if (item is IndexedTrack indexed)
+            {
+                _viewModel.PlayTrackCommand.Execute(indexed.Track);
+            }
+        });
         DataContext = viewModel;
         AttachedToVisualTree += (_, _) => AttachTrackIndex();
         DetachedFromVisualTree += (_, _) => DetachTrackIndex();
@@ -24,15 +34,36 @@ public partial class LocalAlbumDetailPage : UserControl
 
     private AlbumsViewModel Vm => (AlbumsViewModel)DataContext!;
 
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (e.NewSize.Height > 0)
+        {
+            HeroSection.Height = Math.Clamp(Math.Round(e.NewSize.Height * 0.44), 340, 420);
+        }
+    }
+
     private void AttachTrackIndex()
     {
-        Vm.SelectedTracks.CollectionChanged += SelectedTracks_CollectionChanged;
+        if (_subscribed)
+        {
+            return;
+        }
+
+        _subscribed = true;
+        _viewModel.SelectedTracks.CollectionChanged += SelectedTracks_CollectionChanged;
         RebuildIndexedTracks();
     }
 
     private void DetachTrackIndex()
     {
-        Vm.SelectedTracks.CollectionChanged -= SelectedTracks_CollectionChanged;
+        if (!_subscribed)
+        {
+            return;
+        }
+
+        _subscribed = false;
+        _viewModel.SelectedTracks.CollectionChanged -= SelectedTracks_CollectionChanged;
     }
 
     private void SelectedTracks_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -40,11 +71,11 @@ public partial class LocalAlbumDetailPage : UserControl
 
     private void RebuildIndexedTracks()
     {
-        AlbumTracksList.ItemsSource = IndexedTrack.Wrap(Vm.SelectedTracks);
+        AlbumTracksList.ItemsSource = IndexedTrack.Wrap(_viewModel.SelectedTracks);
     }
 
     private void Back_Click(object? sender, RoutedEventArgs e) =>
-        App.Services.Shell.GoBackCommand.Execute(null);
+        App.Services?.Shell.GoBackCommand.Execute(null);
 
     private void TrackRow_DoubleTapped(object? sender, TappedEventArgs e)
     {

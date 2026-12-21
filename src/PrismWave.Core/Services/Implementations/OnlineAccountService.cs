@@ -527,6 +527,183 @@ public sealed class OnlineAccountService : IOnlineAccountService, IDisposable
         RaiseAccountChanged(snapshot);
     }
 
+    public async Task<OnlineAccountSnapshot> SignInWithNeteaseCookieAsync(
+        string rawCookie,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (key, state, adapter) = GetProvider(NeteaseProvider);
+        var cookies = CookieUtilities.ParseManualNeteaseCookies(rawCookie);
+        if (cookies is null)
+        {
+            OnlineAccountSnapshot invalidSnapshot;
+            bool shouldNotify;
+            lock (_sync)
+            {
+                var wasAuthenticated = state.Snapshot.State == OnlineProviderAuthState.Authenticated;
+                invalidSnapshot = new(
+                    key,
+                    OnlineProviderAuthState.Failed,
+                    state.Snapshot.DisplayName,
+                    state.Snapshot.AvatarUrl,
+                    "Invalid or missing MUSIC_U cookie.");
+                shouldNotify = !wasAuthenticated;
+                if (!wasAuthenticated)
+                {
+                    state.Snapshot = invalidSnapshot;
+                }
+            }
+
+            if (shouldNotify)
+            {
+                RaiseAccountChanged(invalidSnapshot);
+            }
+
+            return invalidSnapshot;
+        }
+
+        long revision;
+        OnlineAccountSnapshot previousSnapshot;
+        lock (_sync)
+        {
+            previousSnapshot = state.Snapshot;
+            revision = ++state.Revision;
+            state.Challenge = null;
+            state.ChallengeContext = null;
+        }
+
+        var candidate = new OnlineProviderSession(key, cookies, revision);
+        AdapterSessionValidation validation;
+        try
+        {
+            validation = await adapter.ValidateSessionWithProfileAsync(candidate, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            RestoreSnapshotIfCurrent(state, revision, previousSnapshot);
+            throw;
+        }
+        catch
+        {
+            return SetManualLoginFailureIfCurrent(state, revision, previousSnapshot, "Login service is temporarily unavailable.");
+        }
+
+        if (!validation.IsValid)
+        {
+            return SetManualLoginFailureIfCurrent(state, revision, previousSnapshot, "Cookie is invalid or expired.");
+        }
+
+        var encoded = ProviderCredentialCodec.Encode(cookies);
+        await state.CredentialGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_sync)
+            {
+                if (state.Revision != revision)
+                {
+                    return state.Snapshot;
+                }
+            }
+
+            await _credentialStore.SaveAsync(new ProviderCredential(key, encoded), cancellationToken)
+                .ConfigureAwait(false);
+
+            OnlineAccountSnapshot authenticatedSnapshot;
+            var becameStale = false;
+            lock (_sync)
+            {
+                if (state.Revision != revision)
+                {
+                    becameStale = true;
+                    authenticatedSnapshot = state.Snapshot;
+                }
+                else
+                {
+                    state.Session = candidate;
+                    state.CredentialsLoaded = true;
+                    state.SessionVerified = true;
+                    state.AuthenticationRecoveryAttempted = false;
+                    state.Challenge = null;
+                    state.ChallengeContext = null;
+                    state.Snapshot = new(
+                        key,
+                        OnlineProviderAuthState.Authenticated,
+                        validation.DisplayName,
+                        validation.AvatarUrl);
+                    authenticatedSnapshot = state.Snapshot;
+                }
+            }
+
+            if (becameStale)
+            {
+                await _credentialStore.DeleteAsync(key, CancellationToken.None).ConfigureAwait(false);
+                return authenticatedSnapshot;
+            }
+
+            RaiseAccountChanged(authenticatedSnapshot);
+            return authenticatedSnapshot;
+        }
+        catch (OperationCanceledException)
+        {
+            RestoreSnapshotIfCurrent(state, revision, previousSnapshot);
+            throw;
+        }
+        catch
+        {
+            return SetManualLoginFailureIfCurrent(state, revision, previousSnapshot, "Login service is temporarily unavailable.");
+        }
+        finally
+        {
+            state.CredentialGate.Release();
+        }
+    }
+
+    private OnlineAccountSnapshot SetManualLoginFailureIfCurrent(
+        ProviderState state,
+        long revision,
+        OnlineAccountSnapshot previousSnapshot,
+        string statusMessage)
+    {
+        OnlineAccountSnapshot failedSnapshot;
+        bool shouldNotify;
+        lock (_sync)
+        {
+            if (state.Revision != revision)
+            {
+                return state.Snapshot;
+            }
+
+            if (previousSnapshot.State == OnlineProviderAuthState.Authenticated)
+            {
+                state.Snapshot = previousSnapshot;
+                failedSnapshot = new(
+                    state.ProviderKey,
+                    OnlineProviderAuthState.Failed,
+                    previousSnapshot.DisplayName,
+                    previousSnapshot.AvatarUrl,
+                    statusMessage);
+                shouldNotify = false;
+            }
+            else
+            {
+                state.Snapshot = new(
+                    state.ProviderKey,
+                    OnlineProviderAuthState.Failed,
+                    StatusMessage: statusMessage);
+                failedSnapshot = state.Snapshot;
+                shouldNotify = true;
+            }
+        }
+
+        if (shouldNotify)
+        {
+            RaiseAccountChanged(failedSnapshot);
+        }
+
+        return failedSnapshot;
+    }
+
     public async Task SignOutAsync(string providerKey, CancellationToken cancellationToken)
     {
         var (key, state, _) = GetProvider(providerKey);
@@ -1414,6 +1591,54 @@ internal static class CookieUtilities
     internal static bool HasNeteaseAuthenticationCookie(IReadOnlyDictionary<string, string> cookies) =>
         !string.IsNullOrWhiteSpace(cookies.GetValueOrDefault("MUSIC_U")) ||
         !string.IsNullOrWhiteSpace(cookies.GetValueOrDefault("MUSIC_A"));
+
+    internal static IReadOnlyDictionary<string, string>? ParseManualNeteaseCookies(string? rawCookie)
+    {
+        if (string.IsNullOrWhiteSpace(rawCookie))
+        {
+            return null;
+        }
+
+        var trimmed = rawCookie.Trim();
+        if (trimmed.Contains('\r') || trimmed.Contains('\n') || trimmed.Contains('\0'))
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["Cookie:".Length..].Trim();
+        }
+
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        var cookies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Support pasting a bare printable-ASCII MUSIC_U token value directly without key prefix.
+        if (!trimmed.Contains('=') && !trimmed.Contains(';'))
+        {
+            if (trimmed.Length >= 16 && trimmed.All(static ch => ch is > ' ' and <= '~'))
+            {
+                cookies["MUSIC_U"] = trimmed;
+                return cookies;
+            }
+
+            return null;
+        }
+
+        CollectAllowed(trimmed, cookies, NeteaseCookieNames);
+        if (!cookies.TryGetValue("MUSIC_U", out var musicU)
+            || string.IsNullOrWhiteSpace(musicU)
+            || musicU.Equals("deleted", StringComparison.OrdinalIgnoreCase)
+            || musicU.Equals("null", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return cookies;
+    }
 }
 
 internal static class ProviderCredentialCodec

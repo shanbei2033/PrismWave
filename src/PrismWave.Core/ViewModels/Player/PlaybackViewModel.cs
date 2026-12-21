@@ -17,11 +17,13 @@ public sealed partial class PlaybackViewModel : ObservableObject
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IPlaybackService _playbackService;
+    private readonly IHitsPlaybackSession? _hitsPlaybackSession;
     private readonly ILyricsService _lyricsService;
     private readonly ICoverService? _coverService;
     private readonly ILibraryService? _libraryService;
     private readonly ISettingsService? _settingsService;
     private readonly IUiDispatcher? _dispatcher;
+    private bool _isHitsSessionActive;
     private string _displayLanguage = "zh-CN";
     private TrackModel? _currentTrack;
     private bool _lookupIncomplete;
@@ -58,9 +60,11 @@ public sealed partial class PlaybackViewModel : ObservableObject
         ICoverService? coverService = null,
         ILibraryService? libraryService = null,
         ISettingsService? settingsService = null,
-        IUiDispatcher? dispatcher = null)
+        IUiDispatcher? dispatcher = null,
+        IHitsPlaybackSession? hitsPlaybackSession = null)
     {
         _playbackService = playbackService;
+        _hitsPlaybackSession = hitsPlaybackSession ?? playbackService as IHitsPlaybackSession;
         _lyricsService = lyricsService;
         _coverService = coverService;
         _libraryService = libraryService;
@@ -72,6 +76,10 @@ public sealed partial class PlaybackViewModel : ObservableObject
             _settingsService.SettingsChanged += SettingsService_SettingsChanged;
         }
         _playbackService.StateChanged += (_, _) => Refresh();
+        if (_hitsPlaybackSession is not null)
+        {
+            _hitsPlaybackSession.StateChanged += (_, _) => Refresh();
+        }
         if (_coverService is not null)
         {
             _coverService.CoverChanged += CoverService_CoverChanged;
@@ -306,10 +314,27 @@ public sealed partial class PlaybackViewModel : ObservableObject
         ? "选择一首歌曲后显示歌词"
         : LyricsOnlineDisabled ? "已关闭在线模式，暂无可用的本地歌词"
         : _lookupIncomplete ? "歌词源暂不可用，请稍后重试" : "暂未找到歌词";
+    public bool IsHitsSessionActive
+    {
+        get => _isHitsSessionActive;
+        private set
+        {
+            if (SetProperty(ref _isHitsSessionActive, value))
+            {
+                OnPropertyChanged(nameof(ShowPlaybackModeButton));
+                OnPropertyChanged(nameof(CanSeek));
+                OnPropertyChanged(nameof(CanSeekLyrics));
+            }
+        }
+    }
+
+    public bool ShowPlaybackModeButton => !IsHitsSessionActive;
+    public bool CanSeekLyrics => !IsHitsSessionActive;
+
     public bool HasError => !string.IsNullOrWhiteSpace(Error);
     public string ToggleGlyph => IsPlaying ? "\uE769" : "\uE768";
     public double SeekMaximum => double.IsFinite(DurationSeconds) && DurationSeconds > 0 ? DurationSeconds : 1d;
-    public bool CanSeek => HasTrack && double.IsFinite(DurationSeconds) && DurationSeconds > 0;
+    public bool CanSeek => !IsHitsSessionActive && HasTrack && double.IsFinite(DurationSeconds) && DurationSeconds > 0;
     public string PositionLabel => FormatTime(PositionSeconds);
     public string DurationLabel => DurationSeconds > 0 ? FormatTime(DurationSeconds) : CurrentTrack?.Duration ?? "--:--";
     public string StatusLabel => Status switch
@@ -331,6 +356,13 @@ public sealed partial class PlaybackViewModel : ObservableObject
     [RelayCommand]
     private void TogglePlayPause()
     {
+        if (IsHitsSessionActive && _hitsPlaybackSession is not null)
+        {
+            if (_hitsPlaybackSession.IsPlaying) _hitsPlaybackSession.Pause();
+            else _hitsPlaybackSession.Resume();
+            return;
+        }
+
         _playbackService.TogglePlayPause();
     }
 
@@ -349,6 +381,11 @@ public sealed partial class PlaybackViewModel : ObservableObject
     [RelayCommand]
     private void CycleMode()
     {
+        if (IsHitsSessionActive)
+        {
+            return;
+        }
+
         _playbackService.CycleMode();
     }
 
@@ -538,6 +575,11 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
     public void Seek(double seconds)
     {
+        if (IsHitsSessionActive)
+        {
+            return;
+        }
+
         var position = Math.Max(0, seconds);
         _playbackService.Seek(position);
         PositionSeconds = position;
@@ -576,7 +618,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
     public void SeekToLyric(int index)
     {
-        if (index < 0 || index >= Lyrics.Count)
+        if (IsHitsSessionActive || index < 0 || index >= Lyrics.Count)
         {
             return;
         }
@@ -651,8 +693,12 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
     private void Refresh()
     {
+        var hitsActive = _hitsPlaybackSession?.IsActive == true;
+        IsHitsSessionActive = hitsActive;
         var previous = CurrentTrack;
-        CurrentTrack = _playbackService.CurrentTrack;
+        CurrentTrack = hitsActive
+            ? _hitsPlaybackSession!.CurrentTrack ?? _playbackService.CurrentTrack
+            : _playbackService.CurrentTrack;
         var trackChanged = previous?.Id != CurrentTrack?.Id || previous?.Path != CurrentTrack?.Path;
         // Resolving playback may supply an exact provider ID after the first metadata-only request.
         var identityResolved = !_manualLyrics && !_applyingLyrics && CurrentTrack?.OnlineProviderTrackId is { Length: > 0 }
@@ -664,18 +710,34 @@ public sealed partial class PlaybackViewModel : ObservableObject
             _ = LoadLyricsAsync(CurrentTrack, ++_lyricsRevision);
         }
 
-        IsPlaying = _playbackService.IsPlaying;
-        IsLoading = _playbackService.IsLoading;
-        Status = _playbackService.Status;
+        IsPlaying = hitsActive ? _hitsPlaybackSession!.IsPlaying : _playbackService.IsPlaying;
+        IsLoading = hitsActive ? _hitsPlaybackSession!.IsLoading : _playbackService.IsLoading;
+        Status = hitsActive
+            ? (_hitsPlaybackSession!.IsLoading
+                ? PlaybackStatus.Buffering
+                : !string.IsNullOrWhiteSpace(_hitsPlaybackSession.Error)
+                    ? PlaybackStatus.Failed
+                    : _hitsPlaybackSession.IsPlaying
+                        ? PlaybackStatus.Playing
+                        : PlaybackStatus.Paused)
+            : _playbackService.Status;
         Volume = _playbackService.Volume;
         if (trackChanged)
         {
             _positionSeconds = double.NaN;
             _durationSeconds = double.NaN;
         }
-        PositionSeconds = _playbackService.PositionSeconds;
-        DurationSeconds = _playbackService.DurationSeconds;
-        Error = _playbackService.Error;
+        PositionSeconds = hitsActive
+            ? (_hitsPlaybackSession!.PositionSeconds > 0
+                ? _hitsPlaybackSession.PositionSeconds
+                : Math.Max(0, _hitsPlaybackSession.CurrentTrack?.LiveStartSeconds ?? 0))
+            : _playbackService.PositionSeconds;
+        DurationSeconds = hitsActive
+            ? (_hitsPlaybackSession!.DurationSeconds > 0
+                ? _hitsPlaybackSession.DurationSeconds
+                : _hitsPlaybackSession.CurrentTrack?.DurationSeconds ?? _playbackService.DurationSeconds)
+            : _playbackService.DurationSeconds;
+        Error = hitsActive ? _hitsPlaybackSession!.Error : _playbackService.Error;
         ModeLabel = _playbackService.Mode switch
         {
             PlaybackMode.Single => "单曲循环",

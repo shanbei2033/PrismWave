@@ -38,14 +38,19 @@ public sealed partial class LyricsStageControl : UserControl
     private const float BlurPaddingMultiplier = 3f;
     private const float CrispOverlayOpacity = 0.18f;
     private const float DragThreshold = 5f;
+    private static readonly Color TranslationInactiveColor = Color.FromArgb(196, 214, 214, 224);
+    private static readonly Color TranslationActiveColor = Color.FromArgb(242, 248, 248, 252);
+    private static readonly Color TextShadowColor = Color.FromArgb(72, 0, 0, 0);
 
     private readonly LyricsSceneController _scene = new();
     private readonly Stopwatch _clock = new();
     private readonly List<LyricsLayoutEntry> _layoutCache = [];
     private IReadOnlyList<LyricLineModel> _lyrics = Array.Empty<LyricLineModel>();
+    private double _lyricFontSize = LyricsSceneController.CurrentFontSize;
     private CanvasSolidColorBrush? _baseBrush;
     private CanvasSolidColorBrush? _highlightBrush;
     private CanvasSolidColorBrush? _partialBrush;
+    private CanvasSolidColorBrush? _shadowBrush;
     private bool _resourcesReady;
     private bool _renderingSubscribed;
     private bool _isDragging;
@@ -67,6 +72,26 @@ public sealed partial class LyricsStageControl : UserControl
     public event EventHandler<LyricsManualBrowseChangedEventArgs>? ManualBrowseChanged;
 
     public bool IsManualBrowsing => _scene.IsManualBrowsing;
+
+    public double LyricFontSize
+    {
+        get => _lyricFontSize;
+        set
+        {
+            var normalized = LyricsDisplayDefaults.NormalizeFontSize(value);
+            if (Math.Abs(_lyricFontSize - normalized) < 0.01)
+            {
+                return;
+            }
+
+            _lyricFontSize = normalized;
+            RebuildLayoutCache();
+            StageCanvas.Invalidate();
+        }
+    }
+
+    internal static float ComputeTranslationFontSize(double primaryFontSize) =>
+        (float)Math.Clamp(Math.Round(primaryFontSize * 0.54), 16d, 34d);
 
     internal string AccessibleLyricText =>
         _scene.ActiveIndex >= 0 && _scene.ActiveIndex < _lyrics.Count
@@ -160,7 +185,7 @@ public sealed partial class LyricsStageControl : UserControl
 
     private void EnsureDeviceResources(CanvasControl resourceCreator)
     {
-        if (_baseBrush is not null && _highlightBrush is not null && _partialBrush is not null)
+        if (_baseBrush is not null && _highlightBrush is not null && _partialBrush is not null && _shadowBrush is not null)
         {
             _resourcesReady = true;
             return;
@@ -170,6 +195,7 @@ public sealed partial class LyricsStageControl : UserControl
         _baseBrush = new CanvasSolidColorBrush(resourceCreator, Color.FromArgb(255, 136, 136, 136));
         _highlightBrush = new CanvasSolidColorBrush(resourceCreator, Microsoft.UI.Colors.White);
         _partialBrush = new CanvasSolidColorBrush(resourceCreator, Microsoft.UI.Colors.White);
+        _shadowBrush = new CanvasSolidColorBrush(resourceCreator, TextShadowColor);
         _resourcesReady = true;
     }
 
@@ -244,7 +270,6 @@ public sealed partial class LyricsStageControl : UserControl
             return;
         }
 
-        ResetAndApplyKaraokeBrushes(entry, visual);
         var x = HorizontalPadding;
         var y = centerY - ((float)entry.Height / 2);
         var originalTransform = drawingSession.Transform;
@@ -254,11 +279,30 @@ public sealed partial class LyricsStageControl : UserControl
         try
         {
             using var opacityLayer = drawingSession.CreateLayer((float)visual.Opacity);
+            var translationColor = InterpolateColor(
+                TranslationInactiveColor,
+                TranslationActiveColor,
+                visual.Activation);
             if (visual.BlurAmount <= 0.01)
             {
+                if (entry.Text.Length > 0 && _shadowBrush is not null)
+                {
+                    entry.Layout.SetBrush(0, entry.Text.Length, _shadowBrush);
+                    drawingSession.DrawTextLayout(entry.Layout, x, y + 1.5f, TextShadowColor);
+                }
+
+                ResetAndApplyKaraokeBrushes(entry, visual);
                 drawingSession.DrawTextLayout(entry.Layout, x, y, Color.FromArgb(255, 136, 136, 136));
+                if (entry.TranslationLayout is { } translationLayout)
+                {
+                    drawingSession.DrawTextLayout(translationLayout, x, y + entry.TranslationOffsetY + 1.0f, TextShadowColor);
+                    drawingSession.DrawTextLayout(translationLayout, x, y + entry.TranslationOffsetY, translationColor);
+                }
+
                 return;
             }
+
+            ResetAndApplyKaraokeBrushes(entry, visual);
 
             CanvasCommandList? dynamicCommandList = null;
             var effectSource = entry.StaticCommandList;
@@ -268,6 +312,11 @@ public sealed partial class LyricsStageControl : UserControl
                 using var commandSession = dynamicCommandList.CreateDrawingSession();
                 commandSession.Clear(Microsoft.UI.Colors.Transparent);
                 commandSession.DrawTextLayout(entry.Layout, 0, 0, Color.FromArgb(255, 136, 136, 136));
+                if (entry.TranslationLayout is { } dynamicTranslation)
+                {
+                    commandSession.DrawTextLayout(dynamicTranslation, 0, entry.TranslationOffsetY, translationColor);
+                }
+
                 effectSource = dynamicCommandList;
             }
 
@@ -281,6 +330,16 @@ public sealed partial class LyricsStageControl : UserControl
                     Optimization = EffectOptimization.Balanced
                 };
                 var layoutBounds = entry.Layout.LayoutBounds;
+                if (entry.TranslationLayout is { } boundsTranslation)
+                {
+                    var transBounds = boundsTranslation.LayoutBounds;
+                    var left = Math.Min(layoutBounds.Left, transBounds.Left);
+                    var top = Math.Min(layoutBounds.Top, transBounds.Top + entry.TranslationOffsetY);
+                    var right = Math.Max(layoutBounds.Right, transBounds.Right);
+                    var bottom = Math.Max(layoutBounds.Bottom, transBounds.Bottom + entry.TranslationOffsetY);
+                    layoutBounds = new Rect(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
+                }
+
                 var padding = visual.BlurAmount * BlurPaddingMultiplier;
                 using var crop = new CropEffect
                 {
@@ -298,6 +357,14 @@ public sealed partial class LyricsStageControl : UserControl
                     x,
                     y,
                     ApplyOpacity(Color.FromArgb(255, 136, 136, 136), CrispOverlayOpacity));
+                if (entry.TranslationLayout is { } crispTranslation)
+                {
+                    drawingSession.DrawTextLayout(
+                        crispTranslation,
+                        x,
+                        y + entry.TranslationOffsetY,
+                        ApplyOpacity(translationColor, CrispOverlayOpacity));
+                }
             }
             finally
             {
@@ -364,11 +431,21 @@ public sealed partial class LyricsStageControl : UserControl
 
         DisposeLayoutCache();
         var layoutWidth = Math.Max(1, (float)StageCanvas.ActualWidth - (HorizontalPadding * 2));
+        var primaryFontSize = _lyricFontSize > 0 ? _lyricFontSize : LyricsSceneController.CurrentFontSize;
         using var format = new CanvasTextFormat
         {
             FontFamily = "Segoe UI Variable Display",
-            FontSize = (float)LyricsSceneController.CurrentFontSize,
+            FontSize = (float)primaryFontSize,
             FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = CanvasHorizontalAlignment.Center,
+            VerticalAlignment = CanvasVerticalAlignment.Top,
+            WordWrapping = CanvasWordWrapping.Wrap
+        };
+        using var translationFormat = new CanvasTextFormat
+        {
+            FontFamily = "Segoe UI Variable Display",
+            FontSize = ComputeTranslationFontSize(primaryFontSize),
+            FontWeight = FontWeights.Medium,
             HorizontalAlignment = CanvasHorizontalAlignment.Center,
             VerticalAlignment = CanvasVerticalAlignment.Top,
             WordWrapping = CanvasWordWrapping.Wrap
@@ -376,20 +453,41 @@ public sealed partial class LyricsStageControl : UserControl
         var heights = new double[_lyrics.Count];
         for (var index = 0; index < _lyrics.Count; index++)
         {
-            var text = _lyrics[index].Text ?? string.Empty;
+            var line = _lyrics[index];
+            var text = line.Text ?? string.Empty;
             var layout = new CanvasTextLayout(StageCanvas, text, format, layoutWidth, 4096);
             var contentHeight = layout.LineMetrics.Sum(metric => (double)metric.Height);
+            CanvasTextLayout? translationLayout = null;
+            float translationOffsetY = 0;
+            if (line.HasTranslation)
+            {
+                var translation = line.Translation!.Trim();
+                if (translation.Length > 0)
+                {
+                    translationLayout = new CanvasTextLayout(StageCanvas, translation, translationFormat, layoutWidth, 4096);
+                    var gap = Math.Max(4d, Math.Round(primaryFontSize * 0.10));
+                    translationOffsetY = (float)(contentHeight + gap);
+                    contentHeight = translationOffsetY + translationLayout.LineMetrics.Sum(metric => (double)metric.Height);
+                }
+            }
+
             var height = Math.Max(MinimumLineHeight, contentHeight + 16);
             var staticCommandList = new CanvasCommandList(StageCanvas);
             using (var staticSession = staticCommandList.CreateDrawingSession())
             {
                 staticSession.Clear(Microsoft.UI.Colors.Transparent);
                 staticSession.DrawTextLayout(layout, 0, 0, Color.FromArgb(255, 136, 136, 136));
+                if (translationLayout is not null)
+                {
+                    staticSession.DrawTextLayout(translationLayout, 0, translationOffsetY, TranslationInactiveColor);
+                }
             }
             heights[index] = height;
             _layoutCache.Add(new LyricsLayoutEntry(
                 text,
                 layout,
+                translationLayout,
+                translationOffsetY,
                 staticCommandList,
                 height,
                 text.Select((character, characterIndex) => (character, characterIndex))
@@ -570,9 +668,11 @@ public sealed partial class LyricsStageControl : UserControl
         _baseBrush?.Dispose();
         _highlightBrush?.Dispose();
         _partialBrush?.Dispose();
+        _shadowBrush?.Dispose();
         _baseBrush = null;
         _highlightBrush = null;
         _partialBrush = null;
+        _shadowBrush = null;
     }
 
     private static double Distance(Point first, Point second)
@@ -601,12 +701,16 @@ public sealed partial class LyricsStageControl : UserControl
     private sealed class LyricsLayoutEntry(
         string text,
         CanvasTextLayout layout,
+        CanvasTextLayout? translationLayout,
+        float translationOffsetY,
         CanvasCommandList staticCommandList,
         double height,
         int[] paintableIndexes) : IDisposable
     {
         public string Text { get; } = text;
         public CanvasTextLayout Layout { get; } = layout;
+        public CanvasTextLayout? TranslationLayout { get; } = translationLayout;
+        public float TranslationOffsetY { get; } = translationOffsetY;
         public CanvasCommandList StaticCommandList { get; } = staticCommandList;
         public double Height { get; } = height;
         public int[] PaintableIndexes { get; } = paintableIndexes;
@@ -614,6 +718,7 @@ public sealed partial class LyricsStageControl : UserControl
         public void Dispose()
         {
             StaticCommandList.Dispose();
+            TranslationLayout?.Dispose();
             Layout.Dispose();
         }
     }

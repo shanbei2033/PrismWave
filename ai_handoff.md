@@ -1,6 +1,6 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-20（`main`，已发布版本 2.5.4）
+更新于 2026-12-21（`main`，已发布版本 2.6.0）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
@@ -9,6 +9,41 @@
 **用户于 2026-12-20 明确要求：每次修完 Bug，都必须主动启动包含本次修复的最新 Avalonia 构建版，无需等待用户再次提出。** 此要求同样适用于 Core、后台逻辑和非界面修复，优先于下方历史记录。
 
 完成构建和相关回归后，通过终端启动本次构建生成的程序，核对进程路径、PID 和主窗口响应。**交付时保留最新窗口运行，方便用户直接体验，除非用户明确要求关闭。** 若验证后又修改了源码，须重新构建并启动更新后的版本。构建或启动失败时应排查并如实说明，不能用旧安装版、旧进程或仅有的测试结果代替。
+
+## 2026-12-21 · PrismWave 2.6.0 发布（移动端核心能力同步、Avalonia 视觉动效升级、右键菜单修复与单份通用补丁首版）
+
+> **重要产品决策（2026-12-21 生效）**：桌面端自本轮起**仅维护 Avalonia 主力版，不再维护 WinUI 3**（Phase A–E 期间已完成最后一次基础共享/兼容同步，后续桌面端功能开发、视觉优化与缺陷修复均只面向 `PrismWave.Core` + `PrismWave.Avalonia`）。
+
+本轮基于 `a7014564` 合并移动端 `v0.2.0-beta.4` 全量核心能力同步（Phase A–E）、Avalonia 三项视觉与切歌动效升级、浮动播放栏右键菜单底部空白根因修复，以及单份全版本通用增量补丁首次正式发布，版本号统一至 `2.6.0`（[版本说明](docs/releases/v2.6.0.md)）。保留所有本地未跟踪的 `artifacts/`、`pics/`、`.tmp/`、`website/` 与本地材料。
+
+### 1. 移动端 `v0.2.0-beta.4` 核心能力同步（Phase A–E）
+
+- **Phase A · 基础设施与模型（`PrismWave.Core`）**：新增 `Infrastructure/ArtworkUrlNormalizer.cs`（覆盖 `mzstatic`/`126.net`/`y.gtimg.cn`/`deezer`/`dzcdn`/`kugou`/`kuwo` 规则且严守签名 URL 安全边界）、`Infrastructure/ChineseScriptNormalizer.cs`（纯托管繁转简且保护日文假名）、`Infrastructure/HostCooldownGuard.cs`（180s 单飞探测冷却，404/取消不触发）、`Infrastructure/Lyrics/LyricsTextMatcher.cs`（37 个版本词边界匹配与 `IsRichWordHit`）；`Models/LyricsModels.cs` 增加 `Translation`/`TranslationLyrics` 字段，`Models/SettingsModels.cs` 增加 8 项逐音源歌词开关（`Amll`/`LunaBeat`/`Zennmn`/`NetEase`/`Qq`/`Kugou`/`LrcLib`/`GdStudio`）。
+- **Phase B · 高清封面与 Apple iTunes 目录**：新增 `Services/Implementations/ItunesCatalogService.cs`（多区竞速、繁转简打分、Top-6 Apple Music ID、中文本地化与 128 条单飞 LRU）；修复 `CoverService.cs` 优先拉取原图而非缩略图并接入 `ArtworkUrlNormalizer`；`src/PrismWave.Avalonia/Controls/Media/RemoteCoverStore.cs`、`CoverBitmapCache.cs`、`StableCoverImage.cs` 实现 `<600px` 缩略图后台零闪烁高清重拉、安全魔数校验与内存缓存联动失效。
+- **Phase C · 双语逐字歌词与社区词库**：新增 `Services/Implementations/CommunityTtmlLyricsClient.cs`（AMLL Static jsDelivr / LunaBeat TTML Hub / Zennmn 社区词库、HTTPS 白名单、体积上限与 7 天原子缓存，User-Agent 动态读取 `ApplicationVersion.Current`）；升级 `AmllTtmlParser.cs` 支持行内 `x-translation` 与 `<itunes:translations>` 双规范中文译文；修复 `QqQrcDecoder.cs` 为小端非标准 3DES + 有界 Zlib 尾部裁剪解压；升级 `LyricsService.cs` 接入酷狗公开 LRC、O(L+T) 译文回填、8 项开关与网易云 `text/plain`/JSON 制作人员/QQ 版权噪音过滤。
+- **Phase D · 在线音源、音频缓存、预缓存与 HITS 直播体验**：升级 `OnlineProviderService.cs`（QQ 迁至 `shc6`/`shc` 与批量 `POST musicu.fcg`、网易云 `POST player/url/v1` `freeTrialInfo` 30 秒 VIP 试听拦截、GDStudio 试听过滤、播放/元数据 429 冷却分离）；升级 `OnlineAudioCache.cs`（音频魔数校验、30 秒试听拒绝入缓存与 VIP 缓存键隔离）；升级 `PlaybackService.cs` 与 `HitsService.cs`/`HitsStatusViewModel*.cs` 支持下一曲与 HITS 下一首后台预缓存、HITS 直播大陆优先直通与 FullPlay 真实播放进度/禁用拖拽/隐藏模式键。
+- **Phase E · 桌面 UI 双语歌词、通透 FullPlay 与设置页升级**：`LyricsLinePresenter.cs`、`LyricsStage.cs` 渲染双语译文行；`FullPlayPage.axaml(.cs)` 保持歌词/队列通透流光无黑幕遮罩，HITS 直播期间展示真实进度并禁用拖拽/隐藏模式键；`SettingsPage.axaml(.cs)` 与 `SettingsViewModel.cs` 新增 8 项歌词源独立开关、「10段EQ / EQ」命名与网易云手动粘贴 `MUSIC_U` 登录（`OnlineAccountService.cs` / `OnlineAccountSettingsViewModel.cs`）。
+
+### 2. Avalonia 桌面端视觉与动效升级
+
+- **首页「今日趋势」多封面流光背景（`Controls/Home/TrendingFlowBackdrop.cs`、`TrendingBanner.axaml(.cs)`）**：联合当前趋势榜单多张封面提取 WCAG 亮度钳位 6 色调色板，桌面 GPU 走 Skia M88 SkSL 原生流光着色、软件渲染走引用计数 CPU 回退，遵循 30 Hz VSync 稳态节拍与遮挡/最小化自动暂停，次按钮升级为半透明玻璃态 `Button.trendingGlass`。
+- **在线/本地专辑详情页统一居中大封面渐进模糊头（`Controls/Media/AlbumHeroBackdrop.cs`、`Views/Home/AlbumDetailPage.axaml(.cs)`、`Views/Library/LocalAlbumDetailPage.axaml(.cs)`）**：采用居中裁切 `FocusY = 0.50`、三档离 UI 线程预计算渐进模糊无缝过渡至 `PrismBackgroundBrush`、`EffectiveLuminance = max(average, P90 blurWash)` 高亮/黑白分屏封面 WCAG >= 4.5:1 保护与 `A → B → A` 竞态清理；恢复简洁原生曲目列表并保留在线页 `01`/`02` 曲目序号（去除每行重复小封面）。
+- **底部播放栏方向感知切歌动画（`Controls/Playback/PlayerBarTrackTransition.cs`、`BottomPlayerBar.axaml(.cs)`）**：基于队列相对方向驱动双层零闪空封面滑入/交叉淡化、歌名/歌手错峰位移、快速连切打断重置、秒播加载圈防抖以及浮动栏柔和微光过渡。
+
+### 3. 右键菜单与二级子菜单底部空白根因修复
+
+- **根因（`Controls/Playback/DockInset.cs` 与 `Views/Shell/ShellPage.axaml:51-56`）**：开启浮动播放栏后 `PageTransitionHost.docked ScrollViewer` 后代选择器沿 Avalonia **逻辑树**渗透到从页面内打开的所有弹出菜单（右键 `ContextMenu`、二级 `我的歌单 >` 子菜单与 `FAMenuFlyout`），而弹出层视觉树独立位于 `PopupRoot` / `OverlayLayer` 中导致原有 `FindAncestorOfType<ScrollViewer>()` 未命中，`DockInset.Apply` 向菜单 `ItemsPresenter` 注入了 `+118 DIP`（1.25× DPI 下约 `147.5 px`）底部空白。
+- **修复**：在 `DockInset.cs` 新增 `IsExcluded(ScrollViewer)` 排除 `PopupRoot`、`IPopupHost`、`OverlayLayer`、`ContextMenu`、`MenuBase`、`MenuItem`、`MenuFlyoutPresenter`、`FAMenuFlyoutPresenter`、`FlyoutPresenter`、`ContentDialog`（含 `TemplatedParent` 与视觉祖先）并确保 `Loaded`/`Unloaded` 订阅幂等；保留页面主 `ScrollViewer` 的 `+118 DIP` 浮动栏安全留白。新增 `tests/PrismWave.Avalonia.Tests/TrackContextMenuLayoutTests.cs`（9 项回归用例，覆盖 Mac Dark / Platinum Light、无全局 `FluentTheme` 生产主题、二级子菜单、`FAMenuFlyout` 与运行期开关浮动栏）。
+
+### 4. 代码审查、构建回归与发布产物
+
+- **多轮深度代码审查**：Phase A–E、视觉动效升级（含 Skia M88 CPU SkVM 崩溃防护与居中 `FocusY = 0.50` / P90 亮度保护）与右键菜单修复均已通过多轮代码审查与修复闭环。
+- **构建与全量回归**：Avalonia `2.6.0` 非增量 Release 构建 **0 警告、0 错误**；Core（`PrismWave.WinUI.Tests`）**884/884**、Avalonia（`PrismWave.Avalonia.Tests`）**491/491**，合计 **1,375/1,375 全部通过**（0 失败、0 跳过、0 警告）。
+- **GitHub Release `v2.6.0` 与单份通用增量补丁产物（`artifacts/release-v2.6.0/`，恒定 4 附件，无按小版本拆分补丁）**：
+  - Release 页面：`https://github.com/shanbei2033/PrismWave/releases/tag/v2.6.0`
+  - 完整安装包 `PrismWave-Setup-2.6.0.exe`：**67,365,191 字节**（约 64.24 MiB），SHA-256 `65DE8BAC8A34CD782958614AA14B81B7921653E6DEF94A8F1308A8DAE379FD28`
+  - 单份通用增量补丁 `PrismWave-Patch-2.6.0.exe`（基线 `2.5.0`，扫描 `2.5.0–2.5.4` 全部 5 份历史基线，含 **5 个覆盖文件** `PrismWave.Avalonia.deps.json` / `PrismWave.Avalonia.dll` / `PrismWave.Avalonia.exe` / `PrismWave.Avalonia.runtimeconfig.json` / `PrismWave.Core.dll` 与 **228 项共享运行时校验**）：**2,973,446 字节**（约 2.84 MiB，远低于 128 MiB 上限），SHA-256 `129486F1903D0683D6867A14EBA6BB09852159AA79835B1B2445AB058166D81F`
+- **最新运行体验入口**：`F:\Project\PrismWave\src\PrismWave.Avalonia\bin\Release\net10.0\PrismWave.Avalonia.exe`（`FileVersion 2.6.0.0`，发版交付时按文首要求保留最新构建窗口运行并核验主窗口 `PrismWave` 与 `Responding = True`）。
 
 ## 2026-12-20 · 单一通用增量补丁架构升级（已提交，自下一版生效）
 

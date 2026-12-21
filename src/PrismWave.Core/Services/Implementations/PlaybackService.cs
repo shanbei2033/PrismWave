@@ -21,11 +21,16 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     private int _loadRevision;
     private CancellationTokenSource? _loadCancellationSource;
     private (TrackModel Track, OnlinePlaybackResolution Resolution)? _pendingAudioCache;
+    private Task? _currentTrackCacheTask;
+    private CancellationTokenSource? _nextTrackPrecacheCts;
+    private int? _plannedShuffleNextIndex;
     private CancellationTokenSource? _localStartupCancellationSource;
     private double? _pendingRecoverySeekSeconds;
     private bool _positionResetPending;
     private bool _loadAutoplay;
     private bool _disposed;
+
+    internal TimeSpan NextTrackPrecacheDelay { get; set; } = TimeSpan.FromMilliseconds(1500);
 
     public TrackModel? CurrentTrack { get; private set; }
     public IReadOnlyList<TrackModel> Queue => _queue;
@@ -181,6 +186,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         if (IsPlaying)
         {
             StartupLog.Write($"playback.pause: title=\"{CurrentTrack.Title}\"");
+            CancelNextTrackPrecache();
             _mpvHost.EngineIfCreated?.Pause();
         }
         else
@@ -190,6 +196,10 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         RefreshPlayerState();
+        if (IsPlaying && Status == PlaybackStatus.Playing)
+        {
+            ScheduleNextTrackPrecache();
+        }
         Notify();
     }
 
@@ -226,6 +236,8 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             PlaybackMode.Single => PlaybackMode.Shuffle,
             _ => PlaybackMode.Loop
         };
+        _plannedShuffleNextIndex = null;
+        RescheduleNextTrackPrecacheIfPlaying();
         StartupLog.Write($"queue.mode: {Mode}");
         Notify();
     }
@@ -304,7 +316,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
 
         _queue.Add(track);
+        _plannedShuffleNextIndex = null;
         AdvanceQueueRevision();
+        RescheduleNextTrackPrecacheIfPlaying();
         StartupLog.Write($"queue.add: title=\"{track.Title}\", index={_queue.Count - 1}");
         Notify();
     }
@@ -321,7 +335,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         if (existing >= 0) _queue.RemoveAt(existing);
         var currentIndex = ((IPlaybackService)this).CurrentQueueIndex;
         _queue.Insert(Math.Clamp(currentIndex + 1, 0, _queue.Count), track);
+        _plannedShuffleNextIndex = null;
         AdvanceQueueRevision();
+        RescheduleNextTrackPrecacheIfPlaying();
         StartupLog.Write($"queue.play-next: title=\"{track.Title}\", after={currentIndex}");
         Notify();
     }
@@ -357,7 +373,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         _queue.Clear();
         _queue.AddRange(tracks);
+        _plannedShuffleNextIndex = null;
         AdvanceQueueRevision();
+        RescheduleNextTrackPrecacheIfPlaying();
         StartupLog.Write($"queue.reorder: count={_queue.Count}");
         Notify();
     }
@@ -377,6 +395,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         var track = _queue[index];
         StartupLog.Write($"queue.remove: title=\"{track.Title}\", index={index}, current={currentIndex == index}");
         _queue.RemoveAt(index);
+        _plannedShuffleNextIndex = null;
         AdvanceQueueRevision();
         if (currentIndex == index)
         {
@@ -399,6 +418,10 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
                 LoadCurrentTrack(autoplay);
             }
+        }
+        else
+        {
+            RescheduleNextTrackPrecacheIfPlaying();
         }
         Notify();
     }
@@ -457,9 +480,27 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             index = 0;
         }
 
-        var next = Mode == PlaybackMode.Shuffle && _queue.Count > 1
-            ? NextShuffleIndex(index)
-            : (index + delta + _queue.Count) % _queue.Count;
+        int next;
+        if (Mode == PlaybackMode.Shuffle && _queue.Count > 1)
+        {
+            if (delta > 0
+                && _plannedShuffleNextIndex is int planned
+                && planned >= 0
+                && planned < _queue.Count
+                && planned != index)
+            {
+                next = planned;
+            }
+            else
+            {
+                next = NextShuffleIndex(index);
+            }
+        }
+        else
+        {
+            next = (index + delta + _queue.Count) % _queue.Count;
+        }
+        _plannedShuffleNextIndex = null;
         if (manual || index != next) SelectForHistory(_queue[next], manual);
         else _history?.Select(null, manual: false);
         CurrentTrack = _queue[next];
@@ -783,10 +824,17 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         _remoteRecoveryPolicy.MarkOpened(CurrentTrack.Id);
         // Avoid competing with mpv's initial stream request. Only the accepted
         // load may start a download, and leaving this load cancels it.
+        Task? currentCacheTask = null;
         if (_pendingAudioCache is { } cache && _loadCancellationSource is { } load)
         {
             _pendingAudioCache = null;
-            _ = _onlineAudioCache.CacheAsync(cache.Track, cache.Resolution, load.Token);
+            currentCacheTask = _onlineAudioCache.CacheAsync(cache.Track, cache.Resolution, load.Token);
+            _ = ObserveBackgroundTaskAsync(currentCacheTask);
+        }
+        _currentTrackCacheTask = currentCacheTask;
+        if (IsPlaying && Status == PlaybackStatus.Playing)
+        {
+            ScheduleNextTrackPrecache();
         }
         _history?.ResetPosition();
         if (_pendingRecoverySeekSeconds is double resumePosition)
@@ -1291,8 +1339,11 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     private void CancelPendingLoad()
     {
         CancelLocalStartupWatchdog();
+        CancelNextTrackPrecache();
         _loadRevision++;
         _pendingAudioCache = null;
+        _currentTrackCacheTask = null;
+        _plannedShuffleNextIndex = null;
         _pendingRecoverySeekSeconds = null;
         _positionResetPending = false;
         _mpvLoadEventGuard.Invalidate();
@@ -1305,6 +1356,178 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         cancellation.Cancel();
         cancellation.Dispose();
+    }
+
+    private void RescheduleNextTrackPrecacheIfPlaying()
+    {
+        CancelNextTrackPrecache();
+        if (!_disposed && !IsHitsSessionActive && CurrentTrack is not null && Status == PlaybackStatus.Playing && IsPlaying)
+        {
+            ScheduleNextTrackPrecache();
+        }
+    }
+
+    private void ScheduleNextTrackPrecache()
+    {
+        CancelNextTrackPrecache();
+        if (_disposed || IsHitsSessionActive || CurrentTrack is null || !_settingsService.Current.OnlineModeEnabled)
+        {
+            return;
+        }
+
+        var upcoming = PeekUpcomingTrack();
+        if (upcoming is null || !upcoming.IsRemote || _onlineAudioCache.TryGetCachedTrack(upcoming) is not null)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _nextTrackPrecacheCts = cts;
+        var revision = _loadRevision;
+        var queueRevision = QueueRevision;
+        var mode = Mode;
+        var currentCacheTask = _currentTrackCacheTask;
+        var delay = NextTrackPrecacheDelay;
+        _ = PrecacheNextTrackAsync(upcoming, revision, queueRevision, mode, currentCacheTask, delay, cts.Token);
+    }
+
+    private void CancelNextTrackPrecache()
+    {
+        var cts = _nextTrackPrecacheCts;
+        _nextTrackPrecacheCts = null;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    internal TrackModel? PeekUpcomingTrack()
+    {
+        if (CurrentTrack is null || _queue.Count <= 1 || IsHitsSessionActive || Mode == PlaybackMode.Single)
+        {
+            return null;
+        }
+
+        var currentIndex = _queue.FindIndex(item => ReferenceEquals(item, CurrentTrack));
+        if (currentIndex < 0)
+        {
+            currentIndex = _queue.FindIndex(item => string.Equals(item.Id, CurrentTrack.Id, StringComparison.Ordinal));
+        }
+
+        if (currentIndex < 0)
+        {
+            return null;
+        }
+
+        if (Mode == PlaybackMode.Shuffle)
+        {
+            if (_plannedShuffleNextIndex is not int planned
+                || planned < 0
+                || planned >= _queue.Count
+                || planned == currentIndex)
+            {
+                planned = NextShuffleIndex(currentIndex);
+                _plannedShuffleNextIndex = planned;
+            }
+
+            return _queue[planned];
+        }
+
+        var nextIndex = (currentIndex + 1) % _queue.Count;
+        return nextIndex == currentIndex ? null : _queue[nextIndex];
+    }
+
+    private async Task PrecacheNextTrackAsync(
+        TrackModel nextTrack,
+        int expectedLoadRevision,
+        long expectedQueueRevision,
+        PlaybackMode expectedMode,
+        Task? currentCacheTask,
+        TimeSpan smoothPlaybackDelay,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (smoothPlaybackDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(smoothPlaybackDelay, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (currentCacheTask is not null)
+            {
+                try
+                {
+                    await currentCacheTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch
+                {
+                    // Current track cache failure must not prevent pre-caching the next track.
+                }
+            }
+
+            if (cancellationToken.IsCancellationRequested
+                || _disposed
+                || IsHitsSessionActive
+                || !_settingsService.Current.OnlineModeEnabled
+                || _loadRevision != expectedLoadRevision
+                || QueueRevision != expectedQueueRevision
+                || Mode != expectedMode
+                || Status != PlaybackStatus.Playing
+                || !IsPlaying)
+            {
+                return;
+            }
+
+            if (_onlineAudioCache.TryGetCachedTrack(nextTrack) is not null)
+            {
+                return;
+            }
+
+            var resolved = await _onlinePlaybackResolver.ResolveAsync(nextTrack, cancellationToken).ConfigureAwait(false);
+            if (resolved is null
+                || cancellationToken.IsCancellationRequested
+                || _disposed
+                || IsHitsSessionActive
+                || _loadRevision != expectedLoadRevision
+                || QueueRevision != expectedQueueRevision
+                || Mode != expectedMode)
+            {
+                return;
+            }
+
+            await _onlineAudioCache.CacheAsync(nextTrack, resolved, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"playback.precache.error: title=\"{nextTrack.Title}\", errorType={exception.GetType().Name}");
+        }
+    }
+
+    private static async Task ObserveBackgroundTaskAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
     }
 
     public void Dispose()

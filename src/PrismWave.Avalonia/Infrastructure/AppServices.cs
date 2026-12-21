@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text;
 using Avalonia.Controls;
 using PrismWave.Avalonia.Infrastructure.Platform;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Infrastructure.Audio;
 using PrismWave_WinUI.Infrastructure.Persistence;
 using PrismWave_WinUI.Services.Contracts;
@@ -44,6 +46,8 @@ public sealed class AppServices
     public required IOnlineSearchService OnlineSearchService { get; init; }
     public required IHitsService HitsService { get; init; }
     public required ILyricsService LyricsService { get; init; }
+    public required ItunesCatalogService ItunesCatalogService { get; init; }
+    public required CommunityTtmlLyricsClient CommunityTtmlLyricsClient { get; init; }
     public required ICoverService CoverService { get; init; }
     public required IThemeService ThemeService { get; init; }
     public required IDeveloperLogService DeveloperLogService { get; init; }
@@ -63,6 +67,7 @@ public sealed class AppServices
 
     public static AppServices Create(Func<Window?> topLevelProvider)
     {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var uiDispatcher = AvaloniaUiDispatcher.Instance;
         var sharedHttpHandler = new SocketsHttpHandler
         {
@@ -72,10 +77,27 @@ public sealed class AppServices
             AutomaticDecompression = DecompressionMethods.All,
             MaxConnectionsPerServer = 8
         };
+        var noRedirectHttpHandler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
+            AutomaticDecompression = DecompressionMethods.All,
+            MaxConnectionsPerServer = 8
+        };
+        var sharedCooldown = new HostCooldownGuard();
         var migration = new FlutterPreferencesMigrationService();
         var developerLogService = new DeveloperLogService(uiDispatcher);
         var settingsService = new SettingsService(migration);
-        var coverService = new CoverService(settingsService, new HttpClient(sharedHttpHandler, disposeHandler: false));
+        var itunesCatalogService = new ItunesCatalogService(
+            new HttpClient(sharedHttpHandler, disposeHandler: false),
+            canQuery: () => settingsService.Current.OnlineModeEnabled,
+            cooldown: sharedCooldown);
+        var coverService = new CoverService(
+            settingsService,
+            new HttpClient(sharedHttpHandler, disposeHandler: false),
+            itunesCatalog: itunesCatalogService);
         var localMusicScanner = new LocalMusicScanner();
         var musicFolderPicker = new AvaloniaMusicFolderPicker(topLevelProvider);
         var libraryService = new LibraryService(settingsService, coverService, localMusicScanner, uiDispatcher);
@@ -87,7 +109,10 @@ public sealed class AppServices
             accountService: onlineAccountService,
             qualityPreference: () => settingsService.Current.OnlineQualityPreference) { BackupSources = musicSources };
         var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks);
-        var onlineAudioCache = new OnlineAudioCache(settingsService, new HttpClient(sharedHttpHandler, disposeHandler: false));
+        var onlineAudioCache = new OnlineAudioCache(
+            settingsService,
+            new HttpClient(sharedHttpHandler, disposeHandler: false),
+            accountService: onlineAccountService);
         var playlists = new UserPlaylistStore();
         var history = new ListeningHistoryService();
         var recommendations = new MusicRecommendationService(history, new MusicPreferenceService(), onlineProviderService);
@@ -99,7 +124,12 @@ public sealed class AppServices
         var onlineHomeService = new OnlineHomeService(uiDispatcher);
         var onlineSearchService = new OnlineSearchService(libraryService, onlineProviderService);
         var hitsService = new HitsService();
-        var lyricsService = new LyricsService(settingsService);
+        var communityTtmlLyricsClient = new CommunityTtmlLyricsClient(
+            new HttpClient(noRedirectHttpHandler, disposeHandler: false),
+            canQuery: () => settingsService.Current is { OnlineModeEnabled: true, ExperimentalFeaturesEnabled: true },
+            itunesCatalog: itunesCatalogService,
+            cooldown: sharedCooldown);
+        var lyricsService = new LyricsService(settingsService, itunesCatalogService, communityTtmlLyricsClient);
         var themeService = new ThemeService(settingsService);
 
         var playback = new PlaybackViewModel(
@@ -125,7 +155,12 @@ public sealed class AppServices
         var favorites = new FavoritesViewModel(libraryService, playbackService);
         var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache,
             clearRecommendations: home.ClearRecommendationsAsync);
-        var hits = new HitsStatusViewModel(hitsService, hitsPlaybackSession, onlineProviderService);
+        var hits = new HitsStatusViewModel(
+            hitsService,
+            hitsPlaybackSession,
+            onlineProviderService,
+            onlineAudioCache,
+            sharedCooldown);
         var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher,
             shutdown: () => topLevelProvider()?.Close());
 
@@ -146,6 +181,8 @@ public sealed class AppServices
             OnlineSearchService = onlineSearchService,
             HitsService = hitsService,
             LyricsService = lyricsService,
+            ItunesCatalogService = itunesCatalogService,
+            CommunityTtmlLyricsClient = communityTtmlLyricsClient,
             CoverService = coverService,
             ThemeService = themeService,
             DeveloperLogService = developerLogService,

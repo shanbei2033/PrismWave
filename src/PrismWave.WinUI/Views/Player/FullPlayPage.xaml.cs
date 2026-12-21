@@ -57,6 +57,8 @@ public sealed partial class FullPlayPage : Page
     private void FullPlayPage_Loaded(object sender, RoutedEventArgs e)
     {
         _animationsEnabled = ResolveAnimationsEnabled();
+        ApplyLyricsDisplaySettings();
+        App.Services.SettingsService.SettingsChanged += SettingsService_SettingsChanged;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.Lyrics.CollectionChanged += Lyrics_CollectionChanged;
 
@@ -73,6 +75,7 @@ public sealed partial class FullPlayPage : Page
     {
         _lyricsToolsStoryboard?.Stop();
         _lyricsToolsStoryboard = null;
+        App.Services.SettingsService.SettingsChanged -= SettingsService_SettingsChanged;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.Lyrics.CollectionChanged -= Lyrics_CollectionChanged;
 
@@ -160,10 +163,32 @@ public sealed partial class FullPlayPage : Page
         LyricsStage.UpdatePlaybackSample(EffectiveLyricsPosition, ViewModel.IsPlaying, updateKind);
     }
 
+    private void ApplyLyricsDisplaySettings()
+    {
+        LyricsStage.LyricFontSize = LyricsDisplayDefaults.NormalizeFontSize(
+            App.Services.SettingsService.Current.LyricsFontSize);
+    }
+
+    private void SettingsService_SettingsChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsLoaded)
+            {
+                ApplyLyricsDisplaySettings();
+            }
+        });
+    }
+
     private void LyricsStage_LyricInvoked(
         object sender,
         PrismWave_WinUI.Controls.Lyrics.LyricsLineInvokedEventArgs e)
     {
+        if (ViewModel.IsHitsSessionActive)
+        {
+            return;
+        }
+
         _lyricsReturnTimer?.Stop();
         ViewModel.SeekToLyric(e.LineIndex);
         LyricsStage.UpdatePlaybackSample(
@@ -394,6 +419,11 @@ public sealed partial class FullPlayPage : Page
 
     private void CommitSeek(object sender)
     {
+        if (!ViewModel.CanSeek)
+        {
+            return;
+        }
+
         if (sender is Slider slider)
         {
             ViewModel.Seek(slider.Value);

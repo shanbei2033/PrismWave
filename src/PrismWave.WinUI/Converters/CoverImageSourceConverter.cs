@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media.Imaging;
+using PrismWave_WinUI.Infrastructure;
 
 namespace PrismWave_WinUI.Converters;
 
@@ -15,7 +16,8 @@ public sealed class CoverImageSourceConverter : IValueConverter
 
         try
         {
-            if (Uri.TryCreate(source, UriKind.Absolute, out var uri))
+            var normalized = ArtworkUrlNormalizer.UpgradeToHd(source);
+            if (Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
             {
                 return new BitmapImage(uri);
             }

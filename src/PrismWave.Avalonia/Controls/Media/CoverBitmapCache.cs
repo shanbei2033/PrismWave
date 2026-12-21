@@ -170,6 +170,57 @@ public static class CoverBitmapCache
         }
     }
 
+    internal static void InvalidateMatchingUri(Uri normalizedUri)
+    {
+        ArgumentNullException.ThrowIfNull(normalizedUri);
+        var target = RemoteCoverStore.Normalize(normalizedUri).AbsoluteUri;
+        lock (Gate)
+        {
+            List<Key>? toRemove = null;
+            foreach (var key in Map.Keys)
+            {
+                if (MatchesNormalizedUri(key.Source, target))
+                {
+                    (toRemove ??= []).Add(key);
+                }
+            }
+
+            if (toRemove is not null)
+            {
+                foreach (var key in toRemove)
+                {
+                    if (Map.Remove(key, out var node))
+                    {
+                        Lru.Remove(node);
+                        _bytes -= node.Value.Bytes;
+                    }
+                }
+            }
+
+            List<Key>? evictedToRemove = null;
+            foreach (var key in Evicted.Keys)
+            {
+                if (MatchesNormalizedUri(key.Source, target))
+                {
+                    (evictedToRemove ??= []).Add(key);
+                }
+            }
+
+            if (evictedToRemove is not null)
+            {
+                foreach (var key in evictedToRemove)
+                {
+                    Evicted.Remove(key);
+                }
+            }
+        }
+    }
+
+    private static bool MatchesNormalizedUri(string source, string normalizedTarget) =>
+        Uri.TryCreate(source, UriKind.Absolute, out var uri)
+        && !uri.IsFile
+        && string.Equals(RemoteCoverStore.Normalize(uri).AbsoluteUri, normalizedTarget, StringComparison.Ordinal);
+
     private static void RemoveRequest(Key key, LoadRequest request)
     {
         if (InFlight.TryGetValue(key, out var current) && ReferenceEquals(current, request)) InFlight.Remove(key);

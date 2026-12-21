@@ -17,6 +17,7 @@ public partial class SettingsPage : UserControl
 {
     private bool _updatingExperimentalToggle;
     private bool _updatingMotionToggle;
+    private bool _isManualLoginDialogOpen;
     private int _lastTab;
     private CancellationTokenSource? _tabMotion;
 
@@ -59,6 +60,96 @@ public partial class SettingsPage : UserControl
     {
         if (sender is Button { Tag: string providerKey })
             await OnlineLoginDialog.ShowAsync(this, providerKey);
+    }
+
+    private async void NeteaseManualLogin_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isManualLoginDialogOpen
+            || DataContext is not SettingsViewModel viewModel
+            || !viewModel.OnlineAccounts.IsLoginEnabled
+            || !viewModel.OnlineAccounts.SupportsManualNeteaseLogin
+            || TopLevel.GetTopLevel(this) is not { } topLevel)
+        {
+            return;
+        }
+
+        _isManualLoginDialogOpen = true;
+        var text = viewModel.Text;
+        var input = new TextBox
+        {
+            Watermark = text.NeteaseManualSessionPlaceholder,
+            AcceptsReturn = false
+        };
+        var errorText = new TextBlock
+        {
+            Foreground = SolidColorBrush.Parse("#FF8C9B"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+        try
+        {
+            var dialog = new global::FluentAvalonia.UI.Controls.ContentDialog
+            {
+                Title = text.NeteaseManualSessionTitle,
+                PrimaryButtonText = text.NeteaseManualSessionConnect,
+                CloseButtonText = text.NeteaseManualSessionCancel,
+                DefaultButton = global::FluentAvalonia.UI.Controls.ContentDialogButton.Primary,
+                Content = new StackPanel
+                {
+                    Width = 380,
+                    Spacing = 10,
+                    Children =
+                    {
+                        new TextBlock { Text = text.NeteaseManualSessionHint, TextWrapping = TextWrapping.Wrap, FontSize = 12 },
+                        input,
+                        errorText
+                    }
+                }
+            };
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                var deferral = args.GetDeferral();
+                try
+                {
+                    errorText.IsVisible = false;
+                    var raw = input.Text?.Trim() ?? string.Empty;
+                    var snapshot = await viewModel.OnlineAccounts.SignInNeteaseWithManualSessionAsync(raw);
+                    if (snapshot?.State != PrismWave_WinUI.Models.OnlineProviderAuthState.Authenticated)
+                    {
+                        args.Cancel = true;
+                        errorText.Text = string.IsNullOrWhiteSpace(snapshot?.StatusMessage)
+                            ? text.NeteaseManualSessionInvalid
+                            : snapshot.StatusMessage;
+                        errorText.IsVisible = true;
+                    }
+                }
+                catch (Exception error)
+                {
+                    args.Cancel = true;
+                    PrismWave_WinUI.Infrastructure.StartupLog.Write(
+                        $"settings.netease.manual-login.failed: {error.GetType().Name}");
+                    errorText.Text = text.NeteaseManualSessionInvalid;
+                    errorText.IsVisible = true;
+                }
+                finally
+                {
+                    deferral.Complete();
+                }
+            };
+
+            await dialog.ShowAsync(topLevel);
+        }
+        catch (Exception error)
+        {
+            PrismWave_WinUI.Infrastructure.StartupLog.Write(
+                $"settings.netease.manual-login.failed: {error.GetType().Name}");
+        }
+        finally
+        {
+            input.Text = string.Empty;
+            _isManualLoginDialogOpen = false;
+        }
     }
 
     private async void SettingsPage_Loaded(object? sender, RoutedEventArgs e)

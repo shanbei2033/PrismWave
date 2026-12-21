@@ -29,31 +29,42 @@
   <Grid>
   <playback:DockShadow x:Name="Shadow" IsVisible="False" IsHitTestVisible="False" />
   <playback:DockGlass x:Name="Glass" IsVisible="False" IsHitTestVisible="False" />
+  <Border x:Name="AmbientTintLayer" IsVisible="False" IsHitTestVisible="False" />
   <Border x:Name="PlayerSurface" MinHeight="100" Padding="22,10">
     <Grid x:Name="PlayerLayout" ColumnDefinitions="*,440,*" ColumnSpacing="26">
-      <Button x:Name="TrackRegion" Classes="flat" Padding="0" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" Command="{Binding #PlayerRoot.FullPlayCommand}">
+      <Button x:Name="TrackRegion" Classes="flat" Padding="0" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.OpenNowPlaying}" Click="TrackRegion_Click" Command="{Binding #PlayerRoot.FullPlayCommand}">
         <Grid x:Name="TrackLayout" ColumnDefinitions="54,*" ColumnSpacing="12">
           <media:RoundedSurface x:Name="CoverButton" Width="54" Height="54" CornerRadius="9" Background="{StaticResource PrismSurfaceStrongBrush}">
-            <Grid><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="23" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /><media:StableCoverImage x:Name="BarArtwork" SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="160" /></Grid>
+            <Grid>
+              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="23" Foreground="{StaticResource PrismTextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Image x:Name="OutgoingArtwork" Stretch="UniformToFill" IsHitTestVisible="False" IsVisible="False" RenderTransformOrigin="50%,50%" />
+              <media:StableCoverImage x:Name="BarArtwork" SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="9" DecodeMaxEdge="160" RenderTransformOrigin="50%,50%" />
+            </Grid>
           </media:RoundedSurface>
-          <StackPanel Grid.Column="1" x:Name="TrackTextStack" VerticalAlignment="Center" Spacing="3">
-            <TextBlock Text="{Binding CurrentTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="SubtitleText" Text="{Binding CurrentSubtitle}" FontSize="12" Classes="detail" TextTrimming="CharacterEllipsis" />
-            <Panel x:Name="ErrorText">
-              <TextBlock Text="{Binding StatusLabel}" FontSize="11" Foreground="{StaticResource PrismTextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !HasError}" />
-              <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{StaticResource PrismDangerBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasError}" />
-            </Panel>
-          </StackPanel>
+          <Grid x:Name="TrackTextHost" Grid.Column="1" VerticalAlignment="Center" ClipToBounds="True">
+            <StackPanel x:Name="OutgoingTrackTextStack" VerticalAlignment="Top" Spacing="3" IsVisible="False" IsHitTestVisible="False">
+              <TextBlock x:Name="OutgoingTitleText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="OutgoingSubtitleText" FontSize="12" Classes="detail" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <StackPanel x:Name="TrackTextStack" VerticalAlignment="Center" Spacing="3">
+              <TextBlock x:Name="TitleText" Text="{Binding CurrentTitle}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="SubtitleText" Text="{Binding CurrentSubtitle}" FontSize="12" Classes="detail" TextTrimming="CharacterEllipsis" />
+              <Panel x:Name="ErrorText">
+                <TextBlock x:Name="StatusText" Text="{Binding StatusLabel}" FontSize="11" Foreground="{StaticResource PrismTextMutedBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding !HasError}" />
+                <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{StaticResource PrismDangerBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasError}" />
+              </Panel>
+            </StackPanel>
+          </Grid>
         </Grid>
       </Button>
       <Grid x:Name="CenterRegion" Grid.Column="1" RowDefinitions="44,28" VerticalAlignment="Center">
         <StackPanel x:Name="TransportControls" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
           <Button x:Name="ModeButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackMode}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackMode}" Command="{Binding CycleModeCommand}"><TextBlock Text="{Binding ModeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" /></Button>
-          <Button x:Name="PreviousButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" Command="{Binding PreviousCommand}"><TextBlock Text="&#xE892;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
+          <Button x:Name="PreviousButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PreviousTrack}" Click="PreviousButton_Click" Command="{Binding PreviousCommand}"><TextBlock Text="&#xE892;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
           <Button x:Name="PlayPauseButton" Classes="transportPlay" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}" Command="{Binding TogglePlayPauseCommand}">
-            <playback:PlaybackButtonIcon x:Name="PlayPauseIcon" Width="22" Height="22" Foreground="#202027" IsLoading="{Binding IsLoading}" IsPlaying="{Binding IsPlaying}" />
+            <playback:PlaybackButtonIcon x:Name="PlayPauseIcon" Width="22" Height="22" Foreground="#202027" IsPlaying="{Binding IsPlaying}" />
           </Button>
-          <Button x:Name="NextButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" Command="{Binding NextCommand}"><TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
+          <Button x:Name="NextButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NextTrack}" Click="NextButton_Click" Command="{Binding NextCommand}"><TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="19" /></Button>
           <Button x:Name="FavoriteButton" Classes="flat icon" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}" Command="{Binding ToggleCurrentFavoriteCommand}"><TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" /></Button>
         </StackPanel>
         <Grid Grid.Row="1" ColumnDefinitions="38,*,38" ColumnSpacing="10">

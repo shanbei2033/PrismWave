@@ -2,7 +2,8 @@ namespace PrismWave_WinUI.ViewModels.Settings;
 
 public sealed partial class SettingsText
 {
-    public string EqualizerTitle => T("均衡器 (EQ)", "等化器 (EQ)", "Equalizer (EQ)");
+    public string EqualizerTitle => T("10段EQ", "10段EQ", "10-Band EQ");
+    public string EqualizerShortTitle => T("EQ", "EQ", "EQ");
     public string EqClose => T("关闭", "關閉", "Close");
     public string EqCustom => T("自定义", "自訂", "Custom");
     public string EqPreset => T("预设", "預設", "Preset");
@@ -16,7 +17,7 @@ public sealed partial class SettingsText
     public string EqCopied => T("分享码已复制。", "分享碼已複製。", "Code copied.");
     public string EqClipboardError => T("无法访问剪贴板。", "無法存取剪貼簿。", "Clipboard unavailable.");
     public string EqNameError => T("请填写未使用的预设名称。", "請填寫未使用的預設名稱。", "Choose a unique preset name.");
-    public string EqSaveError => T("无法保存均衡器设置。", "無法儲存等化器設定。", "Could not save EQ settings.");
+    public string EqSaveError => T("无法保存 EQ 设置。", "無法儲存 EQ 設定。", "Could not save EQ settings.");
     public string EqPresetLabel(string name) => name switch
     {
         "平直" => T(name, name, "Flat"),

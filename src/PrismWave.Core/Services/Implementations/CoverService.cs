@@ -37,6 +37,7 @@ public sealed class CoverService : ICoverService
 
     private readonly ISettingsService _settingsService;
     private readonly HttpClient _httpClient;
+    private readonly ItunesCatalogService? _itunesCatalog;
     private readonly string _cacheRoot;
     private readonly string _imageCacheDirectory;
     private readonly string _searchCacheDirectory;
@@ -46,10 +47,12 @@ public sealed class CoverService : ICoverService
     public CoverService(
         ISettingsService settingsService,
         HttpClient? httpClient = null,
-        string? cacheRoot = null)
+        string? cacheRoot = null,
+        ItunesCatalogService? itunesCatalog = null)
     {
         _settingsService = settingsService;
         _httpClient = httpClient ?? new HttpClient();
+        _itunesCatalog = itunesCatalog;
         _cacheRoot = cacheRoot ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PrismWave",
@@ -97,6 +100,11 @@ public sealed class CoverService : ICoverService
             return cached;
         }
 
+        if (!_settingsService.Current.OnlineModeEnabled)
+        {
+            return Array.Empty<CoverSearchResultModel>();
+        }
+
         var appleResults = await SearchAppleAsync(track, normalizedQuery, cancellationToken);
         var enoughAppleResults = HasEnoughCoverage(appleResults);
         var deezerResults = enoughAppleResults
@@ -125,8 +133,9 @@ public sealed class CoverService : ICoverService
         CoverSearchResultModel result,
         CancellationToken cancellationToken = default)
     {
-        var urls = new[] { result.ThumbnailUrl, result.FullImageUrl }
+        var urls = new[] { result.FullImageUrl, result.ThumbnailUrl }
             .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Select(url => ArtworkUrlNormalizer.UpgradeToHd(url!))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (urls.Count == 0)
@@ -186,50 +195,103 @@ public sealed class CoverService : ICoverService
         string query,
         CancellationToken cancellationToken)
     {
+        if (!_settingsService.Current.OnlineModeEnabled)
+        {
+            return Array.Empty<CoverSearchResultModel>();
+        }
+
         var results = new List<CoverSearchResultModel>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (_itunesCatalog is not null)
+        {
+            var identity = await _itunesCatalog.LookupIdentityAsync(
+                query,
+                track.Artist,
+                track.Album,
+                track.DurationSeconds > 0 ? track.DurationSeconds : null,
+                cancellationToken);
+            if (identity is not null && !string.IsNullOrWhiteSpace(identity.HdCoverUrl))
+            {
+                var hdUrl = ArtworkUrlNormalizer.UpgradeToHd(identity.HdCoverUrl);
+                var title = identity.LocalizedTitle ?? identity.Title ?? track.Title;
+                var artist = identity.LocalizedArtist ?? identity.Artist ?? track.Artist;
+                var album = identity.LocalizedAlbum ?? identity.Album ?? track.Album;
+                var dedupeKey = $"{title}|{artist}|{hdUrl}";
+                if (seen.Add(dedupeKey))
+                {
+                    var id = identity.AppleMusicIds.FirstOrDefault() ?? hdUrl;
+                    results.Add(new CoverSearchResultModel(
+                        $"apple:{id}",
+                        title,
+                        artist,
+                        album,
+                        UpgradeAppleArtworkUrl(hdUrl, 300),
+                        hdUrl,
+                        "apple"));
+                }
+            }
+        }
+
+        var isCjk = ChineseScriptNormalizer.ContainsCjk(query)
+            || ChineseScriptNormalizer.ContainsCjk(track.Title)
+            || ChineseScriptNormalizer.ContainsCjk(track.Artist);
+        // Avoid degraded country=cn alone: race HK+TW for CJK or US+HK for Latin queries.
+        (string Country, string Lang)[] storefronts = isCjk
+            ? [("hk", "zh_cn"), ("tw", "zh_cn")]
+            : [("us", "en_us"), ("hk", "zh_cn")];
+
         foreach (var term in BuildSearchTerms(track, query).Take(MaxSearchTerms))
         {
-            var uri = new Uri(
-                $"https://itunes.apple.com/search?term={Uri.EscapeDataString(term)}&media=music&entity=song&limit=14&lang=zh_cn");
-            using var document = await RequestJsonAsync(uri, cancellationToken);
-            if (document is null
-                || !document.RootElement.TryGetProperty("results", out var items)
-                || items.ValueKind != JsonValueKind.Array)
+            var encodedTerm = Uri.EscapeDataString(term);
+            var documents = await Task.WhenAll(storefronts.Select(sf =>
+                RequestJsonAsync(
+                    new Uri($"https://itunes.apple.com/search?term={encodedTerm}&media=music&entity=song&limit=14&country={sf.Country}&lang={sf.Lang}"),
+                    cancellationToken)));
+
+            foreach (var document in documents)
             {
-                continue;
-            }
-
-            foreach (var item in items.EnumerateArray())
-            {
-                var artwork = ReadString(item, "artworkUrl100");
-                var title = ReadString(item, "trackName");
-                var artist = ReadString(item, "artistName");
-                if (string.IsNullOrWhiteSpace(artwork)
-                    || string.IsNullOrWhiteSpace(title)
-                    || string.IsNullOrWhiteSpace(artist))
+                using (document)
                 {
-                    continue;
-                }
+                    if (document is null
+                        || !document.RootElement.TryGetProperty("results", out var items)
+                        || items.ValueKind != JsonValueKind.Array)
+                    {
+                        continue;
+                    }
 
-                var fullUrl = UpgradeAppleArtworkUrl(artwork, 1200);
-                var dedupeKey = $"{title}|{artist}|{fullUrl}";
-                if (!seen.Add(dedupeKey))
-                {
-                    continue;
-                }
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        var artwork = ReadString(item, "artworkUrl100");
+                        var title = ReadString(item, "trackName");
+                        var artist = ReadString(item, "artistName");
+                        if (string.IsNullOrWhiteSpace(artwork)
+                            || string.IsNullOrWhiteSpace(title)
+                            || string.IsNullOrWhiteSpace(artist))
+                        {
+                            continue;
+                        }
 
-                var id = ReadString(item, "trackId")
-                    ?? ReadString(item, "collectionId")
-                    ?? fullUrl;
-                results.Add(new CoverSearchResultModel(
-                    $"apple:{id}",
-                    title,
-                    artist,
-                    ReadString(item, "collectionName") ?? string.Empty,
-                    UpgradeAppleArtworkUrl(artwork, 300),
-                    fullUrl,
-                    "apple"));
+                        var fullUrl = ArtworkUrlNormalizer.UpgradeToHd(artwork);
+                        var dedupeKey = $"{title}|{artist}|{fullUrl}";
+                        if (!seen.Add(dedupeKey))
+                        {
+                            continue;
+                        }
+
+                        var id = ReadString(item, "trackId")
+                            ?? ReadString(item, "collectionId")
+                            ?? fullUrl;
+                        results.Add(new CoverSearchResultModel(
+                            $"apple:{id}",
+                            title,
+                            artist,
+                            ReadString(item, "collectionName") ?? string.Empty,
+                            UpgradeAppleArtworkUrl(artwork, 300),
+                            fullUrl,
+                            "apple"));
+                    }
+                }
             }
 
             if (results.Count >= 10)
@@ -281,6 +343,8 @@ public sealed class CoverService : ICoverService
                 {
                     continue;
                 }
+
+                full = ArtworkUrlNormalizer.UpgradeToHd(full);
 
                 var dedupeKey = $"{title}|{artist}|{full}";
                 if (!seen.Add(dedupeKey))
@@ -620,7 +684,8 @@ public sealed class CoverService : ICoverService
 
     private static string Normalize(string input)
     {
-        var value = BracketDecorationPattern.Replace(input.ToLowerInvariant(), string.Empty);
+        var folded = ChineseScriptNormalizer.NormalizeNfkcSimplified(input);
+        var value = BracketDecorationPattern.Replace(folded.ToLowerInvariant(), string.Empty);
         value = RankingDecorationPattern.Replace(value, string.Empty);
         return NonAlphaNumericPattern.Replace(value, string.Empty);
     }

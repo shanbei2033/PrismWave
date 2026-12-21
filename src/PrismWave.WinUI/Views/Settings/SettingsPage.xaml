@@ -3,7 +3,11 @@
     x:Class="PrismWave_WinUI.Views.Settings.SettingsPage"
     x:Name="SettingsRoot"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:converters="using:PrismWave_WinUI.Converters">
+    <Page.Resources>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+    </Page.Resources>
     <Grid Padding="{StaticResource PrismPagePadding}" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -109,6 +113,9 @@
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button Tag="netease" Content="{Binding Text.ScanLogin}" Click="ScanLogin_Click" />
+                                    <Button x:Name="NeteaseManualLoginButton" Content="{Binding Text.ManualSessionLogin}" Click="NeteaseManualLogin_Click"
+                                            Visibility="{Binding OnlineAccounts.SupportsManualNeteaseLogin, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            IsEnabled="{Binding OnlineAccounts.IsLoginEnabled}" />
                                     <Button Tag="netease" Content="{Binding Text.SignOut}" Click="SignOut_Click" IsEnabled="{Binding OnlineAccounts.Netease.CanSignOut}" />
                                 </StackPanel>
                             </Grid>
@@ -193,6 +200,42 @@
                                 <ToggleSwitch Header="{Binding Text.FadeInOut}" IsOn="{Binding FadeEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
                                 <Slider Header="{Binding Text.FadeDuration}" Minimum="0" Maximum="2000" StepFrequency="10" Value="{Binding FadeDurationMs, Mode=TwoWay}" />
                                 <TextBlock Text="{Binding FadeDuration}" Style="{StaticResource PrismCaptionTextStyle}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </PivotItem>
+                <PivotItem x:Name="LyricsSettingsPivot" Header="{Binding Text.LyricsTab}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="14" Padding="0,16,12,16">
+                        <TextBlock Text="{Binding Text.LyricsSourcesDisplayTitle}" Style="{StaticResource PrismSectionTitleTextStyle}" />
+                        <Border Style="{StaticResource PrismPanelBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{Binding Text.LyricsFontSize}" Style="{StaticResource PrismSectionTitleTextStyle}" />
+                                <TextBlock Text="{Binding Text.LyricsFontSizeHint}" Style="{StaticResource PrismCaptionTextStyle}" TextWrapping="Wrap" />
+                                <Slider
+                                    x:Name="LyricsFontSizeSlider"
+                                    Width="400"
+                                    HorizontalAlignment="Left"
+                                    Minimum="32"
+                                    Maximum="72"
+                                    StepFrequency="1"
+                                    Value="{Binding LyricsFontSize, Mode=TwoWay}"
+                                    AutomationProperties.Name="{Binding Text.LyricsFontSize}" />
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="LyricsSourcesPanel" Style="{StaticResource PrismPanelBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{Binding Text.LyricsSourcesSectionTitle}" Style="{StaticResource PrismSectionTitleTextStyle}" />
+                                <TextBlock Text="{Binding Text.LyricsSourcesDescription}" Style="{StaticResource PrismCaptionTextStyle}" TextWrapping="Wrap" />
+                                <ToggleSwitch x:Name="AmllLyricsToggle" Header="{Binding Text.LyricsSourceAmll}" IsOn="{Binding AmllLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="LunaBeatLyricsToggle" Header="{Binding Text.LyricsSourceLunaBeat}" IsOn="{Binding LunaBeatLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="ZennmnLyricsToggle" Header="{Binding Text.LyricsSourceZennmn}" IsOn="{Binding ZennmnLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="NetEaseLyricsToggle" Header="{Binding Text.LyricsSourceNetEase}" IsOn="{Binding NetEaseLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="QqLyricsToggle" Header="{Binding Text.LyricsSourceQq}" IsOn="{Binding QqLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="KugouLyricsToggle" Header="{Binding Text.LyricsSourceKugou}" IsOn="{Binding KugouLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="LrcLibLyricsToggle" Header="{Binding Text.LyricsSourceLrcLib}" IsOn="{Binding LrcLibLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
+                                <ToggleSwitch x:Name="GdStudioLyricsToggle" Header="{Binding Text.LyricsSourceGdStudio}" IsOn="{Binding GdStudioLyricsEnabled, Mode=TwoWay}" OnContent="{Binding Text.On}" OffContent="{Binding Text.Off}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

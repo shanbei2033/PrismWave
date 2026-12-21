@@ -1,67 +1,192 @@
 <UserControl xmlns:infra="using:PrismWave.Avalonia.Infrastructure" xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:fa="using:FluentAvalonia.UI.Controls"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Library.LocalAlbumDetailPage">
-  <ScrollViewer Background="{StaticResource PrismBackgroundBrush}">
-    <StackPanel>
-      <Grid Margin="24,18,24,24" RowDefinitions="Auto,*" RowSpacing="20">
-        <Button Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ReturnToAlbum}" HorizontalAlignment="Left" Click="Back_Click" />
-        <Grid Grid.Row="1" ColumnDefinitions="180,*" ColumnSpacing="24">
-          <Border Width="180" Height="180" BorderBrush="{StaticResource PrismCardBorderBrush}" BorderThickness="1" CornerRadius="12" Background="{StaticResource PrismSurfaceElevatedBrush}"><media:StableCoverImage SourcePath="{Binding SelectedAlbum.CoverUrl}" Stretch="UniformToFill" DecodeMaxEdge="384" CornerRadius="12" /></Border>
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="10">
-            <TextBlock Text="{Binding SelectedAlbum.Title}" FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding SelectedAlbum.Artist}" FontSize="16" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="{Binding SelectedAlbumMetadata}" Classes="caption" TextTrimming="CharacterEllipsis" />
-            <Button Classes="primary" Command="{Binding PlaySelectedCommand}" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}" HorizontalAlignment="Left" Margin="0,6,0,0" />
+  <UserControl.Styles>
+    <Style Selector="Button.heroBack">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Background" Value="#5C14141A" />
+      <Setter Property="BorderBrush" Value="#36FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#F7F7FA" />
+    </Style>
+    <Style Selector="Button.heroBack:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#851B1B24" />
+      <Setter Property="BorderBrush" Value="#54FFFFFF" />
+    </Style>
+    <Style Selector="Button.heroBack:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#A322222E" />
+      <Setter Property="BorderBrush" Value="#66FFFFFF" />
+    </Style>
+    <Style Selector="Button.heroBack:pointerover /template/ Border#ButtonSurface">
+      <Setter Property="Background" Value="#851B1B24" />
+      <Setter Property="BorderBrush" Value="#54FFFFFF" />
+    </Style>
+    <Style Selector="Button.heroBack:pressed /template/ Border#ButtonSurface">
+      <Setter Property="Background" Value="#A322222E" />
+      <Setter Property="BorderBrush" Value="#66FFFFFF" />
+    </Style>
+    <Style Selector="Button.heroBack /template/ Border#ButtonLight">
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.heroBack /template/ Border#ButtonShade">
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.heroPlay">
+      <Setter Property="CornerRadius" Value="20" />
+      <Setter Property="Padding" Value="22,10" />
+      <Setter Property="MinHeight" Value="40" />
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer x:Name="PageScrollViewer"
+                Background="{StaticResource PrismBackgroundBrush}"
+                VerticalScrollBarVisibility="Auto">
+    <StackPanel Background="{StaticResource PrismBackgroundBrush}">
+      <!-- Unified Style-A full-bleed centered cover hero matching online AlbumDetailPage -->
+      <Grid x:Name="HeroSection" Height="360" ClipToBounds="True">
+        <media:AlbumHeroBackdrop x:Name="HeroBackdrop"
+                                 SourcePath="{Binding SelectedAlbum.CoverUrl}"
+                                 BaseBrush="{StaticResource PrismBackgroundBrush}" />
+
+        <Button x:Name="BackButton"
+                Classes="heroBack"
+                Margin="24,18,0,0"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Click="Back_Click"
+                ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ReturnToAlbum}"
+                AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ReturnToAlbum}">
+          <TextBlock Text="&#xE72B;"
+                     FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                     FontSize="15"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center" />
+        </Button>
+
+        <Grid Margin="32,0,32,26"
+              VerticalAlignment="Bottom"
+              ColumnDefinitions="*,Auto"
+              ColumnSpacing="24">
+          <StackPanel Spacing="6" VerticalAlignment="Bottom">
+            <TextBlock x:Name="AlbumTitleText"
+                       Text="{Binding SelectedAlbum.Title}"
+                       FontSize="34"
+                       FontWeight="SemiBold"
+                       Foreground="#F7F7FA"
+                       MaxLines="2"
+                       TextWrapping="Wrap"
+                       TextTrimming="CharacterEllipsis">
+              <TextBlock.Effect>
+                <DropShadowEffect Color="#99000000" BlurRadius="14" OffsetX="0" OffsetY="2" />
+              </TextBlock.Effect>
+            </TextBlock>
+            <TextBlock x:Name="AlbumArtistText"
+                       Text="{Binding SelectedAlbum.Artist}"
+                       FontSize="16"
+                       FontWeight="Medium"
+                       Foreground="#DCF0F0F5"
+                       TextTrimming="CharacterEllipsis">
+              <TextBlock.Effect>
+                <DropShadowEffect Color="#80000000" BlurRadius="8" OffsetX="0" OffsetY="1" />
+              </TextBlock.Effect>
+            </TextBlock>
+            <TextBlock x:Name="AlbumMetadataText"
+                       Text="{Binding SelectedAlbumMetadata}"
+                       FontSize="13"
+                       Foreground="#B8D6D6E2"
+                       TextTrimming="CharacterEllipsis" />
           </StackPanel>
+
+          <Button Classes="primary heroPlay"
+                  Grid.Column="1"
+                  Command="{Binding PlaySelectedCommand}"
+                  Background="{StaticResource PrismAccentBrush}"
+                  VerticalAlignment="Bottom">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="&#xE768;"
+                         FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                         FontSize="14"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayAll}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
         </Grid>
       </Grid>
 
       <!-- 曲目列表 -->
-      <ListBox
-          x:Name="AlbumTracksList"
-          SelectionMode="Single"
-          infra:PlaybackRowSelection.Enabled="True"
-          infra:PlaybackRowSelection.CurrentId="{Binding CurrentTrackId}"
-          infra:PlaybackRowSelection.CurrentPath="{Binding CurrentTrackPath}"
-          Background="Transparent">
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <Grid Background="Transparent"
-                Margin="18,7"
-                ColumnSpacing="12"
-                MinHeight="44"
-                Tag="{Binding Track}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="42" />
-                <ColumnDefinition Width="1.7*" />
-                <ColumnDefinition Width="1.1*" />
-                <ColumnDefinition Width="64" />
-                <ColumnDefinition Width="44" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Text="{Binding IndexLabel}" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Text="{Binding Track.Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
-              <TextBlock Grid.Column="2" Text="{Binding Track.Artist}" Classes="caption" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="3" Text="{Binding Track.Duration}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
-              <Button Classes="flat"
-                  Grid.Column="4"
-                  Width="38"
-                  Height="38"
-                  Padding="0"
-                  Background="Transparent"
-                  BorderThickness="0"
-                  HorizontalContentAlignment="Center"
-                  VerticalContentAlignment="Center"
-                  Command="{Binding $parent[ListBox].DataContext.ToggleFavoriteCommand}"
-                  CommandParameter="{Binding Track}">
-                <TextBlock Text="{Binding Track.FavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Button>
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-      <Border Height="36" />
+      <Grid Margin="20,6,20,0">
+        <ListBox x:Name="AlbumTracksList"
+                 SelectionMode="Single"
+                 infra:PlaybackRowSelection.Enabled="True"
+                 infra:PlaybackRowSelection.CurrentId="{Binding CurrentTrackId}"
+                 infra:PlaybackRowSelection.CurrentPath="{Binding CurrentTrackPath}"
+                 Background="Transparent">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid Background="Transparent"
+                    Margin="12,6"
+                    ColumnSpacing="14"
+                    MinHeight="44"
+                    Tag="{Binding Track}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36" />
+                  <ColumnDefinition Width="1.7*" />
+                  <ColumnDefinition Width="1.1*" />
+                  <ColumnDefinition Width="64" />
+                  <ColumnDefinition Width="44" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding IndexLabel}"
+                           Classes="caption"
+                           Opacity="0.72"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Track.Title}"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource PrismTextPrimaryBrush}" />
+                <TextBlock Grid.Column="2"
+                           Text="{Binding Track.Artist}"
+                           Classes="caption"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3"
+                           Text="{Binding Track.Duration}"
+                           Classes="caption"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center" />
+                <Button Classes="flat"
+                        Grid.Column="4"
+                        Width="38"
+                        Height="38"
+                        Padding="0"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        Command="{Binding $parent[ListBox].DataContext.ToggleFavoriteCommand}"
+                        CommandParameter="{Binding Track}">
+                  <TextBlock Text="{Binding Track.FavoriteGlyph}"
+                             FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                             FontSize="18"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center" />
+                </Button>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+
+      <!-- Generous clearance so the last track stays unobstructed above the floating dock -->
+      <Border Height="116" IsHitTestVisible="False" />
     </StackPanel>
   </ScrollViewer>
 </UserControl>

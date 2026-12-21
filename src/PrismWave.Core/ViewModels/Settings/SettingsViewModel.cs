@@ -23,6 +23,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         _ => string.Empty
     };
     private double _lyricsFontSize = LyricsDisplayDefaults.FontSize;
+    private bool _amllLyricsEnabled = true;
+    private bool _lunaBeatLyricsEnabled = true;
+    private bool _zennmnLyricsEnabled = true;
+    private bool _netEaseLyricsEnabled = true;
+    private bool _qqLyricsEnabled = true;
+    private bool _kugouLyricsEnabled = true;
+    private bool _lrcLibLyricsEnabled = true;
+    private bool _gdStudioLyricsEnabled = true;
     private bool _floatingDockEnabled;
     private string _language = "zh-CN";
     private bool _experimentalFeaturesEnabled;
@@ -62,6 +70,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         var settings = settingsService.Current;
         _language = settings.Language;
         _lyricsFontSize = LyricsDisplayDefaults.NormalizeFontSize(settings.LyricsFontSize);
+        _amllLyricsEnabled = settings.AmllLyricsEnabled;
+        _lunaBeatLyricsEnabled = settings.LunaBeatLyricsEnabled;
+        _zennmnLyricsEnabled = settings.ZennmnLyricsEnabled;
+        _netEaseLyricsEnabled = settings.NetEaseLyricsEnabled;
+        _qqLyricsEnabled = settings.QqLyricsEnabled;
+        _kugouLyricsEnabled = settings.KugouLyricsEnabled;
+        _lrcLibLyricsEnabled = settings.LrcLibLyricsEnabled;
+        _gdStudioLyricsEnabled = settings.GdStudioLyricsEnabled;
         _floatingDockEnabled = settings.FloatingDockEnabled;
         _experimentalFeaturesEnabled = settings.ExperimentalFeaturesEnabled;
         _onlineModeEnabled = settings.OnlineModeEnabled;
@@ -125,6 +141,78 @@ public sealed partial class SettingsViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _lyricsFontSize, LyricsDisplayDefaults.NormalizeFontSize(value))) Save();
+        }
+    }
+
+    public bool AmllLyricsEnabled
+    {
+        get => _amllLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _amllLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool LunaBeatLyricsEnabled
+    {
+        get => _lunaBeatLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _lunaBeatLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool ZennmnLyricsEnabled
+    {
+        get => _zennmnLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _zennmnLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool NetEaseLyricsEnabled
+    {
+        get => _netEaseLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _netEaseLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool QqLyricsEnabled
+    {
+        get => _qqLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _qqLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool KugouLyricsEnabled
+    {
+        get => _kugouLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _kugouLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool LrcLibLyricsEnabled
+    {
+        get => _lrcLibLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _lrcLibLyricsEnabled, value)) Save();
+        }
+    }
+
+    public bool GdStudioLyricsEnabled
+    {
+        get => _gdStudioLyricsEnabled;
+        set
+        {
+            if (SetProperty(ref _gdStudioLyricsEnabled, value)) Save();
         }
     }
 
@@ -366,6 +454,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             Language = Language,
             LyricsFontSize = LyricsFontSize,
+            AmllLyricsEnabled = AmllLyricsEnabled,
+            LunaBeatLyricsEnabled = LunaBeatLyricsEnabled,
+            ZennmnLyricsEnabled = ZennmnLyricsEnabled,
+            NetEaseLyricsEnabled = NetEaseLyricsEnabled,
+            QqLyricsEnabled = QqLyricsEnabled,
+            KugouLyricsEnabled = KugouLyricsEnabled,
+            LrcLibLyricsEnabled = LrcLibLyricsEnabled,
+            GdStudioLyricsEnabled = GdStudioLyricsEnabled,
             FloatingDockEnabled = FloatingDockEnabled,
             ExperimentalFeaturesEnabled = ExperimentalFeaturesEnabled,
             OnlineModeEnabled = OnlineModeEnabled,

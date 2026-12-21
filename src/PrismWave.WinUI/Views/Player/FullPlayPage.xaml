@@ -33,7 +33,7 @@
             <media:StableCoverImage
                 SourcePath="{Binding CurrentCoverPath}"
                 Stretch="UniformToFill"
-                Opacity="0.34"
+                Opacity="0.78"
                 RenderTransformOrigin="0.5,0.5"
                 AutomationProperties.AutomationId="FullPlayBackdropImage">
                 <media:StableCoverImage.RenderTransform>
@@ -43,7 +43,6 @@
             <Grid
                 x:Name="FullPlayBackdropHost"
                 AutomationProperties.AutomationId="FullPlayBackdropBlur" />
-            <Rectangle Fill="#B80A0D13" />
         </Grid>
 
         <Grid
@@ -129,31 +128,32 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button
-                        Command="{Binding ToggleCurrentFavoriteCommand}"
-                        IsEnabled="{Binding CanFavoriteCurrentTrack}"
-                        Style="{StaticResource FullPlaySecondaryButtonStyle}"
-                        AutomationProperties.AutomationId="FullPlayFavoriteButton">
-                        <FontIcon Glyph="{Binding CurrentFavoriteGlyph}" FontSize="17" />
-                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Button
+                            Command="{Binding ToggleCurrentFavoriteCommand}"
+                            IsEnabled="{Binding CanFavoriteCurrentTrack}"
+                            Style="{StaticResource FullPlaySecondaryButtonStyle}"
+                            AutomationProperties.AutomationId="FullPlayFavoriteButton">
+                            <FontIcon Glyph="{Binding CurrentFavoriteGlyph}" FontSize="17" />
+                        </Button>
+                        <Button
+                            Command="{Binding CycleModeCommand}"
+                            Visibility="{Binding ShowPlaybackModeButton, Converter={StaticResource BoolToVisibilityConverter}}"
+                            Style="{StaticResource FullPlaySecondaryButtonStyle}"
+                            AutomationProperties.AutomationId="FullPlayModeButton">
+                            <FontIcon Glyph="{Binding ModeGlyph}" FontSize="17" />
+                        </Button>
+                    </StackPanel>
                     <Button
                         Grid.Column="1"
-                        Command="{Binding CycleModeCommand}"
-                        Style="{StaticResource FullPlaySecondaryButtonStyle}"
-                        AutomationProperties.AutomationId="FullPlayModeButton">
-                        <FontIcon Glyph="{Binding ModeGlyph}" FontSize="17" />
-                    </Button>
-                    <Button
-                        Grid.Column="2"
                         Command="{Binding PreviousCommand}"
                         Style="{StaticResource FullPlaySecondaryButtonStyle}"
                         AutomationProperties.AutomationId="FullPlayPreviousButton">
                         <FontIcon Glyph="&#xE892;" FontSize="18" />
                     </Button>
                     <Button
-                        Grid.Column="3"
+                        Grid.Column="2"
                         Width="56"
                         Height="56"
                         Padding="0"
@@ -172,14 +172,14 @@
                         </Grid>
                     </Button>
                     <Button
-                        Grid.Column="4"
+                        Grid.Column="3"
                         Command="{Binding NextCommand}"
                         Style="{StaticResource FullPlaySecondaryButtonStyle}"
                         AutomationProperties.AutomationId="FullPlayNextButton">
                         <FontIcon Glyph="&#xE893;" FontSize="18" />
                     </Button>
                     <Button
-                        Grid.Column="5"
+                        Grid.Column="4"
                         Style="{StaticResource FullPlaySecondaryButtonStyle}"
                         AutomationProperties.AutomationId="FullPlayQueueButton">
                         <FontIcon Glyph="&#xE8FD;" FontSize="17" />
@@ -211,7 +211,7 @@
                         </Button.Flyout>
                     </Button>
                     <StackPanel
-                        Grid.Column="6"
+                        Grid.Column="5"
                         Orientation="Horizontal"
                         Spacing="4"
                         VerticalAlignment="Center">
@@ -242,6 +242,7 @@
                     <Slider
                         x:Name="FullPlaySeekSlider"
                         Grid.Column="1"
+                        IsEnabled="{Binding CanSeek}"
                         Minimum="0"
                         Maximum="{Binding DurationSeconds}"
                         Value="{Binding PositionSeconds, Mode=OneWay}"

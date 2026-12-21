@@ -127,7 +127,7 @@ public sealed class LyricsServiceTests : IDisposable
     [Fact]
     public async Task LoadLyricsDocumentAsync_PrefersQrcBeforeLineSyncedFallback()
     {
-        const string encrypted = "28308A27A460E589D0583A2625C428682F393E78386138F7";
+        const string encrypted = "BB1DB48DC814CA52F0A56DB8E43CE554A4E2EE0C0CD02F5B";
         var handler = new WordFirstHttpMessageHandler(encrypted);
         var service = new LyricsService(
             new FakeSettingsService(CreateSettings()),
@@ -148,7 +148,7 @@ public sealed class LyricsServiceTests : IDisposable
     [Fact]
     public async Task SearchOnlineLyricsAsync_MergesProvidersAndRanksQrcFirst()
     {
-        const string encrypted = "28308A27A460E589D0583A2625C428682F393E78386138F7";
+        const string encrypted = "BB1DB48DC814CA52F0A56DB8E43CE554A4E2EE0C0CD02F5B";
         var handler = new WordFirstHttpMessageHandler(encrypted);
         var service = new LyricsService(
             new FakeSettingsService(CreateSettings()),
@@ -193,7 +193,7 @@ public sealed class LyricsServiceTests : IDisposable
     [Fact]
     public async Task SearchOnlineLyricsAsync_UsesQqQrcWhenAvailable()
     {
-        const string encrypted = "28308A27A460E589D0583A2625C428682F393E78386138F7";
+        const string encrypted = "BB1DB48DC814CA52F0A56DB8E43CE554A4E2EE0C0CD02F5B";
         var handler = new QqQrcHttpMessageHandler(encrypted);
         var service = new LyricsService(
             new FakeSettingsService(CreateSettings()),
@@ -212,7 +212,7 @@ public sealed class LyricsServiceTests : IDisposable
     [Fact]
     public async Task TryLoadWordSyncedLyricsDocumentAsync_ReturnsOnlyExactQrcResult()
     {
-        const string encrypted = "28308A27A460E589D0583A2625C428682F393E78386138F7";
+        const string encrypted = "BB1DB48DC814CA52F0A56DB8E43CE554A4E2EE0C0CD02F5B";
         var service = new LyricsService(
             new FakeSettingsService(CreateSettings()),
             new HttpClient(new QqQrcHttpMessageHandler(encrypted)),

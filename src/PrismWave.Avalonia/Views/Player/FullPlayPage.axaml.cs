@@ -374,6 +374,11 @@ public sealed partial class FullPlayPage : UserControl
 
     private void LyricsStage_LyricInvoked(object? sender, LyricsLineInvokedEventArgs e)
     {
+        if (ViewModel.IsHitsSessionActive)
+        {
+            return;
+        }
+
         _lyricsReturnTimer?.Stop();
         ViewModel.SeekToLyric(e.LineIndex);
         // 跳转即结束手动浏览：否则 _isManualBrowsing 恒为 true，
@@ -411,6 +416,11 @@ public sealed partial class FullPlayPage : UserControl
 
     private void SeekSlider_SeekRequested(object? sender, SeekRequestedEventArgs e)
     {
+        if (!ViewModel.CanSeek)
+        {
+            return;
+        }
+
         ViewModel.Seek(e.PositionSeconds);
         LyricsStageHost.UpdatePlaybackSample(
             Math.Max(0, e.PositionSeconds - ViewModel.LyricsOffsetSeconds),

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 
@@ -8,10 +9,17 @@ namespace PrismWave_WinUI.ViewModels.Hits;
 
 public sealed partial class HitsStatusViewModel : ObservableObject
 {
+    private const string AudiusHost = "api.audius.co";
     private readonly IHitsService _hitsService;
     private readonly IHitsPlaybackSession _playbackSession;
     private readonly IOnlineProviderService? _providers;
+    private readonly IOnlineAudioCache? _audioCache;
+    private readonly HostCooldownGuard _audiusCooldown;
+    private readonly TimeProvider _timeProvider;
+    private readonly object _ctsGate = new();
     private CancellationTokenSource? _fallback;
+    private CancellationTokenSource? _nextTrackPrewarm;
+    private string? _prewarmedNextTrackId;
     private IReadOnlyList<HitsScheduleItemModel>? _publishedTracks;
     private HitsStatusKind _status;
     private string _statusLabel = "Idle";
@@ -26,6 +34,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     private HitsScheduleItemModel? _currentTrack;
     private HitsScheduleItemModel? _nextTrack;
     private double _playbackOffsetSeconds;
+    private DateTimeOffset _snapshotUtcTime;
     private double? _pendingSeekSeconds;
     private string? _pendingSeekTrackId;
     private int _pendingSeekAttempts;
@@ -35,11 +44,17 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     public HitsStatusViewModel(
         IHitsService hitsService,
         IHitsPlaybackSession playbackSession,
-        IOnlineProviderService? providers = null)
+        IOnlineProviderService? providers = null,
+        IOnlineAudioCache? audioCache = null,
+        HostCooldownGuard? audiusCooldown = null,
+        TimeProvider? timeProvider = null)
     {
         _hitsService = hitsService;
         _playbackSession = playbackSession;
         _providers = providers;
+        _audioCache = audioCache;
+        _audiusCooldown = audiusCooldown ?? new HostCooldownGuard();
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _hitsService.StateChanged += (_, _) => RefreshState();
         _playbackSession.StateChanged += (_, _) => HandlePlaybackStateChanged();
         RefreshState();
@@ -240,6 +255,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
     private void EndHitsSession()
     {
         CancelFallback();
+        CancelNextTrackPrewarm();
         ClearPendingSeek();
         _playbackSession.End();
         IsSessionActive = false;
@@ -256,7 +272,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
             _isResynchronizing = true;
             IsPaused = false;
             _playbackSession.Resume();
-            _hitsService.UpdatePosition(DateTimeOffset.UtcNow);
+            _hitsService.UpdatePosition(_timeProvider.GetUtcNow());
             _isResynchronizing = false;
             NotifyPresentationStateChanged();
             SyncPlayback(forceReload: true);
@@ -265,6 +281,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
 
         IsPaused = true;
         CancelFallback();
+        CancelNextTrackPrewarm();
         ClearPendingSeek();
         _playbackSession.Pause();
     }
@@ -298,6 +315,7 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         CurrentTrack = state.CurrentTrack;
         NextTrack = state.NextTrack;
         PlaybackOffsetSeconds = state.PlaybackOffsetSeconds;
+        _snapshotUtcTime = state.CurrentUtcTime;
 
         if (!ReferenceEquals(_publishedTracks, state.Tracks))
         {
@@ -322,41 +340,106 @@ public sealed partial class HitsStatusViewModel : ObservableObject
         if (Status != HitsStatusKind.Ready || CurrentTrack is null)
         {
             CancelFallback();
+            CancelNextTrackPrewarm();
             ClearPendingSeek();
             _playbackSession.Stop();
             return;
         }
+
+        ScheduleNextTrackPrewarmIfNeeded();
 
         var playbackTrack = _playbackSession.CurrentTrack;
         if (forceReload || playbackTrack?.Id != CurrentTrack.Track.Id)
         {
             CancelFallback();
             var item = CurrentTrack;
-            SetPendingSeek(item.Track.Id, PlaybackOffsetSeconds);
-            _playbackSession.PlayLive(item.Track, PlaybackOffsetSeconds);
-            if (_providers is not null && item.Track.Provider.Equals("audius", StringComparison.OrdinalIgnoreCase)
-                && (_playbackSession.IsLoading || HasSessionError))
+
+            // 1. Cache-first local-disk rollover (<50ms) before any network resolution.
+            if (_audioCache is not null)
             {
-                _fallback = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                _ = TryFallbackAsync(item, _fallback.Token);
+                var cachedTrack = _audioCache.TryGetCachedTrack(CreateCanonicalCacheTrack(item));
+                if (cachedTrack is not null)
+                {
+                    var localTrack = item.Track with
+                    {
+                        PlaybackUrl = cachedTrack.PlaybackUrl,
+                        PlaybackHeaders = null,
+                        BackupSourceName = null,
+                        OnlineCandidateKey = cachedTrack.OnlineCandidateKey
+                    };
+                    if (TryComputeSyncLiveOffset(item, localTrack.DurationSeconds, out var cachedOffset))
+                    {
+                        SetPendingSeek(item.Track.Id, cachedOffset);
+                        _playbackSession.PlayLive(localTrack, cachedOffset);
+                    }
+                    return;
+                }
+            }
+
+            // 2. China-first bypass: skip direct Audius immediately once api.audius.co is degraded.
+            if (IsAudiusTrack(item.Track) && _providers is not null && _audiusCooldown.IsDegraded(AudiusHost))
+            {
+                StartChinaBypass(item);
+                return;
+            }
+
+            if (!TryComputeSyncLiveOffset(item, item.Track.DurationSeconds, out var liveOffset))
+            {
+                return;
+            }
+
+            SetPendingSeek(item.Track.Id, liveOffset);
+            _playbackSession.PlayLive(item.Track, liveOffset);
+            if (_providers is not null && IsAudiusTrack(item.Track))
+            {
+                if (HasSessionError)
+                {
+                    _audiusCooldown.RecordTransportFailure(AudiusHost);
+                }
+
+                if (!HasActiveFallback() && (_playbackSession.IsLoading || HasSessionError))
+                {
+                    StartFallback(item);
+                }
             }
             return;
         }
 
         if (_pendingSeekTrackId == CurrentTrack.Track.Id && _playbackSession.IsLoading)
-            _pendingSeekSeconds = PlaybackOffsetSeconds;
+            _pendingSeekSeconds = ClampLiveOffset(PlaybackOffsetSeconds, playbackTrack?.DurationSeconds ?? CurrentTrack.Track.DurationSeconds);
 
         if (!_playbackSession.IsLoading
             && Math.Abs(_playbackSession.PositionSeconds - PlaybackOffsetSeconds) >= 1.4)
         {
-            _playbackSession.Seek(PlaybackOffsetSeconds);
+            _playbackSession.Seek(ClampLiveOffset(PlaybackOffsetSeconds, playbackTrack?.DurationSeconds ?? CurrentTrack.Track.DurationSeconds));
         }
     }
 
     private void HandlePlaybackStateChanged()
     {
         if (_playbackSession.IsPlaying && !_playbackSession.IsLoading)
+        {
+            if (IsAudiusTrack(_playbackSession.CurrentTrack))
+            {
+                _audiusCooldown.RecordSuccess(AudiusHost);
+            }
+
             CancelFallback();
+        }
+        else if (IsSessionActive
+            && !IsPaused
+            && HasSessionError
+            && IsAudiusTrack(_playbackSession.CurrentTrack))
+        {
+            _audiusCooldown.RecordTransportFailure(AudiusHost);
+            if (!HasActiveFallback()
+                && _providers is not null
+                && CurrentTrack is { } activeItem
+                && string.Equals(activeItem.Track.Id, _playbackSession.CurrentTrack?.Id, StringComparison.Ordinal))
+            {
+                StartFallback(activeItem);
+            }
+        }
         ApplyPendingSeek();
         OnPropertyChanged(nameof(IsSessionActive));
         OnPropertyChanged(nameof(IsSessionBuffering));

@@ -101,31 +101,34 @@
                      TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
         </StackPanel>
 
-        <Grid Grid.Row="3" HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="7">
-          <Button Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
-                  Command="{Binding ToggleCurrentFavoriteCommand}" IsEnabled="{Binding CanFavoriteCurrentTrack}">
-            <TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Button>
-          <Button Classes="flat" Grid.Column="1" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
-                  Command="{Binding CycleModeCommand}">
-            <TextBlock Text="{Binding ModeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Button>
-          <Button Classes="flat" Grid.Column="2" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+        <Grid x:Name="FullPlayTransportGrid" Grid.Row="3" HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="7">
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+            <Button Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+                    Command="{Binding ToggleCurrentFavoriteCommand}" IsEnabled="{Binding CanFavoriteCurrentTrack}">
+              <TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="FullPlayModeButton" Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+                    IsVisible="{Binding ShowPlaybackModeButton}"
+                    Command="{Binding CycleModeCommand}">
+              <TextBlock Text="{Binding ModeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+          </StackPanel>
+          <Button x:Name="FullPlayPreviousButton" Classes="flat" Grid.Column="1" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
                   Command="{Binding PreviousCommand}">
             <TextBlock Text="&#xE892;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button x:Name="PlayPauseButton" Classes="transportPlay" Grid.Column="3" Width="56" Height="56" CornerRadius="28"
+          <Button x:Name="PlayPauseButton" Classes="transportPlay" Grid.Column="2" Width="56" Height="56" CornerRadius="28"
                   Command="{Binding TogglePlayPauseCommand}" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlayOrPause}">
             <playback:PlaybackButtonIcon x:Name="PlayPauseIcon" Width="26" Height="26" Foreground="#202027" IsLoading="{Binding IsLoading}" IsPlaying="{Binding IsPlaying}" />
           </Button>
-          <Button Classes="flat" Grid.Column="4" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+          <Button x:Name="FullPlayNextButton" Classes="flat" Grid.Column="3" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
                   Command="{Binding NextCommand}">
             <TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button Classes="flat" Grid.Column="5" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8" x:Name="QueueButton" Click="FullPlayQueueButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}">
+          <Button Classes="flat" Grid.Column="4" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8" x:Name="QueueButton" Click="FullPlayQueueButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}">
             <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
             <TextBlock Text="&#xE995;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
             <Slider x:Name="VolumeSlider" Classes="filledProgress volume" Width="76" Minimum="0" Maximum="1" SmallChange="0.01"
                     ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
@@ -221,7 +224,7 @@
     </Button>
     <media:AnimatedReveal x:Name="FullPlayQueueOverlay" Margin="0,46,0,0" ClosedOffsetY="0">
       <Grid>
-        <Border x:Name="FullPlayQueueBackdrop" Background="#18000000" PointerPressed="FullPlayQueueBackdrop_PointerPressed" />
+        <Border x:Name="FullPlayQueueBackdrop" Background="Transparent" PointerPressed="FullPlayQueueBackdrop_PointerPressed" />
         <media:AnimatedReveal x:Name="FullPlayQueueReveal" ClosedOffsetX="32" ClosedOffsetY="0">
           <playback:QueuePane x:Name="FullPlayQueuePane" Width="{Binding #FullPlayQueueOverlay.Bounds.Width}" MaxWidth="380"
                               HorizontalAlignment="Right" DataContext="{Binding}" CloseRequested="FullPlayQueuePane_CloseRequested" />

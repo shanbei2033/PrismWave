@@ -81,9 +81,12 @@ public sealed class LyricsStage : Panel
 
     private static readonly Typeface LineTypeface =
         new("Segoe UI Variable Display,Segoe UI", FontStyle.Normal, FontWeight.Bold);
+    private static readonly Typeface TranslationTypeface =
+        new("Segoe UI Variable Display,Segoe UI", FontStyle.Normal, FontWeight.SemiBold);
 
     private static readonly IBrush BaseBrush = new SolidColorBrush(Color.FromRgb(0xB6, 0xB6, 0xC2));
     private static readonly IBrush HighlightBrush = Brushes.White;
+    private static readonly IBrush TranslationBrush = new SolidColorBrush(Color.FromRgb(0xEB, 0xEB, 0xF5));
 
     private readonly LyricsSceneController _scene = new();
     private readonly Stopwatch _clock = new();
@@ -266,7 +269,12 @@ public sealed class LyricsStage : Panel
                 visual.Activation,
                 SingleLine ? HorizontalScrollOffset(_layoutCache[index].Width, _layoutWidth, visual.Scale,
                     visual.KaraokeProgress, visual.Activation) : 0,
-                viewport, clarity);
+                viewport,
+                clarity,
+                SingleLine && _layoutCache[index].TranslationWidth > 0
+                    ? HorizontalScrollOffset(_layoutCache[index].TranslationWidth, _layoutWidth, visual.Scale,
+                        visual.KaraokeProgress, visual.Activation)
+                    : 0);
         }
     }
 
@@ -302,17 +310,43 @@ public sealed class LyricsStage : Panel
         SyncPresenters();
         for (var index = 0; index < _lyrics.Count; index++)
         {
-            var text = _lyrics[index].Text ?? string.Empty;
-            if (SingleLine) text = text.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Replace('\u2028', ' ').Replace('\u2029', ' ');
+            var line = _lyrics[index];
+            var text = line.Text ?? string.Empty;
+            if (SingleLine) text = CollapseLineBreaks(text);
             var baseText = CreateFormattedText(text, layoutWidth, BaseBrush);
             var contentHeight = baseText.Height;
+            FormattedText? translationText = null;
+            string? translation = null;
+            double translationTop = 0;
+            if (line.HasTranslation)
+            {
+                var candidate = line.Translation!.Trim();
+                if (SingleLine) candidate = CollapseLineBreaks(candidate);
+                if (candidate.Length > 0)
+                {
+                    translation = candidate;
+                    translationText = CreateTranslationFormattedText(candidate, layoutWidth);
+                    var translationGap = Math.Max(2d, Math.Round(LyricFontSize * 0.08));
+                    translationTop = contentHeight + translationGap;
+                    contentHeight = translationTop + translationText.Height;
+                }
+            }
+
             var height = Math.Max(MinimumLineHeight, contentHeight + 4);
             _layoutCache.Add(new LyricsLayoutEntry(
                 text,
                 baseText,
+                translationText,
                 layoutWidth,
                 height));
-            _presenters[index].SetContent(baseText, () => CreateFormattedText(text, layoutWidth, HighlightBrush), height, text);
+            _presenters[index].SetContent(
+                baseText,
+                () => CreateFormattedText(text, layoutWidth, HighlightBrush),
+                height,
+                text,
+                translationText,
+                translationTop,
+                translation);
         }
 
         _scene.SetLineMetrics(_layoutCache.Select(entry => entry.Height).ToArray(), LineGap);
@@ -354,6 +388,30 @@ public sealed class LyricsStage : Panel
         formatted.TextAlignment = TextAlignment.Left;
         return formatted;
     }
+
+    internal static double ComputeTranslationFontSize(double primaryFontSize) =>
+        Math.Clamp(Math.Round(primaryFontSize * 0.54), 16d, 34d);
+
+    private FormattedText CreateTranslationFormattedText(string text, double layoutWidth)
+    {
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            TranslationTypeface,
+            ComputeTranslationFontSize(LyricFontSize),
+            TranslationBrush);
+        formatted.MaxTextWidth = SingleLine ? double.PositiveInfinity : layoutWidth;
+        formatted.TextAlignment = TextAlignment.Left;
+        return formatted;
+    }
+
+    private static string CollapseLineBreaks(string value) => value
+        .Replace("\r\n", " ")
+        .Replace('\r', ' ')
+        .Replace('\n', ' ')
+        .Replace('\u2028', ' ')
+        .Replace('\u2029', ' ');
 
     internal static double HorizontalScrollOffset(double textWidth, double viewportWidth, double scale, double progress, double activation)
     {
@@ -546,13 +604,16 @@ public sealed class LyricsStage : Panel
     private sealed class LyricsLayoutEntry(
         string text,
         FormattedText baseText,
+        FormattedText? translationText,
         double layoutWidth,
         double height)
     {
         public string Text { get; } = text;
         public FormattedText Base { get; } = baseText;
+        public FormattedText? Translation { get; } = translationText;
         public double LayoutWidth { get; } = layoutWidth;
         public double Height { get; } = height;
         public double Width => Base.Width;
+        public double TranslationWidth => Translation?.Width ?? 0;
     }
 }

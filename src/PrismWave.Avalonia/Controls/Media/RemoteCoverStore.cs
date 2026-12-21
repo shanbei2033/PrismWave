@@ -21,9 +21,15 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     }) { Timeout = TimeSpan.FromSeconds(15) }, Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrismWave", "artwork_cache"));
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<byte[]>>> _requests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<LoadResult>>> _requests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task>> _hdUpgrades = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _bestAvailableConfirmed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _downloads = new(6);
     private const int MaxImageBytes = 16 * 1024 * 1024;
+    private const int AntiThumbnailThresholdPixels = 600;
+    private const int MaxConfirmedBestEntries = 512;
+
+    private readonly record struct LoadResult(byte[] Data, bool FromDiskCache);
     private readonly object _diskGate = new();
     private long _estimatedBytes;
     private int _writesUntilScan;
@@ -33,34 +39,46 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     private static readonly TimeSpan[] CandidateTimeouts =
         [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(4.5)];
 
-    internal static Uri Normalize(Uri source)
-    {
-        // Deezer's default redirect returns a 120px thumbnail, even on large album surfaces.
-        if (source.Host.Equals("api.deezer.com", StringComparison.OrdinalIgnoreCase)
-            && source.AbsolutePath.EndsWith("/image", StringComparison.OrdinalIgnoreCase)
-            && string.IsNullOrEmpty(source.Query))
-            return new UriBuilder(source) { Query = "size=xl" }.Uri;
-        return source;
-    }
+    internal static Uri Normalize(Uri source) => ArtworkUrlNormalizer.UpgradeToHd(source);
 
-    internal async Task<byte[]> GetAsync(Uri source)
+    internal async Task<byte[]> GetAsync(Uri source, int requestedPixels = 0)
     {
         var uri = Normalize(source);
         var key = uri.AbsoluteUri;
-        var request = _requests.GetOrAdd(key, _ => new Lazy<Task<byte[]>>(() => LoadAsync(uri)));
-        try { return await request.Value.ConfigureAwait(false); }
-        finally { _requests.TryRemove(new KeyValuePair<string, Lazy<Task<byte[]>>>(key, request)); }
+        var request = _requests.GetOrAdd(key, _ => new Lazy<Task<LoadResult>>(() => LoadAsync(uri)));
+        try
+        {
+            var result = await request.Value.ConfigureAwait(false);
+            if (result.FromDiskCache && requestedPixels >= AntiThumbnailThresholdPixels)
+            {
+                MaybeScheduleBackgroundHdUpgrade(uri, CachePath(uri), result.Data, requestedPixels);
+            }
+
+            return result.Data;
+        }
+        finally
+        {
+            _requests.TryRemove(new KeyValuePair<string, Lazy<Task<LoadResult>>>(key, request));
+        }
+    }
+
+    internal Task WaitForPendingHdUpgradeAsync(Uri source)
+    {
+        var key = Normalize(source).AbsoluteUri;
+        return _hdUpgrades.TryGetValue(key, out var lazy) ? lazy.Value : Task.CompletedTask;
     }
 
     internal void Invalidate(Uri uri)
     {
-        try { File.Delete(CachePath(Normalize(uri))); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        var normalized = Normalize(uri);
+        _bestAvailableConfirmed.TryRemove(normalized.AbsoluteUri, out _);
+        try { File.Delete(CachePath(normalized)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     private string CachePath(Uri uri) => Path.Combine(cacheDirectory,
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri))) + ".img");
 
-    private async Task<byte[]> LoadAsync(Uri uri)
+    private async Task<LoadResult> LoadAsync(Uri uri)
     {
         var cachePath = CachePath(uri);
         try
@@ -68,7 +86,10 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
             if (File.Exists(cachePath) && new FileInfo(cachePath).Length is > 0 and <= MaxImageBytes)
             {
                 var cached = await File.ReadAllBytesAsync(cachePath).ConfigureAwait(false);
-                if (cached.Length is > 0 and <= MaxImageBytes) return cached;
+                if (cached.Length is > 0 and <= MaxImageBytes)
+                {
+                    return new LoadResult(cached, FromDiskCache: true);
+                }
             }
         }
         catch (IOException) { }
@@ -82,9 +103,116 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
                 ? await DownloadFromNodesAsync(candidates).ConfigureAwait(false)
                 : await DownloadWithRetriesAsync(uri).ConfigureAwait(false);
             await SaveAsync(cachePath, data).ConfigureAwait(false);
-            return data;
+            return new LoadResult(data, FromDiskCache: false);
         }
         finally { _downloads.Release(); }
+    }
+
+    private void MaybeScheduleBackgroundHdUpgrade(Uri uri, string cachePath, byte[] cachedBytes, int requestedPixels)
+    {
+        var key = uri.AbsoluteUri;
+        if (_bestAvailableConfirmed.ContainsKey(key) || _hdUpgrades.ContainsKey(key))
+        {
+            return;
+        }
+
+        var oldMaxDim = TryReadMaxDimension(cachedBytes);
+        var minAcceptable = Math.Min(requestedPixels, AntiThumbnailThresholdPixels);
+        if (oldMaxDim <= 0 || oldMaxDim >= minAcceptable)
+        {
+            return;
+        }
+
+        Lazy<Task>? created = null;
+        created = new Lazy<Task>(
+            () => Task.Run(async () =>
+            {
+                try
+                {
+                    await RunBackgroundHdUpgradeAsync(uri, key, cachePath, oldMaxDim).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _hdUpgrades.TryRemove(new KeyValuePair<string, Lazy<Task>>(key, created!));
+                }
+            }),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+
+        var active = _hdUpgrades.GetOrAdd(key, created);
+        _ = active.Value;
+    }
+
+    private async Task RunBackgroundHdUpgradeAsync(Uri uri, string key, string cachePath, int oldMaxDim)
+    {
+        await _downloads.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var candidates = AudiusArtwork.GetCandidates(uri);
+            byte[] fresh;
+            if (candidates.Count > 1)
+            {
+                fresh = await DownloadFromNodesAsync(candidates).ConfigureAwait(false);
+            }
+            else
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15), clock ?? TimeProvider.System);
+                fresh = await DownloadAsync(uri, timeout.Token, validateImage: true).ConfigureAwait(false);
+            }
+
+            var newMaxDim = TryReadMaxDimension(fresh);
+            if (newMaxDim > oldMaxDim)
+            {
+                await SaveAsync(cachePath, fresh).ConfigureAwait(false);
+                CoverBitmapCache.InvalidateMatchingUri(uri);
+            }
+            else if (newMaxDim > 0)
+            {
+                // Server returned HTTP 200 with the same or smaller dimensions; mark as best available.
+                MarkBestAvailable(key);
+            }
+        }
+        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            // Definitive 404/410 miss: do not repeatedly hammer a missing HD asset.
+            MarkBestAvailable(key);
+        }
+        catch (Exception)
+        {
+            // Transient timeout, network error, corrupt payload, 429, or 5xx: NEVER permanently suppress future retries.
+        }
+        finally
+        {
+            _downloads.Release();
+        }
+    }
+
+    private void MarkBestAvailable(string key)
+    {
+        if (_bestAvailableConfirmed.Count >= MaxConfirmedBestEntries)
+        {
+            _bestAvailableConfirmed.Clear();
+        }
+
+        _bestAvailableConfirmed[key] = 1;
+    }
+
+    private static int TryReadMaxDimension(byte[] data)
+    {
+        try
+        {
+            using var stream = new MemoryStream(data, writable: false);
+            using var codec = SKCodec.Create(stream);
+            if (codec is null)
+            {
+                return 0;
+            }
+
+            return Math.Max(codec.Info.Width, codec.Info.Height);
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     private async Task<byte[]> DownloadWithRetriesAsync(Uri uri)

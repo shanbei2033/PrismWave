@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PrismWave_WinUI.Infrastructure;
+using PrismWave_WinUI.Infrastructure.Lyrics;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 
@@ -14,16 +16,61 @@ public sealed class LyricsService : ILyricsService
     private const string LocalSource = "local";
     private const string OnlineSource = "online";
     private const string LrclibProvider = "lrclib";
+    private const string KugouProvider = "kugou";
+    private const string GdStudioProvider = "gdstudio";
+    private const int MaxResponseBytes = 1_048_576;
+    private const int MaxKugouDownloadBytes = 512 * 1024;
+    private const double DefaultTranslationToleranceSeconds = 1.35;
+    private const double NeteaseLrcBridgeWindowSeconds = 12.0;
+
     private static readonly Regex QqLyricContentPattern = new(
         @"<content[^>]*><!\[CDATA\[(?<content>[\s\S]*?)\]\]></content>",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex QqTransContentPattern = new(
+        @"<contentts[^>]*><!\[CDATA\[(?<content>[\s\S]*?)\]\]></contentts>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static readonly Regex HexLyricsPattern = new(
         @"^[0-9a-fA-F]+$",
         RegexOptions.Compiled);
+
+    private static readonly Regex JsonpPrefixPattern = new(
+        @"^[A-Za-z0-9_.$]{1,64}\(",
+        RegexOptions.Compiled);
+
+    private static readonly Regex LrcTimeTagStripPattern = new(
+        @"\[(?:\d{1,2}:\d{2}(?:[\.:]\d{1,3})?)\]",
+        RegexOptions.Compiled);
+
+    private static readonly Regex KugouHashPattern = new(
+        @"^[A-Fa-f0-9]{16,64}$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex KugouAccessKeyPattern = new(
+        @"^[A-Za-z0-9_-]{8,128}$",
+        RegexOptions.Compiled);
+
+    static LyricsService()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
     internal static TimeSpan DefaultRequestTimeout { get; } = TimeSpan.FromSeconds(12);
+
     private readonly ISettingsService _settingsService;
     private readonly HttpClient _httpClient;
     private readonly string _cacheDirectory;
+    private readonly AmllLyricsClient _amll;
+    private readonly ItunesCatalogService _itunes;
+    private readonly CommunityTtmlLyricsClient _communityTtml;
+    private readonly HostCooldownGuard _cooldown;
+    private readonly SemaphoreSlim _cacheWriter = new(1, 1);
+    private readonly object _gdStudioGate = new();
+    private DateTimeOffset _gdStudioLyricsDeferUntil;
+
+    internal TimeSpan SourceBudget { get; init; } = TimeSpan.FromSeconds(8);
+    internal TimeSpan TranslationBackfillGrace { get; init; } = TimeSpan.FromMilliseconds(1200);
 
     public LyricsService(ISettingsService settingsService)
         : this(
@@ -32,16 +79,92 @@ public sealed class LyricsService : ILyricsService
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PrismWave",
-                "lyrics_cache"))
+                "lyrics_cache"),
+            itunesCatalog: null,
+            communityTtml: null,
+            cooldown: null,
+            ttmlCacheDirectory: Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PrismWave",
+                "ttml_index_cache"))
+    {
+    }
+
+    public LyricsService(
+        ISettingsService settingsService,
+        ItunesCatalogService? itunesCatalog,
+        CommunityTtmlLyricsClient? communityTtml = null)
+        : this(
+            settingsService,
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }),
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PrismWave",
+                "lyrics_cache"),
+            itunesCatalog,
+            communityTtml,
+            cooldown: null,
+            ttmlCacheDirectory: Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PrismWave",
+                "ttml_index_cache"))
     {
     }
 
     public LyricsService(ISettingsService settingsService, HttpClient httpClient, string cacheDirectory)
+        : this(settingsService, httpClient, cacheDirectory, itunesCatalog: null, communityTtml: null, cooldown: null)
+    {
+    }
+
+    public LyricsService(
+        ISettingsService settingsService,
+        HttpClient httpClient,
+        string cacheDirectory,
+        ItunesCatalogService? itunesCatalog,
+        CommunityTtmlLyricsClient? communityTtml = null,
+        HostCooldownGuard? cooldown = null)
+        : this(
+            settingsService,
+            httpClient,
+            cacheDirectory,
+            itunesCatalog,
+            communityTtml,
+            cooldown,
+            ttmlCacheDirectory: Path.Combine(cacheDirectory, "ttml_index_cache"))
+    {
+    }
+
+    private LyricsService(
+        ISettingsService settingsService,
+        HttpClient httpClient,
+        string cacheDirectory,
+        ItunesCatalogService? itunesCatalog,
+        CommunityTtmlLyricsClient? communityTtml,
+        HostCooldownGuard? cooldown,
+        string ttmlCacheDirectory)
     {
         _settingsService = settingsService;
         _httpClient = httpClient;
-        _amll = new(httpClient, () => CanQuery);
         _cacheDirectory = cacheDirectory;
+        _cooldown = cooldown ?? new HostCooldownGuard();
+        _amll = new(httpClient, () => CanQuery);
+        _itunes = itunesCatalog ?? new ItunesCatalogService(httpClient, () => CanQuery, _cooldown);
+        _communityTtml = communityTtml ?? new CommunityTtmlLyricsClient(
+            httpClient,
+            () => CanQuery,
+            _itunes,
+            _cooldown,
+            ttmlCacheDirectory);
+    }
+
+    public Task PrewarmCommunityIndexesAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanQuery)
+        {
+            return Task.CompletedTask;
+        }
+
+        return _communityTtml.PrewarmIndexesAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<LyricLineModel>> LoadLyricsAsync(
@@ -53,9 +176,6 @@ public sealed class LyricsService : ILyricsService
     }
 
     private bool CanQuery => _settingsService.Current is { OnlineModeEnabled: true, ExperimentalFeaturesEnabled: true };
-    private readonly AmllLyricsClient _amll;
-    private readonly SemaphoreSlim _cacheWriter = new(1, 1);
-    internal TimeSpan SourceBudget { get; init; } = TimeSpan.FromSeconds(8);
 
     public async Task<LyricsDocumentModel> LoadLyricsDocumentAsync(
         TrackModel track, string? sourceOverride = null, bool forceOnline = false,
@@ -93,9 +213,33 @@ public sealed class LyricsService : ILyricsService
         return best;
     }
 
-    private static int Rank(LyricsDocumentModel doc) => doc.IsEmpty ? 0 : doc.HasTimedSegments ? 3 : doc.IsSynced ? 2 : 1;
-    private static LyricsDocumentModel Better(LyricsDocumentModel current, LyricsDocumentModel? next) =>
-        next != null && Rank(next) > Rank(current) ? next : current;
+    // 0: empty
+    // 1: plain text
+    // 2: short line-synced (< 6 lines)
+    // 3: non-rich word-synced (beats short 1-line LRC, loses to complete >= 6-line LRC)
+    // 4: complete line-synced (>= 6 lines)
+    // 5: rich word-synced (LyricsTextMatcher.IsRichWordHit)
+    private static int Rank(LyricsDocumentModel doc)
+    {
+        if (doc.IsEmpty) return 0;
+        if (LyricsTextMatcher.IsRichWordHit(doc)) return 5;
+        if (doc.IsSynced && !doc.HasTimedSegments && doc.Lines.Count >= 6) return 4;
+        if (doc.HasTimedSegments) return 3;
+        if (doc.IsSynced) return 2;
+        return 1;
+    }
+
+    private static bool HasAnyTranslation(LyricsDocumentModel doc) => doc.Lines.Any(line => line.HasTranslation);
+
+    private static LyricsDocumentModel Better(LyricsDocumentModel current, LyricsDocumentModel? next)
+    {
+        if (next is null || next.IsEmpty) return current;
+        var nextRank = Rank(next);
+        var currentRank = Rank(current);
+        if (nextRank > currentRank) return next;
+        if (nextRank == currentRank && HasAnyTranslation(next) && !HasAnyTranslation(current)) return next;
+        return current;
+    }
 
     // A source timeout is a partial result, never a negative cache entry. WaitAsync also
     // bounds handlers that ignore cancellation; only the caller can commit a winner.
@@ -141,16 +285,35 @@ public sealed class LyricsService : ILyricsService
         if (!CanQuery) return [];
         var text = string.IsNullOrWhiteSpace(query) ? BuildDefaultQuery(track) : query.Trim();
         if (text.Length == 0 || text.Contains("://") || Path.IsPathRooted(text)) return [];
+
+        var settings = _settingsService.Current;
         using var lookup = new Lookup(SourceBudget, cancellationToken);
         lookup.Start();
-        var groups = await Task.WhenAll(
-            lookup.Run("lrclib", async ct => await RequestSearchAsync(text, ct)),
-            lookup.Run("qq", async ct => await SearchQqLyricsAsync(track, text, ct)),
-            lookup.Run("netease", async ct => await SearchNeteaseLyricsAsync(track, text, ct)),
-            lookup.Run("AMLL", async ct => await _amll.SearchManualAsync(text, ct)));
+
+        var lrclibTask = settings.LrcLibLyricsEnabled
+            ? lookup.Run("lrclib", async ct => await RequestSearchAsync(text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+        var qqTask = settings.QqLyricsEnabled
+            ? lookup.Run("qq", async ct => await SearchQqLyricsAsync(track, text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+        var neteaseTask = settings.NetEaseLyricsEnabled
+            ? lookup.Run("netease", async ct => await SearchNeteaseLyricsAsync(track, text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+        var kugouTask = settings.KugouLyricsEnabled
+            ? lookup.Run("kugou", async ct => await SearchKugouLyricsAsync(track, text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+        var gdStudioTask = settings.GdStudioLyricsEnabled && !IsGdStudioLyricsThrottled()
+            ? lookup.Run("gdstudio", async ct => await SearchGdStudioLyricsAsync(track, text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+        var amllTask = settings.AmllLyricsEnabled
+            ? lookup.Run("AMLL", async ct => await _amll.SearchManualAsync(text, ct))
+            : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
+
+        var groups = await Task.WhenAll(lrclibTask, qqTask, neteaseTask, kugouTask, gdStudioTask, amllTask);
         cancellationToken.ThrowIfCancellationRequested();
-        var amll = groups[3] ?? [];
-        var others = ScoreResults(groups.Take(3).SelectMany(g => g ?? []), track, text).Take(20 - amll.Count);
+
+        var amll = groups[5] ?? [];
+        var others = ScoreResults(groups.Take(5).SelectMany(g => g ?? []), track, text).Take(Math.Max(0, 20 - amll.Count));
         var results = ScoreResults(others.Concat(amll), track, text).ToList();
         if (results.Count == 0 && lookup.Incomplete) throw new HttpRequestException("歌词源暂不可用，请稍后重试");
         return results;
@@ -178,12 +341,63 @@ public sealed class LyricsService : ILyricsService
         return document;
     }
 
+    private static LyricsDocumentModel? SelectBestParsedResult(
+        TrackModel track,
+        IEnumerable<LyricsSearchResultModel> candidates)
+    {
+        var best = LyricsDocumentModel.Empty(OnlineSource);
+        foreach (var candidate in candidates)
+        {
+            best = Better(best, ParseResult(track, candidate));
+        }
+
+        return best.IsEmpty ? null : best;
+    }
+
     private static LyricsDocumentModel? ParseResult(TrackModel track, LyricsSearchResultModel? result)
     {
         if (result == null) return null;
         var raw = string.IsNullOrWhiteSpace(result.SyncedLyrics) ? result.PlainLyrics : result.SyncedLyrics;
-        return string.IsNullOrWhiteSpace(raw) ? null : LyricsParser.Parse(raw,
-            track.DurationSeconds > 0 ? track.DurationSeconds : result.DurationSeconds, OnlineSource, result.Provider);
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        LyricsDocumentModel doc;
+        if (raw.TrimStart().StartsWith('<') && raw.Contains("http://www.w3.org/ns/ttml", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                doc = AmllTtmlParser.Parse(raw, result.Provider);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+        else
+        {
+            doc = LyricsParser.Parse(
+                raw,
+                track.DurationSeconds > 0 ? track.DurationSeconds : result.DurationSeconds,
+                OnlineSource,
+                result.Provider);
+        }
+
+        if (doc.IsEmpty) return null;
+
+        if (!string.IsNullOrWhiteSpace(result.TranslationLyrics))
+        {
+            var transDoc = LyricsParser.Parse(
+                result.TranslationLyrics,
+                track.DurationSeconds > 0 ? track.DurationSeconds : result.DurationSeconds,
+                OnlineSource,
+                result.Provider);
+            if (!transDoc.IsEmpty)
+            {
+                var merged = AttachTranslationsByTimestamp(doc.Lines, transDoc.Lines, DefaultTranslationToleranceSeconds);
+                doc = doc with { Lines = merged };
+            }
+        }
+
+        return doc;
     }
 
     public async Task<LyricsDocumentModel?> TryLoadWordSyncedLyricsDocumentAsync(
@@ -201,52 +415,396 @@ public sealed class LyricsService : ILyricsService
         return doc;
     }
 
+    private sealed record PendingSource(string Provider, bool IsTranslator, Task<LyricsDocumentModel?> Task);
+
     private async Task<LyricsDocumentModel> ResolveAsync(TrackModel track, LyricsDocumentModel best, CancellationToken token)
     {
+        var settings = _settingsService.Current;
         using var lookup = new Lookup(SourceBudget, token);
         lookup.Start();
+
         var direct = GetNeteaseCandidate(track);
+        var qqMid = AmllLyricsClient.ExtractQqMid(track);
         track = track with { Title = AmllLyricsClient.Title(track) };
         var query = string.Join(" ", new[] { track.Title, track.Artist }.Where(v => !string.IsNullOrWhiteSpace(v)));
-        var pending = new List<Task<LyricsDocumentModel?>>();
-        var netease = lookup.Run("netease", async ct =>
+        var pending = new List<PendingSource>();
+        var confirmedInstrumental = false;
+
+        if (settings.NetEaseLyricsEnabled)
         {
-            if (direct != null) return ParseResult(track, await FetchNeteaseLyricsAsync(direct, ct));
-            var results = await SearchNeteaseLyricsAsync(track, query, ct, exactOnly: true);
-            return ParseResult(track, ScoreResults(results, track, query).FirstOrDefault());
-        });
-        if (netease.IsCompletedSuccessfully && netease.Result?.HasTimedSegments == true) return netease.Result;
-        pending.Add(netease);
-        var entryId = best.Provider == "AMLL" ? best.EntryId : null;
-        pending.Add(lookup.Run("AMLL", ct => _amll.FindAsync(track, direct?.Id, entryId, ct)));
-        pending.Add(lookup.Run("qq", async ct =>
-        {
-            var results = await SearchQqLyricsAsync(track, query, ct, exactOnly: true);
-            return ParseResult(track, results.FirstOrDefault());
-        }));
-        if (!pending.Any(t => t.IsCompletedSuccessfully && t.Result?.HasTimedSegments == true))
-        {
-            bool Matches(LyricsSearchResultModel r) => IsExactIdentity(track.Title, r.TrackName)
-                && IsMatchingArtist(track.Artist, r.ArtistName)
-                && (r.DurationSeconds <= 0 || track.DurationSeconds <= 0 || Math.Abs(r.DurationSeconds - track.DurationSeconds) <= 10);
-            pending.Add(lookup.Run("lrclib", async ct =>
+            var neteaseTask = lookup.Run("netease", async ct =>
             {
-                var r = await RequestExactAsync(track, ct);
-                return r != null && Matches(r) ? ParseResult(track, r) : null;
-            }));
-            pending.Add(lookup.Run("lrclib", async ct => ParseResult(track,
-                ScoreResults((await RequestSearchAsync(query, ct)).Where(Matches), track, query).FirstOrDefault())));
+                if (direct != null)
+                {
+                    var outcome = await FetchNeteaseLyricsOutcomeAsync(direct, ct);
+                    if (outcome.IsInstrumental) Volatile.Write(ref confirmedInstrumental, true);
+                    return ParseResult(track, outcome.Result);
+                }
+
+                var results = await SearchNeteaseLyricsAsync(track, query, ct, exactOnly: true);
+                return SelectBestParsedResult(track, ScoreResults(results, track, query));
+            });
+            if (neteaseTask.IsCompletedSuccessfully
+                && neteaseTask.Result is { HasTimedSegments: true } directHit
+                && !NeedsChineseTranslationBackfill(directHit.Lines))
+            {
+                return directHit;
+            }
+
+            pending.Add(new PendingSource("netease", IsTranslator: true, neteaseTask));
         }
+
+        if (settings.AmllLyricsEnabled)
+        {
+            var entryId = best.Provider == "AMLL" ? best.EntryId : null;
+            pending.Add(new PendingSource(
+                "AMLL",
+                IsTranslator: false,
+                lookup.Run("AMLL", ct => _amll.FindAsync(track, direct?.Id, entryId, ct, _itunes))));
+            pending.Add(new PendingSource(
+                "AMLL-static",
+                IsTranslator: false,
+                lookup.Run("AMLL-static", ct => _communityTtml.FindAmllStaticAsync(track, direct?.Id, qqMid, null, ct))));
+        }
+
+        if (settings.LunaBeatLyricsEnabled)
+        {
+            pending.Add(new PendingSource(
+                "LunaBeat",
+                IsTranslator: false,
+                lookup.Run("LunaBeat", ct => _communityTtml.FindLunaBeatAsync(track, null, ct))));
+        }
+
+        if (settings.ZennmnLyricsEnabled)
+        {
+            pending.Add(new PendingSource(
+                "Zennmn",
+                IsTranslator: false,
+                lookup.Run("Zennmn", ct => _communityTtml.FindZennmnAsync(track, null, ct))));
+        }
+
+        if (settings.QqLyricsEnabled)
+        {
+            pending.Add(new PendingSource(
+                "qq",
+                IsTranslator: true,
+                lookup.Run("qq", async ct =>
+                {
+                    var results = await SearchQqLyricsAsync(track, query, ct, exactOnly: true);
+                    return SelectBestParsedResult(track, results);
+                })));
+        }
+
+        var hasImmediateWordHit = pending.Any(p => p.Task.IsCompletedSuccessfully && p.Task.Result?.HasTimedSegments == true);
+        if (!hasImmediateWordHit)
+        {
+            if (settings.KugouLyricsEnabled)
+            {
+                pending.Add(new PendingSource(
+                    "kugou",
+                    IsTranslator: false,
+                    lookup.Run("kugou", async ct =>
+                    {
+                        var results = await SearchKugouLyricsAsync(track, query, ct, exactOnly: true);
+                        return SelectBestParsedResult(track, results);
+                    })));
+            }
+
+            if (settings.LrcLibLyricsEnabled)
+            {
+                bool MatchesLrclib(LyricsSearchResultModel r) =>
+                    IsExactOrCoreMatch(track.Title, track.Album, r.TrackName, track.Artist, r.ArtistName)
+                    && (r.DurationSeconds <= 0 || track.DurationSeconds <= 0 || Math.Abs(r.DurationSeconds - track.DurationSeconds) <= 10);
+
+                pending.Add(new PendingSource(
+                    "lrclib",
+                    IsTranslator: false,
+                    lookup.Run("lrclib", async ct =>
+                    {
+                        var r = await RequestExactAsync(track, ct);
+                        return r != null && MatchesLrclib(r) ? ParseResult(track, r) : null;
+                    })));
+                pending.Add(new PendingSource(
+                    "lrclib",
+                    IsTranslator: false,
+                    lookup.Run("lrclib", async ct => SelectBestParsedResult(track,
+                        ScoreResults((await RequestSearchAsync(query, ct)).Where(MatchesLrclib), track, query)))));
+            }
+        }
+
+        IReadOnlyList<LyricLineModel>? bestChineseTranslations = null;
+
+        void CaptureTranslations(LyricsDocumentModel? doc)
+        {
+            if (doc is null || doc.IsEmpty) return;
+            var extracted = ExtractChineseTranslationLines(doc.Lines);
+            if (extracted.Count > 0 && (bestChineseTranslations is null || extracted.Count > bestChineseTranslations.Count))
+            {
+                bestChineseTranslations = extracted;
+            }
+        }
+
         while (pending.Count > 0)
         {
-            var task = await Task.WhenAny(pending);
-            pending.Remove(task);
+            var finishedTask = await Task.WhenAny(pending.Select(p => p.Task));
+            var finishedIndex = pending.FindIndex(p => ReferenceEquals(p.Task, finishedTask));
+            if (finishedIndex >= 0) pending.RemoveAt(finishedIndex);
+
             token.ThrowIfCancellationRequested();
-            var doc = await task;
+            var doc = await finishedTask;
+            CaptureTranslations(doc);
             best = Better(best, doc);
-            if (best.HasTimedSegments) break;
+
+            if (LyricsTextMatcher.IsRichWordHit(best))
+            {
+                break;
+            }
         }
+
+        // O(L+T) Monotonic Chinese Translation Backfill (±1.35s) with bounded <= 1.2s grace for in-flight NetEase/QQ tasks.
+        if (best.HasTimedSegments && NeedsChineseTranslationBackfill(best.Lines))
+        {
+            if (bestChineseTranslations is { Count: > 0 })
+            {
+                best = best with
+                {
+                    Lines = AttachTranslationsByTimestamp(best.Lines, bestChineseTranslations, DefaultTranslationToleranceSeconds)
+                };
+            }
+
+            if (NeedsChineseTranslationBackfill(best.Lines))
+            {
+                var remainingTranslators = pending.Where(p => p.IsTranslator).Select(p => p.Task).ToList();
+                if (remainingTranslators.Count > 0 && TranslationBackfillGrace > TimeSpan.Zero)
+                {
+                    using var graceCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var graceTimer = Task.Delay(TranslationBackfillGrace, graceCts.Token);
+
+                    while (remainingTranslators.Count > 0)
+                    {
+                        var waitList = new List<Task>(remainingTranslators.Count + 1);
+                        waitList.AddRange(remainingTranslators);
+                        waitList.Add(graceTimer);
+
+                        var done = await Task.WhenAny(waitList);
+                        token.ThrowIfCancellationRequested();
+                        if (ReferenceEquals(done, graceTimer))
+                        {
+                            break;
+                        }
+
+                        var translatorTask = (Task<LyricsDocumentModel?>)done;
+                        remainingTranslators.Remove(translatorTask);
+                        var extraDoc = await translatorTask;
+                        CaptureTranslations(extraDoc);
+                        if (bestChineseTranslations is { Count: > 0 })
+                        {
+                            var merged = AttachTranslationsByTimestamp(
+                                best.Lines,
+                                bestChineseTranslations,
+                                DefaultTranslationToleranceSeconds);
+                            if (merged.Any(l => l.HasTranslation))
+                            {
+                                best = best with { Lines = merged };
+                                break;
+                            }
+                        }
+                    }
+
+                    await graceCts.CancelAsync();
+                }
+            }
+        }
+
+        // GDStudio is demoted strictly to fallback-only when primary sources returned no synced lyrics and track is not instrumental.
+        if ((!best.IsSynced || best.IsEmpty)
+            && !Volatile.Read(ref confirmedInstrumental)
+            && settings.GdStudioLyricsEnabled
+            && !IsGdStudioLyricsThrottled()
+            && !string.IsNullOrWhiteSpace(query))
+        {
+            var gdDoc = await lookup.Run("gdstudio", async ct =>
+            {
+                var results = await SearchGdStudioLyricsAsync(track, query, ct, exactOnly: true);
+                return SelectBestParsedResult(track, results);
+            });
+            best = Better(best, gdDoc);
+        }
+
         return best with { WordLookupAttempted = true, LookupIncomplete = lookup.Incomplete };
+    }
+
+    internal static bool NeedsChineseTranslationBackfill(IReadOnlyList<LyricLineModel> lines)
+    {
+        if (lines.Count == 0 || lines.Any(line => line.HasTranslation))
+        {
+            return false;
+        }
+
+        var hanCount = 0;
+        var letterCount = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var text = lines[i].Text;
+            for (var j = 0; j < text.Length; j++)
+            {
+                var ch = text[j];
+                if (IsHanChar(ch))
+                {
+                    hanCount++;
+                    letterCount++;
+                }
+                else if (char.IsLetter(ch))
+                {
+                    letterCount++;
+                }
+            }
+        }
+
+        var foreignChars = letterCount - hanCount;
+        if (foreignChars < 24 || letterCount == 0)
+        {
+            return false;
+        }
+
+        return (double)hanCount / letterCount < 0.25;
+    }
+
+    /// <summary>
+    /// O(L + T) monotonic two-pointer alignment attaching translation lines onto sorted primary lyric lines
+    /// within ±<paramref name="toleranceSeconds"/> (default ±1.35s). Never overwrites existing translations.
+    /// </summary>
+    internal static IReadOnlyList<LyricLineModel> AttachTranslationsByTimestamp(
+        IReadOnlyList<LyricLineModel> lines,
+        IReadOnlyList<LyricLineModel> translations,
+        double toleranceSeconds = DefaultTranslationToleranceSeconds)
+    {
+        if (lines.Count == 0 || translations.Count == 0)
+        {
+            return lines;
+        }
+
+        var validTrans = new List<(double TimeSeconds, string Text)>(translations.Count);
+        for (var i = 0; i < translations.Count; i++)
+        {
+            var row = translations[i];
+            var cleaned = row.Text.Trim();
+            if (cleaned.Length == 0 || IsQqTranslationNoise(cleaned))
+            {
+                continue;
+            }
+
+            validTrans.Add((row.TimeSeconds, cleaned));
+        }
+
+        if (validTrans.Count == 0)
+        {
+            return lines;
+        }
+
+        validTrans.Sort((left, right) => left.TimeSeconds.CompareTo(right.TimeSeconds));
+
+        var cursor = 0;
+        var minCursor = 0;
+        var count = validTrans.Count;
+        var merged = new List<LyricLineModel>(lines.Count);
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (line.HasTranslation || minCursor >= count)
+            {
+                merged.Add(line);
+                continue;
+            }
+
+            if (cursor < minCursor)
+            {
+                cursor = minCursor;
+            }
+
+            while (cursor + 1 < count && validTrans[cursor + 1].TimeSeconds <= line.TimeSeconds)
+            {
+                cursor++;
+            }
+
+            var bestIdx = -1;
+            var bestDelta = double.MaxValue;
+            var maxCandidate = Math.Min(cursor + 1, count - 1);
+            for (var c = Math.Max(cursor, minCursor); c <= maxCandidate; c++)
+            {
+                var delta = Math.Abs(validTrans[c].TimeSeconds - line.TimeSeconds);
+                if (delta > toleranceSeconds)
+                {
+                    continue;
+                }
+
+                // Lookahead: do not steal a translation that clearly aligns closer to the next untranslated line.
+                if (i + 1 < lines.Count
+                    && !lines[i + 1].HasTranslation
+                    && Math.Abs(validTrans[c].TimeSeconds - lines[i + 1].TimeSeconds) < delta)
+                {
+                    continue;
+                }
+
+                if (delta < bestDelta)
+                {
+                    bestDelta = delta;
+                    bestIdx = c;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                var transText = validTrans[bestIdx].Text;
+                if (!string.Equals(transText, line.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    merged.Add(line with { Translation = transText });
+                    minCursor = bestIdx + 1;
+                    continue;
+                }
+            }
+
+            merged.Add(line);
+        }
+
+        return merged;
+    }
+
+    private static IReadOnlyList<LyricLineModel> ExtractChineseTranslationLines(IReadOnlyList<LyricLineModel> lines)
+    {
+        var extracted = new List<LyricLineModel>();
+        var containsHan = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var trans = line.Translation?.Trim();
+            if (string.IsNullOrEmpty(trans) || IsQqTranslationNoise(trans))
+            {
+                continue;
+            }
+
+            if (!containsHan && ContainsHan(trans))
+            {
+                containsHan = true;
+            }
+
+            extracted.Add(new LyricLineModel(line.TimeSeconds, line.TimeLabel, trans));
+        }
+
+        return containsHan ? extracted : Array.Empty<LyricLineModel>();
+    }
+
+    private static bool IsHanChar(char ch) => ch is >= '\u4E00' and <= '\u9FFF';
+
+    private static bool ContainsHan(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (IsHanChar(text[i])) return true;
+        }
+
+        return false;
     }
 
     internal static bool IsExactIdentity(string expected, string actual)
@@ -270,10 +828,135 @@ public sealed class LyricsService : ILyricsService
             && expectedArtists.SetEquals(actualArtists);
     }
 
+    private static bool IsExactOrCoreMatch(
+        string trackTitle,
+        string trackAlbum,
+        string candidateTitle,
+        string trackArtist,
+        string candidateArtist,
+        string candidateAlbum = "")
+    {
+        var exactTitle = IsExactIdentity(trackTitle, candidateTitle);
+        if (!exactTitle)
+        {
+            if (string.IsNullOrWhiteSpace(trackArtist))
+            {
+                return false;
+            }
+
+            var targetCore = LyricsTextMatcher.NormalizeKey(trackTitle);
+            var candCore = LyricsTextMatcher.NormalizeKey(candidateTitle);
+            if (targetCore.Length == 0 || targetCore != candCore)
+            {
+                return false;
+            }
+        }
+
+        if (!LyricsTextMatcher.ExtractVersionTags(trackTitle).SetEquals(LyricsTextMatcher.ExtractVersionTags(candidateTitle))
+            || LyricsTextMatcher.HasMismatchedEditionTag(trackTitle, trackAlbum, $"{candidateTitle} {candidateAlbum}"))
+        {
+            return false;
+        }
+
+        if (!LyricsTextMatcher.IsCoverOrTributeNoise(trackTitle, trackAlbum)
+            && LyricsTextMatcher.IsCoverOrTributeNoise(candidateTitle, candidateAlbum, candidateArtist))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(trackArtist))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(candidateArtist)
+            && IsCompatibleArtistEntity(trackArtist, candidateArtist);
+    }
+
+    internal static bool IsCompatibleArtistEntity(string expected, string actual)
+    {
+        if (IsMatchingArtist(expected, actual))
+        {
+            return true;
+        }
+
+        var expectedAliases = ExpandArtistEntityAliases(expected);
+        var actualAliases = ExpandArtistEntityAliases(actual);
+        return expectedAliases.Count > 0
+            && actualAliases.Count > 0
+            && expectedAliases.Overlaps(actualAliases);
+    }
+
+    private static HashSet<string> ExpandArtistEntityAliases(string value)
+    {
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return aliases;
+        }
+
+        var simplified = ChineseScriptNormalizer.NormalizeNfkcSimplified(value);
+        var normalized = Regex.Replace(
+            simplified,
+            @"\b(?:feat(?:uring)?|ft|with)\.?\b",
+            "&",
+            RegexOptions.IgnoreCase);
+        foreach (var rawPart in normalized.Split(new[] { '&', '/', '\\', ',', '，', '、', ';', '；', '·', '~', '～' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var part = rawPart.Trim();
+            if (part.Length == 0) continue;
+
+            var full = NormalizeSearchText(part);
+            if (full.Length > 0) aliases.Add(full);
+
+            var stripped = Regex.Replace(part, @"\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|【[^【】]*】", " ").Trim();
+            if (stripped.Length > 0 && !string.Equals(stripped, part, StringComparison.Ordinal))
+            {
+                var normStripped = NormalizeSearchText(stripped);
+                if (normStripped.Length > 0) aliases.Add(normStripped);
+
+                foreach (Match bracket in Regex.Matches(part, @"\(([^()]+)\)|\[([^\[\]]+)\]|（([^（）]+)）|【([^【】]+)】"))
+                {
+                    var inner = bracket.Groups[1].Success ? bracket.Groups[1].Value
+                        : bracket.Groups[2].Success ? bracket.Groups[2].Value
+                        : bracket.Groups[3].Success ? bracket.Groups[3].Value
+                        : bracket.Groups[4].Value;
+                    var normInner = NormalizeSearchText(inner);
+                    if (normInner.Length > 0) aliases.Add(normInner);
+                }
+            }
+
+            if (ChineseScriptNormalizer.ContainsCjk(part))
+            {
+                var cjk = new StringBuilder();
+                var latin = new StringBuilder();
+                foreach (var ch in part)
+                {
+                    if (ch is (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or (>= '\u4E00' and <= '\u9FFF') or (>= '\uAC00' and <= '\uD7AF'))
+                    {
+                        cjk.Append(ch);
+                    }
+                    else if (char.IsAsciiLetterOrDigit(ch))
+                    {
+                        latin.Append(char.ToLowerInvariant(ch));
+                    }
+                }
+
+                if (cjk.Length >= 2 && latin.Length >= 2)
+                {
+                    aliases.Add(cjk.ToString());
+                    aliases.Add(latin.ToString());
+                }
+            }
+        }
+
+        return aliases;
+    }
+
     private static HashSet<string> SplitArtists(string value)
     {
         var normalized = Regex.Replace(
-            value,
+            ChineseScriptNormalizer.NormalizeNfkcSimplified(value),
             @"\b(?:feat(?:uring)?|ft)\.?\b",
             "&",
             RegexOptions.IgnoreCase);
@@ -405,7 +1088,9 @@ public sealed class LyricsService : ILyricsService
             },
             cancellationToken);
         if (search is null
+            || search.RootElement.ValueKind != JsonValueKind.Object
             || !search.RootElement.TryGetProperty("result", out var result)
+            || result.ValueKind != JsonValueKind.Object
             || !result.TryGetProperty("songs", out var songs)
             || songs.ValueKind != JsonValueKind.Array)
         {
@@ -413,11 +1098,12 @@ public sealed class LyricsService : ILyricsService
         }
 
         var candidates = songs.EnumerateArray()
+            .Take(30)
             .Select(ReadNeteaseCandidate)
             .Where(candidate => candidate is not null)
             .Cast<NeteaseSongCandidate>()
-            .Where(candidate => !exactOnly || (IsExactIdentity(track.Title, candidate.Title)
-                && IsMatchingArtist(track.Artist, candidate.Artist)
+            .Where(candidate => !exactOnly || (
+                IsExactOrCoreMatch(track.Title, track.Album, candidate.Title, track.Artist, candidate.Artist, candidate.Album)
                 && (track.DurationSeconds <= 0 || candidate.DurationSeconds <= 0
                     || Math.Abs(track.DurationSeconds - candidate.DurationSeconds) <= 10)))
             .OrderByDescending(candidate =>
@@ -449,13 +1135,17 @@ public sealed class LyricsService : ILyricsService
             try
             {
                 if (await completed is not { } result) continue;
-                if (automatic && result.LyricsKind == LyricsSyncKind.WordSynced
-                    && LyricsParser.Parse(result.SyncedLyrics ?? "").HasTimedSegments)
+                if (automatic && result.LyricsKind == LyricsSyncKind.WordSynced)
                 {
-                    race.Cancel();
-                    foreach (var other in pending) _ = ObserveAsync(other);
-                    return [result];
+                    var doc = LyricsParser.Parse(result.SyncedLyrics ?? "");
+                    if (LyricsTextMatcher.IsRichWordHit(doc))
+                    {
+                        race.Cancel();
+                        foreach (var other in pending) _ = ObserveAsync(other);
+                        return [result];
+                    }
                 }
+
                 results.Add(result);
             }
             catch (Exception ex) { failure = ex; }
@@ -465,54 +1155,318 @@ public sealed class LyricsService : ILyricsService
         return results;
     }
 
+    private readonly record struct NeteaseFetchOutcome(LyricsSearchResultModel? Result, bool IsInstrumental);
+
     private async Task<LyricsSearchResultModel?> FetchNeteaseLyricsAsync(
         NeteaseSongCandidate candidate,
         CancellationToken cancellationToken)
     {
-        using var document = await RequestJsonAsync(
-            "music.163.com",
-            "/api/song/lyric/v1",
-            new Dictionary<string, string>
+        var outcome = await FetchNeteaseLyricsOutcomeAsync(candidate, cancellationToken);
+        return outcome.Result;
+    }
+
+    private async Task<NeteaseFetchOutcome> FetchNeteaseLyricsOutcomeAsync(
+        NeteaseSongCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        Exception? v1Error = null;
+        try
+        {
+            using var document = await RequestJsonAsync(
+                "music.163.com",
+                "/api/song/lyric/v1",
+                new Dictionary<string, string>
+                {
+                    ["id"] = candidate.Id,
+                    ["cp"] = "false",
+                    ["tv"] = "-1",
+                    ["lv"] = "-1",
+                    ["rv"] = "-1",
+                    ["kv"] = "-1",
+                    ["yv"] = "-1",
+                    ["ytv"] = "-1",
+                    ["yrv"] = "-1"
+                },
+                cancellationToken);
+            if (document is not null && document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                ["id"] = candidate.Id,
-                ["cp"] = "false",
-                ["tv"] = "-1",
-                ["lv"] = "-1",
-                ["rv"] = "-1",
-                ["kv"] = "-1",
-                ["yv"] = "-1",
-                ["ytv"] = "-1",
-                ["yrv"] = "-1"
-            },
-            cancellationToken);
-        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+                var v1Outcome = ParseNeteaseLyricDocument(document.RootElement, candidate);
+                if (v1Outcome.Result is not null || v1Outcome.IsInstrumental)
+                {
+                    return v1Outcome;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException or InvalidDataException)
+        {
+            v1Error = ex;
+        }
+
+        // Fallback to classic /api/song/lyric?os=pc when /v1 returns empty or errors.
+        try
+        {
+            using var fallbackDoc = await RequestJsonAsync(
+                "music.163.com",
+                "/api/song/lyric",
+                new Dictionary<string, string>
+                {
+                    ["os"] = "pc",
+                    ["id"] = candidate.Id,
+                    ["lv"] = "-1",
+                    ["kv"] = "-1",
+                    ["tv"] = "-1",
+                    ["yv"] = "-1",
+                    ["rv"] = "-1"
+                },
+                cancellationToken);
+            if (fallbackDoc is not null && fallbackDoc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var fallbackOutcome = ParseNeteaseLyricDocument(fallbackDoc.RootElement, candidate);
+                if (fallbackOutcome.Result is not null || fallbackOutcome.IsInstrumental)
+                {
+                    return fallbackOutcome;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException or InvalidDataException)
+        {
+            v1Error ??= ex;
+        }
+
+        if (v1Error is not null)
+        {
+            throw v1Error;
+        }
+
+        return default;
+    }
+
+    private static NeteaseFetchOutcome ParseNeteaseLyricDocument(JsonElement root, NeteaseSongCandidate candidate)
+    {
+        string? ReadLyric(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Object
+            ? ReadString(value, "lyric")
+            : null;
+
+        var rawYrc = StripNeteaseJsonCreditLines(ReadLyric("yrc"));
+        var rawLrc = StripNeteaseJsonCreditLines(ReadLyric("lrc"));
+        var rawYtlrc = StripNeteaseJsonCreditLines(ReadLyric("ytlrc"));
+        var rawTlyric = StripNeteaseJsonCreditLines(ReadLyric("tlyric"));
+
+        if (!string.IsNullOrWhiteSpace(rawYrc))
+        {
+            var parsedYrc = LyricsParser.Parse(rawYrc, candidate.DurationSeconds, OnlineSource, "netease-yrc");
+            if (!parsedYrc.IsEmpty && parsedYrc.HasTimedSegments)
+            {
+                if (IsInstrumentalLyrics(parsedYrc.Lines))
+                {
+                    return new NeteaseFetchOutcome(null, IsInstrumental: true);
+                }
+
+                string? translationLyrics = null;
+                if (!string.IsNullOrWhiteSpace(rawYtlrc))
+                {
+                    translationLyrics = rawYtlrc;
+                }
+                else if (!string.IsNullOrWhiteSpace(rawTlyric))
+                {
+                    var lrcDoc = string.IsNullOrWhiteSpace(rawLrc)
+                        ? LyricsDocumentModel.Empty(OnlineSource)
+                        : LyricsParser.Parse(rawLrc, candidate.DurationSeconds, OnlineSource, "netease");
+                    var tlyricDoc = LyricsParser.Parse(rawTlyric, candidate.DurationSeconds, OnlineSource, "netease");
+                    translationLyrics = BridgeNeteaseYrcTranslations(parsedYrc.Lines, lrcDoc.Lines, tlyricDoc.Lines);
+                }
+
+                return new NeteaseFetchOutcome(
+                    new LyricsSearchResultModel(
+                        candidate.Id,
+                        candidate.Title,
+                        candidate.Artist,
+                        candidate.Album,
+                        candidate.DurationSeconds,
+                        rawYrc,
+                        null,
+                        "netease-yrc")
+                    {
+                        TranslationLyrics = translationLyrics
+                    },
+                    IsInstrumental: false);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawLrc))
+        {
+            var parsedLrc = LyricsParser.Parse(rawLrc, candidate.DurationSeconds, OnlineSource, "netease");
+            if (!parsedLrc.IsEmpty)
+            {
+                if (IsInstrumentalLyrics(parsedLrc.Lines))
+                {
+                    return new NeteaseFetchOutcome(null, IsInstrumental: true);
+                }
+
+                var translationLyrics = !string.IsNullOrWhiteSpace(rawTlyric)
+                    ? rawTlyric
+                    : !string.IsNullOrWhiteSpace(rawYtlrc) ? rawYtlrc : null;
+
+                return new NeteaseFetchOutcome(
+                    new LyricsSearchResultModel(
+                        candidate.Id,
+                        candidate.Title,
+                        candidate.Artist,
+                        candidate.Album,
+                        candidate.DurationSeconds,
+                        parsedLrc.IsSynced ? rawLrc : null,
+                        parsedLrc.IsSynced ? null : rawLrc,
+                        "netease")
+                    {
+                        TranslationLyrics = translationLyrics
+                    },
+                    IsInstrumental: false);
+            }
+        }
+
+        if (ReadBool(root, "nolyric"))
+        {
+            return new NeteaseFetchOutcome(null, IsInstrumental: true);
+        }
+
+        return default;
+    }
+
+    internal static string StripNeteaseJsonCreditLines(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var normalized = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var builder = new StringBuilder(normalized.Length);
+        var first = true;
+        foreach (var line in normalized.Split('\n'))
+        {
+            if (line.TrimStart().StartsWith('{'))
+            {
+                continue;
+            }
+
+            if (!first)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(line);
+            first = false;
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    internal static bool IsInstrumentalLyrics(IReadOnlyList<LyricLineModel> lines)
+    {
+        var nonEmpty = lines
+            .Select(line => line.Text.Trim())
+            .Where(text => text.Length > 0)
+            .ToList();
+        if (nonEmpty.Count == 0 || nonEmpty.Count > 3)
+        {
+            return false;
+        }
+
+        return nonEmpty.All(text =>
+            text.Contains("纯音乐", StringComparison.Ordinal)
+            || text.Contains("请欣赏", StringComparison.Ordinal)
+            || text.Equals("Instrumental", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("pure music", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Bridges NetEase `tlyric` onto `yrc` lines via `lrc` normalized text matching within ±12s,
+    /// followed by O(L+T) monotonic ±1.35s timestamp alignment for any remaining lines.
+    /// Returns synthesized LRC-formatted translation text anchored on YRC line timestamps.
+    /// </summary>
+    internal static string? BridgeNeteaseYrcTranslations(
+        IReadOnlyList<LyricLineModel> yrcLines,
+        IReadOnlyList<LyricLineModel> lrcLines,
+        IReadOnlyList<LyricLineModel> tlyricLines)
+    {
+        if (yrcLines.Count == 0 || tlyricLines.Count == 0)
         {
             return null;
         }
 
-        var root = document.RootElement;
-        string? ReadLyric(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Object
-            ? ReadString(value, "lyric") : null;
-        var lyric = ReadLyric("yrc");
-        var parsed = LyricsParser.Parse(lyric ?? "", candidate.DurationSeconds, OnlineSource, "netease-yrc");
-        var provider = "netease-yrc";
-        if (parsed.IsEmpty || !parsed.HasTimedSegments)
+        var bridged = new LyricLineModel[yrcLines.Count];
+        for (var i = 0; i < yrcLines.Count; i++)
         {
-            lyric = ReadLyric("lrc");
-            provider = "netease";
-            parsed = LyricsParser.Parse(lyric ?? "", candidate.DurationSeconds, OnlineSource, provider);
+            bridged[i] = yrcLines[i];
         }
-        if (parsed.IsEmpty) return null;
 
-        return new LyricsSearchResultModel(
-            candidate.Id,
-            candidate.Title,
-            candidate.Artist,
-            candidate.Album,
-            candidate.DurationSeconds,
-            lyric,
-            null,
-            provider);
+        if (lrcLines.Count > 0)
+        {
+            var lrcWithTrans = AttachTranslationsByTimestamp(lrcLines, tlyricLines, DefaultTranslationToleranceSeconds);
+            var lrcByNormText = new Dictionary<string, List<(double TimeSeconds, string Translation)>>(StringComparer.Ordinal);
+            foreach (var lrcLine in lrcWithTrans)
+            {
+                if (!lrcLine.HasTranslation) continue;
+                var key = LyricsTextMatcher.NormalizeFull(lrcLine.Text);
+                if (key.Length == 0) continue;
+                if (!lrcByNormText.TryGetValue(key, out var list))
+                {
+                    list = new List<(double, string)>(2);
+                    lrcByNormText[key] = list;
+                }
+
+                list.Add((lrcLine.TimeSeconds, lrcLine.Translation!));
+            }
+
+            if (lrcByNormText.Count > 0)
+            {
+                for (var i = 0; i < bridged.Length; i++)
+                {
+                    var yrcLine = bridged[i];
+                    var key = LyricsTextMatcher.NormalizeFull(yrcLine.Text);
+                    if (key.Length == 0 || !lrcByNormText.TryGetValue(key, out var candidates)) continue;
+
+                    string? bestTrans = null;
+                    var bestDelta = double.MaxValue;
+                    for (var c = 0; c < candidates.Count; c++)
+                    {
+                        var delta = Math.Abs(candidates[c].TimeSeconds - yrcLine.TimeSeconds);
+                        if (delta <= NeteaseLrcBridgeWindowSeconds && delta < bestDelta)
+                        {
+                            bestDelta = delta;
+                            bestTrans = candidates[c].Translation;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(bestTrans))
+                    {
+                        bridged[i] = yrcLine with { Translation = bestTrans };
+                    }
+                }
+            }
+        }
+
+        var completed = AttachTranslationsByTimestamp(bridged, tlyricLines, DefaultTranslationToleranceSeconds);
+        var sb = new StringBuilder();
+        foreach (var line in completed)
+        {
+            if (!line.HasTranslation) continue;
+            var totalMs = (long)Math.Round(Math.Max(0, line.TimeSeconds) * 1000.0);
+            var minutes = totalMs / 60_000;
+            var seconds = (totalMs % 60_000) / 1000;
+            var millis = totalMs % 1000;
+            sb.Append(CultureInfo.InvariantCulture, $"[{minutes:00}:{seconds:00}.{millis:000}]{line.Translation}\n");
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
     }
 
     private static NeteaseSongCandidate? ReadNeteaseCandidate(JsonElement item)
@@ -580,7 +1534,7 @@ public sealed class LyricsService : ILyricsService
 
         if (track.DurationSeconds > 0)
         {
-            parameters["duration"] = Math.Round(track.DurationSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            parameters["duration"] = Math.Round(track.DurationSeconds).ToString(CultureInfo.InvariantCulture);
         }
 
         using var document = await RequestJsonAsync("/api/get", parameters, cancellationToken);
@@ -627,10 +1581,14 @@ public sealed class LyricsService : ILyricsService
         }
 
         var ordered = candidates
-            .Where(c => !exactOnly || (IsExactIdentity(track.Title, c.Title) && IsMatchingArtist(track.Artist, c.Artist)))
+            .Where(c => !exactOnly || (
+                IsExactOrCoreMatch(track.Title, track.Album, c.Title, track.Artist, c.Artist, c.Album)
+                && (track.DurationSeconds <= 0 || c.DurationSeconds <= 0
+                    || Math.Abs(track.DurationSeconds - c.DurationSeconds) <= 12)))
             .OrderByDescending(candidate =>
                 MatchScore(track.Title, candidate.Title, 50, 24)
-                + MatchScore(track.Artist, candidate.Artist, 35, 16))
+                + MatchScore(track.Artist, candidate.Artist, 35, 16)
+                + MatchScore(track.Album, candidate.Album, 12, 0))
             .Take(6)
             .ToList();
         var usable = await CollectCandidatesAsync(ordered, FetchQqLyricsAsync, exactOnly, cancellationToken);
@@ -650,7 +1608,7 @@ public sealed class LyricsService : ILyricsService
         {
             // The two QQ catalogues are independent. Keep the usable matches.
         }
-        return new[] { suggestionsTask, searchTask }.Where(task => task.IsCompletedSuccessfully)
+        return new[] { searchTask, suggestionsTask }.Where(task => task.IsCompletedSuccessfully)
             .SelectMany(task => task.Result)
             .Where(candidate => candidate.Id.Length > 0
                 && candidate.Mid.Length > 0
@@ -669,8 +1627,11 @@ public sealed class LyricsService : ILyricsService
             new Dictionary<string, string> { ["key"] = query },
             cancellationToken);
         if (document is null
+            || document.RootElement.ValueKind != JsonValueKind.Object
             || !document.RootElement.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Object
             || !data.TryGetProperty("song", out var song)
+            || song.ValueKind != JsonValueKind.Object
             || !song.TryGetProperty("itemlist", out var items)
             || items.ValueKind != JsonValueKind.Array)
         {
@@ -701,54 +1662,104 @@ public sealed class LyricsService : ILyricsService
         string query,
         CancellationToken cancellationToken)
     {
-        using var document = await RequestJsonAsync(
-            "c.y.qq.com",
-            "/soso/fcgi-bin/client_search_cp",
-            new Dictionary<string, string>
-            {
-                ["w"] = query,
-                ["format"] = "json",
-                ["p"] = "1",
-                ["n"] = "12",
-                ["cr"] = "1",
-                ["new_json"] = "1"
-            },
-            cancellationToken);
-        if (document is null
-            || !document.RootElement.TryGetProperty("data", out var data)
-            || !data.TryGetProperty("song", out var song)
-            || !song.TryGetProperty("list", out var items)
-            || items.ValueKind != JsonValueKind.Array)
+        var parameters = new Dictionary<string, string>
         {
-            return Array.Empty<QqSongCandidate>();
+            ["w"] = query,
+            ["format"] = "json",
+            ["p"] = "1",
+            ["n"] = "12",
+            ["cr"] = "1",
+            ["new_json"] = "1"
+        };
+
+        Exception? lastFailure = null;
+        foreach (var host in new[] { "shc6.y.qq.com", "shc.y.qq.com" })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                using var document = await RequestJsonAsync(
+                    host,
+                    "/soso/fcgi-bin/client_search_cp",
+                    parameters,
+                    cancellationToken,
+                    allowJsonpAndGb18030: true);
+                if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var root = document.RootElement;
+                if (root.TryGetProperty("syncedLyrics", out _) || root.TryGetProperty("plainLyrics", out _))
+                {
+                    return Array.Empty<QqSongCandidate>();
+                }
+
+                if (root.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.Number
+                    && codeEl.TryGetInt32(out var qqCode) && qqCode != 0)
+                {
+                    continue;
+                }
+
+                if (!root.TryGetProperty("data", out var data)
+                    || data.ValueKind != JsonValueKind.Object
+                    || !data.TryGetProperty("song", out var song)
+                    || song.ValueKind != JsonValueKind.Object
+                    || !song.TryGetProperty("list", out var items)
+                    || items.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var candidates = new List<QqSongCandidate>();
+                foreach (var item in items.EnumerateArray())
+                {
+                    var id = ReadIdLike(item, "songid") ?? ReadIdLike(item, "id") ?? string.Empty;
+                    var mid = ReadString(item, "songmid") ?? ReadString(item, "mid") ?? string.Empty;
+                    var title = ReadString(item, "songname") ?? ReadString(item, "name") ?? ReadString(item, "title") ?? string.Empty;
+                    var artists = new List<string>();
+                    if (item.TryGetProperty("singer", out var singers) && singers.ValueKind == JsonValueKind.Array)
+                    {
+                        artists.AddRange(singers.EnumerateArray()
+                            .Select(singer => ReadString(singer, "name") ?? string.Empty)
+                            .Where(name => name.Length > 0));
+                    }
+
+                    var album = string.Empty;
+                    if (item.TryGetProperty("album", out var albumObj) && albumObj.ValueKind == JsonValueKind.Object)
+                    {
+                        album = ReadString(albumObj, "name") ?? string.Empty;
+                    }
+                    if (album.Length == 0)
+                    {
+                        album = ReadString(item, "albumname") ?? string.Empty;
+                    }
+
+                    var interval = ReadDouble(item, "interval");
+                    if (id.Length > 0 && mid.Length > 0 && title.Length > 0)
+                    {
+                        candidates.Add(new QqSongCandidate(id, mid, title, string.Join(" / ", artists), album, interval));
+                    }
+                }
+
+                return candidates;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException or InvalidDataException)
+            {
+                lastFailure = ex;
+            }
         }
 
-        var candidates = new List<QqSongCandidate>();
-        foreach (var item in items.EnumerateArray())
+        if (lastFailure is not null)
         {
-            var id = ReadString(item, "songid") ?? ReadString(item, "id") ?? string.Empty;
-            if (id.Length == 0 && item.TryGetProperty("songid", out var numericId))
-            {
-                id = numericId.ToString();
-            }
-
-            var mid = ReadString(item, "songmid") ?? ReadString(item, "mid") ?? string.Empty;
-            var title = ReadString(item, "songname") ?? ReadString(item, "title") ?? string.Empty;
-            var artists = new List<string>();
-            if (item.TryGetProperty("singer", out var singers) && singers.ValueKind == JsonValueKind.Array)
-            {
-                artists.AddRange(singers.EnumerateArray()
-                    .Select(singer => ReadString(singer, "name") ?? string.Empty)
-                    .Where(name => name.Length > 0));
-            }
-
-            if (id.Length > 0 && mid.Length > 0 && title.Length > 0)
-            {
-                candidates.Add(new QqSongCandidate(id, mid, title, string.Join(" / ", artists)));
-            }
+            throw lastFailure;
         }
 
-        return candidates;
+        return Array.Empty<QqSongCandidate>();
     }
 
     private async Task<LyricsSearchResultModel?> FetchQqLyricsAsync(
@@ -766,7 +1777,7 @@ public sealed class LyricsService : ILyricsService
             {
                 if (await fetch(candidate, cancellationToken) is { } result) return result;
             }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException)
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TimeoutException or InvalidDataException)
             {
                 failure = ex;
             }
@@ -823,8 +1834,11 @@ public sealed class LyricsService : ILyricsService
             payload,
             cancellationToken);
         if (document is null
+            || document.RootElement.ValueKind != JsonValueKind.Object
             || !document.RootElement.TryGetProperty("req", out var requestResult)
-            || !requestResult.TryGetProperty("data", out var data))
+            || requestResult.ValueKind != JsonValueKind.Object
+            || !requestResult.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
@@ -840,21 +1854,27 @@ public sealed class LyricsService : ILyricsService
             : encrypted;
         var parsed = string.IsNullOrWhiteSpace(resolved)
             ? LyricsDocumentModel.Empty(OnlineSource)
-            : LyricsParser.Parse(resolved, provider: "qqmusic-qrc");
+            : LyricsParser.Parse(resolved, candidate.DurationSeconds, OnlineSource, "qqmusic-qrc");
         if (parsed.IsEmpty || !parsed.HasTimedSegments)
         {
             return null;
         }
 
+        var rawTrans = DecodeOptionalQqEncryptedField(ReadString(data, "trans"));
+        var cleanedTrans = CleanQqTranslationLyrics(rawTrans);
+
         return new LyricsSearchResultModel(
             candidate.Id,
             candidate.Title,
             candidate.Artist,
-            string.Empty,
-            0,
+            candidate.Album,
+            candidate.DurationSeconds,
             resolved,
             null,
-            "qqmusic-qrc");
+            "qqmusic-qrc")
+        {
+            TranslationLyrics = cleanedTrans
+        };
     }
 
     private async Task<LyricsSearchResultModel?> FetchLegacyQqQrcLyricsAsync(
@@ -884,24 +1904,33 @@ public sealed class LyricsService : ILyricsService
         }
 
         var content = WebUtility.HtmlDecode(match.Groups["content"].Value).Trim();
-        var resolved = content.Length % 16 == 0 && HexLyricsPattern.IsMatch(content)
-            ? QqQrcDecoder.Decrypt(content)
-            : content;
+        var resolved = DecodeOptionalQqEncryptedField(content);
         if (string.IsNullOrWhiteSpace(resolved)
-            || LyricsParser.Parse(resolved, provider: "qqmusic").IsEmpty)
+            || LyricsParser.Parse(resolved, candidate.DurationSeconds, OnlineSource, "qqmusic").IsEmpty)
         {
             return null;
+        }
+
+        string? cleanedTrans = null;
+        var transMatch = QqTransContentPattern.Match(response);
+        if (transMatch.Success)
+        {
+            var rawTransContent = WebUtility.HtmlDecode(transMatch.Groups["content"].Value).Trim();
+            cleanedTrans = CleanQqTranslationLyrics(DecodeOptionalQqEncryptedField(rawTransContent));
         }
 
         return new LyricsSearchResultModel(
             candidate.Id,
             candidate.Title,
             candidate.Artist,
-            string.Empty,
-            0,
+            candidate.Album,
+            candidate.DurationSeconds,
             resolved,
             null,
-            "qqmusic");
+            "qqmusic")
+        {
+            TranslationLyrics = cleanedTrans
+        };
     }
 
     private async Task<LyricsSearchResultModel?> FetchQqLineLyricsAsync(
@@ -916,6 +1945,7 @@ public sealed class LyricsService : ILyricsService
                 ["songmid"] = candidate.Mid,
                 ["format"] = "json",
                 ["nobase64"] = "1",
+                ["trans"] = "1",
                 ["g_tk"] = "5381",
                 ["loginUin"] = "0",
                 ["hostUin"] = "0",
@@ -925,28 +1955,416 @@ public sealed class LyricsService : ILyricsService
                 ["platform"] = "yqq.json",
                 ["needNewCode"] = "0"
             },
-            cancellationToken);
+            cancellationToken,
+            allowJsonpAndGb18030: true);
         if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        var lyric = ReadString(document.RootElement, "lyric");
-        if (string.IsNullOrWhiteSpace(lyric)
-            || LyricsParser.Parse(lyric, provider: "qqmusic").IsEmpty)
+        var root = document.RootElement;
+        var rawLyric = ReadString(root, "lyric");
+        var lyric = string.IsNullOrWhiteSpace(rawLyric) ? null : WebUtility.HtmlDecode(rawLyric);
+        if (string.IsNullOrWhiteSpace(lyric))
+        {
+            var retcode = root.TryGetProperty("retcode", out var rc) && rc.ValueKind == JsonValueKind.Number && rc.TryGetInt32(out var rcVal) ? rcVal : 0;
+            var code = root.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var cVal) ? cVal : 0;
+            if (retcode != 0 || code != 0)
+            {
+                throw new HttpRequestException($"QQ lyric provider rejected request (retcode={retcode}, code={code})");
+            }
+
+            return null;
+        }
+
+        if (LyricsParser.Parse(lyric, candidate.DurationSeconds, OnlineSource, "qqmusic").IsEmpty)
         {
             return null;
         }
+
+        var rawTrans = ReadString(root, "trans");
+        var cleanedTrans = CleanQqTranslationLyrics(string.IsNullOrWhiteSpace(rawTrans) ? null : WebUtility.HtmlDecode(rawTrans));
 
         return new LyricsSearchResultModel(
             candidate.Id,
             candidate.Title,
             candidate.Artist,
-            string.Empty,
-            0,
+            candidate.Album,
+            candidate.DurationSeconds,
             lyric,
             null,
-            "qqmusic");
+            "qqmusic")
+        {
+            TranslationLyrics = cleanedTrans
+        };
+    }
+
+    private static string? DecodeOptionalQqEncryptedField(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length % 16 == 0 && HexLyricsPattern.IsMatch(trimmed))
+        {
+            return QqQrcDecoder.Decrypt(trimmed);
+        }
+
+        return trimmed;
+    }
+
+    internal static bool IsQqTranslationNoise(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed.Length == 0
+            || trimmed == "//"
+            || trimmed.Contains("QQ音乐享有本翻译作品的著作权", StringComparison.Ordinal)
+            || trimmed.Contains("TME享有本翻译作品的著作权", StringComparison.Ordinal);
+    }
+
+    internal static string? CleanQqTranslationLyrics(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var decoded = WebUtility.HtmlDecode(raw)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n');
+        var sb = new StringBuilder(decoded.Length);
+        foreach (var line in decoded.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0) continue;
+            var body = LrcTimeTagStripPattern.Replace(trimmed, string.Empty).Trim();
+            if (IsQqTranslationNoise(body)) continue;
+            if (sb.Length > 0) sb.Append('\n');
+            sb.Append(trimmed);
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    /// <summary>
+    /// Tier-1 Kugou Public Plain LRC (`songsearch.kugou.com/song_search_v2` -> `krcs.kugou.com/search` ->
+    /// `lyrics.kugou.com/download?fmt=lrc&amp;charset=utf8`, Base64 UTF-8 decode). Zero KRC/Concept keys.
+    /// </summary>
+    private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchKugouLyricsAsync(
+        TrackModel track,
+        string query,
+        CancellationToken cancellationToken,
+        bool exactOnly = false)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return Array.Empty<LyricsSearchResultModel>();
+        }
+
+        using var searchDoc = await RequestJsonAsync(
+            "songsearch.kugou.com",
+            "/song_search_v2",
+            new Dictionary<string, string>
+            {
+                ["keyword"] = query.Length > 100 ? query[..100] : query,
+                ["page"] = "1",
+                ["pagesize"] = "15",
+                ["platform"] = "WebFilter"
+            },
+            cancellationToken);
+        if (searchDoc is null
+            || searchDoc.RootElement.ValueKind != JsonValueKind.Object
+            || !searchDoc.RootElement.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Object
+            || !data.TryGetProperty("lists", out var lists)
+            || lists.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<LyricsSearchResultModel>();
+        }
+
+        var candidates = new List<KugouSongCandidate>();
+        foreach (var row in lists.EnumerateArray().Take(15))
+        {
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            var hash = ReadString(row, "FileHash");
+            if (string.IsNullOrWhiteSpace(hash)) hash = ReadString(row, "SQFileHash");
+            if (string.IsNullOrWhiteSpace(hash) || !KugouHashPattern.IsMatch(hash)) continue;
+            var title = ReadString(row, "SongName") ?? string.Empty;
+            if (title.Length == 0) continue;
+            var artist = ReadString(row, "SingerName") ?? string.Empty;
+            var album = ReadString(row, "AlbumName") ?? string.Empty;
+            var durationSec = ReadDouble(row, "Duration");
+            if (exactOnly)
+            {
+                if (!IsExactOrCoreMatch(track.Title, track.Album, title, track.Artist, artist, album)) continue;
+                if (track.DurationSeconds > 0 && durationSec > 0 && Math.Abs(track.DurationSeconds - durationSec) > 12) continue;
+            }
+
+            candidates.Add(new KugouSongCandidate(hash, title, artist, album, durationSec));
+        }
+
+        if (candidates.Count == 0)
+        {
+            return Array.Empty<LyricsSearchResultModel>();
+        }
+
+        var ordered = candidates
+            .OrderByDescending(c =>
+                MatchScore(track.Title, c.Title, 50, 24)
+                + MatchScore(track.Artist, c.Artist, 35, 16)
+                + MatchScore(track.Album, c.Album, 12, 0))
+            .Take(exactOnly ? 2 : 5)
+            .ToList();
+
+        var results = new List<LyricsSearchResultModel>();
+        foreach (var cand in ordered)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var durationMs = cand.DurationSeconds > 0
+                ? (long)Math.Round(cand.DurationSeconds * 1000.0)
+                : (long)Math.Round(Math.Max(0, track.DurationSeconds) * 1000.0);
+
+            using var krcSearchDoc = await RequestJsonAsync(
+                "krcs.kugou.com",
+                "/search",
+                new Dictionary<string, string>
+                {
+                    ["ver"] = "1",
+                    ["man"] = "yes",
+                    ["client"] = "mobi",
+                    ["keyword"] = query.Length > 100 ? query[..100] : query,
+                    ["duration"] = durationMs.ToString(CultureInfo.InvariantCulture),
+                    ["hash"] = cand.Hash
+                },
+                cancellationToken);
+            if (krcSearchDoc is null
+                || krcSearchDoc.RootElement.ValueKind != JsonValueKind.Object
+                || !krcSearchDoc.RootElement.TryGetProperty("candidates", out var krcCandidates)
+                || krcCandidates.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            var first = krcCandidates.EnumerateArray().FirstOrDefault();
+            if (first.ValueKind != JsonValueKind.Object) continue;
+            var lyricId = ReadIdLike(first, "id");
+            var accessKey = ReadString(first, "accesskey");
+            if (string.IsNullOrWhiteSpace(lyricId)
+                || string.IsNullOrWhiteSpace(accessKey)
+                || !KugouAccessKeyPattern.IsMatch(accessKey))
+            {
+                continue;
+            }
+
+            using var downloadDoc = await RequestJsonAsync(
+                "lyrics.kugou.com",
+                "/download",
+                new Dictionary<string, string>
+                {
+                    ["ver"] = "1",
+                    ["client"] = "pc",
+                    ["id"] = lyricId,
+                    ["accesskey"] = accessKey,
+                    ["fmt"] = "lrc",
+                    ["charset"] = "utf8"
+                },
+                cancellationToken);
+            if (downloadDoc is null || downloadDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+
+            var decodedLrc = DecodeKugouBase64Lrc(ReadString(downloadDoc.RootElement, "content"));
+            if (string.IsNullOrWhiteSpace(decodedLrc)) continue;
+
+            var parsed = LyricsParser.Parse(decodedLrc, cand.DurationSeconds, OnlineSource, KugouProvider);
+            if (parsed.IsEmpty) continue;
+
+            var model = new LyricsSearchResultModel(
+                $"{cand.Hash}:{lyricId}",
+                cand.Title,
+                cand.Artist,
+                cand.Album,
+                cand.DurationSeconds,
+                parsed.IsSynced ? decodedLrc : null,
+                parsed.IsSynced ? null : decodedLrc,
+                KugouProvider);
+            results.Add(model);
+            if (exactOnly && parsed.IsSynced)
+            {
+                return results;
+            }
+        }
+
+        return results;
+    }
+
+    internal static string? DecodeKugouBase64Lrc(string? encoded)
+    {
+        if (string.IsNullOrWhiteSpace(encoded) || encoded.Length > MaxKugouDownloadBytes)
+        {
+            return null;
+        }
+
+        try
+        {
+            var sanitized = new StringBuilder(encoded.Length);
+            foreach (var ch in encoded)
+            {
+                if (!char.IsWhiteSpace(ch))
+                {
+                    sanitized.Append(ch);
+                }
+            }
+
+            var bytes = Convert.FromBase64String(sanitized.ToString());
+            if (bytes.Length == 0 || bytes.Length > MaxKugouDownloadBytes)
+            {
+                return null;
+            }
+
+            var text = new UTF8Encoding(false, false).GetString(bytes);
+            return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private bool IsGdStudioLyricsThrottled()
+    {
+        lock (_gdStudioGate)
+        {
+            return DateTimeOffset.UtcNow < _gdStudioLyricsDeferUntil;
+        }
+    }
+
+    private void RecordGdStudioLyricsThrottle(HttpResponseMessage response)
+    {
+        var delay = response.Headers.RetryAfter?.Delta
+            ?? (response.Headers.RetryAfter?.Date is { } dt ? dt - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(60));
+        if (delay < TimeSpan.FromSeconds(60)) delay = TimeSpan.FromSeconds(60);
+        if (delay > TimeSpan.FromMinutes(15)) delay = TimeSpan.FromMinutes(15);
+        var until = DateTimeOffset.UtcNow + delay;
+        lock (_gdStudioGate)
+        {
+            if (until > _gdStudioLyricsDeferUntil)
+            {
+                _gdStudioLyricsDeferUntil = until;
+            }
+        }
+    }
+
+    private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchGdStudioLyricsAsync(
+        TrackModel track,
+        string query,
+        CancellationToken cancellationToken,
+        bool exactOnly = false)
+    {
+        if (IsGdStudioLyricsThrottled() || string.IsNullOrWhiteSpace(query))
+        {
+            return Array.Empty<LyricsSearchResultModel>();
+        }
+
+        var results = new List<LyricsSearchResultModel>();
+        foreach (var source in new[] { "netease", "kuwo" })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsGdStudioLyricsThrottled()) break;
+
+            using var searchDoc = await RequestJsonAsync(
+                "music-api.gdstudio.xyz",
+                "/api.php",
+                new Dictionary<string, string>
+                {
+                    ["types"] = "search",
+                    ["source"] = source,
+                    ["name"] = query.Length > 100 ? query[..100] : query,
+                    ["count"] = "8",
+                    ["pages"] = "1"
+                },
+                cancellationToken,
+                trackGdStudioThrottle: true);
+            if (searchDoc is null || searchDoc.RootElement.ValueKind != JsonValueKind.Array) continue;
+
+            var matched = new List<(string LyricId, string Title, string Artist, string Album)>();
+            foreach (var row in searchDoc.RootElement.EnumerateArray().Take(10))
+            {
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                var lyricId = ReadIdLike(row, "lyric_id") ?? ReadIdLike(row, "id");
+                var title = ReadString(row, "name") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(lyricId) || title.Length == 0) continue;
+
+                var artist = string.Empty;
+                if (row.TryGetProperty("artist", out var artistEl))
+                {
+                    if (artistEl.ValueKind == JsonValueKind.Array)
+                    {
+                        artist = string.Join(" / ", artistEl.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String)
+                            .Select(x => x.GetString()?.Trim() ?? string.Empty)
+                            .Where(s => s.Length > 0));
+                    }
+                    else if (artistEl.ValueKind == JsonValueKind.String)
+                    {
+                        artist = artistEl.GetString()?.Trim() ?? string.Empty;
+                    }
+                }
+
+                var album = ReadString(row, "album") ?? string.Empty;
+                if (exactOnly && !IsExactOrCoreMatch(track.Title, track.Album, title, track.Artist, artist, album))
+                {
+                    continue;
+                }
+
+                matched.Add((lyricId!, title, artist, album));
+            }
+
+            foreach (var cand in matched.Take(exactOnly ? 2 : 3))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (IsGdStudioLyricsThrottled()) return results;
+
+                using var lyricDoc = await RequestJsonAsync(
+                    "music-api.gdstudio.xyz",
+                    "/api.php",
+                    new Dictionary<string, string>
+                    {
+                        ["types"] = "lyric",
+                        ["source"] = source,
+                        ["id"] = cand.LyricId
+                    },
+                    cancellationToken,
+                    trackGdStudioThrottle: true);
+                if (lyricDoc is null || lyricDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+
+                var rawLyric = StripNeteaseJsonCreditLines(ReadString(lyricDoc.RootElement, "lyric"));
+                if (string.IsNullOrWhiteSpace(rawLyric)) continue;
+                var parsed = LyricsParser.Parse(rawLyric, track.DurationSeconds, OnlineSource, GdStudioProvider);
+                if (parsed.IsEmpty || IsInstrumentalLyrics(parsed.Lines)) continue;
+
+                var rawTrans = StripNeteaseJsonCreditLines(ReadString(lyricDoc.RootElement, "tlyric"));
+                var model = new LyricsSearchResultModel(
+                    $"{source}:{cand.LyricId}",
+                    cand.Title,
+                    cand.Artist,
+                    cand.Album,
+                    track.DurationSeconds,
+                    parsed.IsSynced ? rawLyric : null,
+                    parsed.IsSynced ? null : rawLyric,
+                    GdStudioProvider)
+                {
+                    TranslationLyrics = string.IsNullOrWhiteSpace(rawTrans) ? null : rawTrans
+                };
+                results.Add(model);
+                if (exactOnly && parsed.IsSynced)
+                {
+                    return results;
+                }
+            }
+        }
+
+        return results;
     }
 
     private async Task<JsonDocument?> RequestJsonAsync(
@@ -961,7 +2379,9 @@ public sealed class LyricsService : ILyricsService
         string host,
         string path,
         IReadOnlyDictionary<string, string> parameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool allowJsonpAndGb18030 = false,
+        bool trackGdStudioThrottle = false)
     {
         var query = string.Join(
             "&",
@@ -971,7 +2391,7 @@ public sealed class LyricsService : ILyricsService
         var uri = new Uri($"https://{host}{path}?{query}");
         if (!CanQuery) throw new HttpRequestException("Offline");
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("application/json, text/plain;q=0.9");
         request.Headers.UserAgent.ParseAdd("PrismWave/1.0.0 (+https://github.com/shanbei2033/PrismWave)");
         if (host.EndsWith("y.qq.com", StringComparison.OrdinalIgnoreCase))
         {
@@ -982,6 +2402,11 @@ public sealed class LyricsService : ILyricsService
         {
             request.Headers.Referrer = new Uri("https://music.163.com/");
         }
+        else if (host.Equals("music-api.gdstudio.xyz", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.Referrer = new Uri("https://music.gdstudio.xyz/");
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(DefaultRequestTimeout);
 
@@ -989,15 +2414,124 @@ public sealed class LyricsService : ILyricsService
         {
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (trackGdStudioThrottle && response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                RecordGdStudioLyricsThrottle(response);
+                return null;
+            }
+
             response.EnsureSuccessStatusCode();
 
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+            // Accept application/json AND text/plain (NetEase often sends text/plain JSON), while strictly rejecting text/html!
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(mediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Rejected HTML response from {host}{path}.");
+            }
+
+            var bytes = await ReadBoundedBytesAsync(response.Content, MaxResponseBytes, timeout.Token);
+            if (bytes.Length == 0)
+            {
+                return null;
+            }
+
+            var text = DecodeText(bytes, allowGb18030Fallback: allowJsonpAndGb18030);
+            if (allowJsonpAndGb18030)
+            {
+                text = StripOptionalJsonp(text);
+            }
+            else
+            {
+                text = text.TrimStart('\uFEFF').Trim();
+            }
+
+            if (text.Length == 0 || (text[0] != '{' && text[0] != '['))
+            {
+                throw new JsonException($"Non-JSON payload from {host}{path}.");
+            }
+
+            return JsonDocument.Parse(text);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException();
         }
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, int maxBytes, CancellationToken token)
+    {
+        if (content.Headers.ContentLength is { } length && length > maxBytes)
+        {
+            throw new InvalidDataException("Lyrics HTTP response exceeds maximum allowed size.");
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(token);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16_384];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), token);
+            if (read <= 0) break;
+            if (ms.Length + read > maxBytes)
+            {
+                throw new InvalidDataException("Lyrics HTTP response exceeds maximum allowed size.");
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return ms.ToArray();
+    }
+
+    internal static string DecodeText(byte[] bytes, bool allowGb18030Fallback)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        }
+
+        if (!allowGb18030Fallback)
+        {
+            return new UTF8Encoding(false, false).GetString(bytes);
+        }
+
+        try
+        {
+            return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.GetEncoding("GB18030").GetString(bytes);
+        }
+    }
+
+    internal static string StripOptionalJsonp(string raw)
+    {
+        var trimmed = raw.TrimStart('\uFEFF').Trim();
+        if (trimmed.Length == 0 || trimmed[0] == '{' || trimmed[0] == '[')
+        {
+            return trimmed;
+        }
+
+        var match = JsonpPrefixPattern.Match(trimmed);
+        if (!match.Success)
+        {
+            return trimmed;
+        }
+
+        var withoutPrefix = trimmed[match.Length..].TrimEnd();
+        if (withoutPrefix.EndsWith(");", StringComparison.Ordinal))
+        {
+            return withoutPrefix[..^2].Trim();
+        }
+
+        if (withoutPrefix.EndsWith(')'))
+        {
+            return withoutPrefix[..^1].Trim();
+        }
+
+        return trimmed;
     }
 
     private async Task<JsonDocument?> RequestJsonPostAsync(
@@ -1034,8 +2568,19 @@ public sealed class LyricsService : ILyricsService
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
             response.EnsureSuccessStatusCode();
 
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+            var bytes = await ReadBoundedBytesAsync(response.Content, MaxResponseBytes, timeout.Token);
+            if (bytes.Length == 0)
+            {
+                return null;
+            }
+
+            var text = DecodeText(bytes, allowGb18030Fallback: false).TrimStart('\uFEFF').Trim();
+            if (text.Length == 0 || (text[0] != '{' && text[0] != '['))
+            {
+                throw new JsonException($"Non-JSON POST payload from {host}{path}.");
+            }
+
+            return JsonDocument.Parse(text);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1073,7 +2618,10 @@ public sealed class LyricsService : ILyricsService
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
             response.EnsureSuccessStatusCode();
 
-            return await response.Content.ReadAsStringAsync(timeout.Token);
+            var bytes = await ReadBoundedBytesAsync(response.Content, MaxResponseBytes, timeout.Token);
+            return bytes.Length == 0
+                ? string.Empty
+                : DecodeText(bytes, allowGb18030Fallback: host.EndsWith("y.qq.com", StringComparison.OrdinalIgnoreCase));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1121,10 +2669,20 @@ public sealed class LyricsService : ILyricsService
     private static int ScoreResult(LyricsSearchResultModel result, TrackModel track, string query)
     {
         var score = string.IsNullOrWhiteSpace(result.SyncedLyrics) ? 0 : 10;
+        if (!string.IsNullOrWhiteSpace(result.TranslationLyrics))
+        {
+            score += 4;
+        }
+
         score += MatchScore(track.Title, result.TrackName, 50, 24);
         score += MatchScore(track.Artist, result.ArtistName, 35, 16);
         score += MatchScore(track.Album, result.AlbumName, 12, 0);
         score += MatchScore(query, result.TrackName, 12, 6);
+        if (LyricsTextMatcher.HasMismatchedEditionTag(track.Title, track.Album, $"{result.TrackName} {result.AlbumName}"))
+        {
+            score -= 35;
+        }
+
         if (track.DurationSeconds > 0 && result.DurationSeconds > 0)
         {
             var delta = Math.Abs(track.DurationSeconds - result.DurationSeconds);
@@ -1276,7 +2834,6 @@ public sealed class LyricsService : ILyricsService
         }
         catch (DecoderFallbackException)
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             return Encoding.GetEncoding(936).GetString(bytes);
         }
     }
@@ -1314,7 +2871,8 @@ public sealed class LyricsService : ILyricsService
 
     private static string NormalizeSearchText(string value)
     {
-        return new string(value
+        var simplified = ChineseScriptNormalizer.NormalizeNfkcSimplified(value);
+        return new string(simplified
             .Where(char.IsLetterOrDigit)
             .Select(char.ToLowerInvariant)
             .ToArray());
@@ -1328,6 +2886,21 @@ public sealed class LyricsService : ILyricsService
         }
 
         return value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
+    }
+
+    private static string? ReadIdLike(JsonElement item, string property)
+    {
+        if (!item.TryGetProperty(property, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString()?.Trim(),
+            JsonValueKind.Number => value.ToString(),
+            _ => null
+        };
     }
 
     private static string? ReadString(JsonElement item, string property)
@@ -1347,7 +2920,7 @@ public sealed class LyricsService : ILyricsService
         return value.ValueKind switch
         {
             JsonValueKind.Number when value.TryGetDouble(out var number) => number,
-            JsonValueKind.String when double.TryParse(value.GetString(), out var number) => number,
+            JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
             _ => 0
         };
     }
@@ -1363,9 +2936,23 @@ public sealed class LyricsService : ILyricsService
         WriteIndented = true
     };
 
-    private sealed record QqSongCandidate(string Id, string Mid, string Title, string Artist);
+    private sealed record QqSongCandidate(
+        string Id,
+        string Mid,
+        string Title,
+        string Artist,
+        string Album = "",
+        double DurationSeconds = 0);
+
     private sealed record NeteaseSongCandidate(
         string Id,
+        string Title,
+        string Artist,
+        string Album,
+        double DurationSeconds);
+
+    private sealed record KugouSongCandidate(
+        string Hash,
         string Title,
         string Artist,
         string Album,

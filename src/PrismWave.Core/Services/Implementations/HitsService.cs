@@ -467,9 +467,23 @@ public sealed class HitsService : IHitsService
             playbackUrl = $"https://api.audius.co/v1/tracks/{Uri.EscapeDataString(providerTrackId)}/stream";
         }
 
+        var normalizedProvider = OnlineProviderService.NormalizeProvider(provider);
+        var isCatalogProvider = normalizedProvider is "netease" or "qq" or "kuwo" or "migu" or "kugou" or "taihe";
+        // Never leak station_track_id ("hits:<id>") into OnlineProviderTrackId for audius/editorial tracks.
+        var onlineProviderTrackId = isCatalogProvider
+            && providerTrackId.Length > 0
+            && !providerTrackId.StartsWith("hits:", StringComparison.OrdinalIgnoreCase)
+            ? providerTrackId
+            : null;
         var sourcePath = providerTrackId.Length > 0
+            && !providerTrackId.StartsWith("hits:", StringComparison.OrdinalIgnoreCase)
+            && !normalizedProvider.Equals("editorial", StringComparison.OrdinalIgnoreCase)
             ? $"hits://{provider.ToLowerInvariant()}/{Uri.EscapeDataString(providerTrackId)}"
             : $"hits://station/{Uri.EscapeDataString(stationTrackId)}";
+        var rawCoverUrl = ReadString(item, "cover_url");
+        var coverUrl = string.IsNullOrWhiteSpace(rawCoverUrl)
+            ? null
+            : ArtworkUrlNormalizer.UpgradeToHd(rawCoverUrl);
         var durationMs = ReadInt(item, "duration_ms");
         var model = new TrackModel(
             stationTrackId,
@@ -478,11 +492,12 @@ public sealed class HitsService : IHitsService
             artist,
             ReadString(item, "album") ?? string.Empty,
             FormatDuration(durationMs),
-            ReadString(item, "cover_url"),
+            coverUrl,
             true,
             provider,
             playbackUrl,
-            DurationSeconds: durationMs / 1000d);
+            DurationSeconds: durationMs / 1000d,
+            OnlineProviderTrackId: onlineProviderTrackId);
         return new HitsScheduleItemModel(
             ReadInt(item, "slot"),
             stationTrackId,

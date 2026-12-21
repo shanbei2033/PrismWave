@@ -121,6 +121,9 @@ public sealed partial class TrendingBanner : UserControl
         private set => SetValue(CoverFourUrlProperty, value);
     }
 
+    internal TrendingFlowBackdrop Backdrop => FlowBackdrop;
+    internal Button ChartButton => ViewChartButton;
+
     public event EventHandler? OpenRequested;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

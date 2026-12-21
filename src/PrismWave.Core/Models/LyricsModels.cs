@@ -12,11 +12,13 @@ public sealed record LyricLineModel(
     double TimeSeconds,
     string TimeLabel,
     string Text,
-    IReadOnlyList<LyricSegmentModel>? Segments = null)
+    IReadOnlyList<LyricSegmentModel>? Segments = null,
+    string? Translation = null)
 {
     public bool HighlightWholeLine { get; init; }
     public IReadOnlyList<LyricSegmentModel> TimedSegments => Segments ?? Array.Empty<LyricSegmentModel>();
     public bool HasTimedSegments => TimedSegments.Count > 0;
+    public bool HasTranslation => !string.IsNullOrWhiteSpace(Translation);
 }
 
 public enum LyricsSelectionKind
@@ -92,6 +94,7 @@ public sealed record LyricsSearchResultModel(
     public string SearchDetails => string.Join(" · ", new[] { ArtistName, AlbumName, IsAmll ? $"#{Id}" : null }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
     public LyricsSyncKind? ParsedKind { get; init; }
+    public string? TranslationLyrics { get; init; }
     public bool IsAmll => Provider == "AMLL";
     public LyricsSyncKind LyricsKind => ParsedKind ?? (IsAmll ? LyricsSyncKind.Pending : string.IsNullOrWhiteSpace(SyncedLyrics)
         ? LyricsSyncKind.Plain
@@ -129,6 +132,8 @@ public sealed partial class LyricLineDisplayModel : ObservableObject
     public double TimeSeconds => Line.TimeSeconds;
     public string TimeLabel => Line.TimeLabel;
     public string Text => Line.Text;
+    public string? Translation => Line.Translation;
+    public bool HasTranslation => Line.HasTranslation;
     public IReadOnlyList<LyricSegmentModel> Segments => Line.TimedSegments;
 
     public LyricsTransitionKind TransitionKind

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PrismWave_WinUI.Infrastructure;
+using PrismWave_WinUI.Infrastructure.Lyrics;
 using PrismWave_WinUI.Models;
 
 namespace PrismWave_WinUI.Services.Implementations;
@@ -12,7 +14,7 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
     private int _failures;
 
     private sealed record Entry(string Id, string[] Titles, string[] Artists, string[] Albums,
-        string[] Mids, string[] NcmIds, string[] Isrcs, string[] Authors, string[] Names)
+        string[] Mids, string[] NcmIds, string[] Isrcs, string[] AppleIds, string[] Authors, string[] Names)
     {
         public static Entry Read(JsonElement item)
         {
@@ -22,11 +24,18 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
             var id = item.GetProperty("id").ToString();
             if (!ValidId(id)) throw new InvalidDataException();
             return new(id, Values("musicNames"), Values("artistNames"), Values("albumNames"),
-                Values("qqMusicIds"), Values("ncmMusicIds"), Values("isrcs"), Values("authorIds"), Values("authorUsernames"));
+                Values("qqMusicIds"), Values("ncmMusicIds"), Values("isrcs"), Values("appleMusicIds"),
+                Values("authorIds"), Values("authorUsernames"));
         }
     }
 
     private static bool ValidId(string id) => id.All(char.IsAsciiDigit) && long.TryParse(id, out var n) && n is > 0 and <= 9007199254740991;
+
+    internal static bool ValidAppleMusicId(string? id) =>
+        !string.IsNullOrEmpty(id)
+        && id.Length is >= 1 and <= 20
+        && id[0] is >= '1' and <= '9'
+        && id.All(char.IsAsciiDigit);
 
     internal static string Title(TrackModel track)
     {
@@ -41,10 +50,34 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
     private static string Artist(TrackModel track) => track.Artist.Trim().ToLowerInvariant() is "unknown artist" or "未知艺术家" or "未知歌手"
         ? "" : track.Artist.Trim();
 
+    internal static string? ExtractQqMid(TrackModel track)
+    {
+        if (track.Provider.ToLowerInvariant() is not ("qq" or "qqmusic" or "qq music"))
+        {
+            return null;
+        }
+
+        foreach (var key in new[] { track.OnlineProviderTrackId, track.OnlineCandidateKey, track.Id, track.Path })
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var pattern = key == track.OnlineProviderTrackId ? @"^([a-z0-9]{14})$" : @"^(?:qq:|online://qq/)([a-z0-9]{14})$";
+            var match = Regex.Match(key, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!match.Success || !match.Groups[1].Value.Any(char.IsAsciiLetter)) continue;
+            return match.Groups[1].Value;
+        }
+
+        return null;
+    }
+
     private async Task<Entry[]> SearchAsync(string query, CancellationToken token)
     {
         var data = await RequestAsync("search?" + query + "&pageSize=5", token);
-        return data is null ? [] : data.Value.GetProperty("items").EnumerateArray().Take(5)
+        if (data is null || !data.Value.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return items.EnumerateArray().Take(5)
             .Select(Entry.Read).Where(e => e.Titles.Length > 0).DistinctBy(e => e.Id).ToArray();
     }
 
@@ -55,64 +88,216 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
     public Task<LyricsDocumentModel?> GetByIdAsync(string id, CancellationToken token) => ValidId(id)
         ? GetAsync("id", id, token) : Task.FromResult<LyricsDocumentModel?>(null);
 
-    public async Task<LyricsDocumentModel?> FindAsync(TrackModel track, string? ncmId, string? entryId, CancellationToken token)
+    public async Task<LyricsDocumentModel?> FindAsync(
+        TrackModel track,
+        string? ncmId,
+        string? entryId,
+        CancellationToken token,
+        ItunesCatalogService? itunes = null)
     {
         if (entryId != null && await GetByIdAsync(entryId, token) is { } known) return known;
-        string? mid = null;
-        if (track.Provider.ToLowerInvariant() is "qq" or "qqmusic" or "qq music")
-        {
-            foreach (var key in new[] { track.OnlineProviderTrackId, track.OnlineCandidateKey, track.Id, track.Path })
-            {
-                if (string.IsNullOrWhiteSpace(key)) continue;
-                var pattern = key == track.OnlineProviderTrackId ? @"^([a-z0-9]{14})$" : @"^(?:qq:|online://qq/)([a-z0-9]{14})$";
-                var match = Regex.Match(key, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                if (!match.Success || !match.Groups[1].Value.Any(char.IsAsciiLetter)) continue;
-                mid = match.Groups[1].Value;
-                break;
-            }
-        }
+        var mid = ExtractQqMid(track);
         var direct = mid != null ? await GetAsync("qqMusicId", mid, token)
             : ncmId != null ? await GetAsync("ncmMusicId", ncmId, token) : null;
-        if (direct != null) return direct;
+        if (direct != null && MatchesDuration(track, direct)) return direct;
 
         var title = track.Title;
         if (title.Length == 0) return null;
         var artist = Artist(track);
-        var query = "musicName=" + Uri.EscapeDataString(title);
-        if (artist.Length > 0) query += "&artistName=" + Uri.EscapeDataString(artist);
+
+        ItunesTrackIdentity? itunesIdentity = null;
+        if (itunes is not null)
+        {
+            itunesIdentity = await TryLookupItunesAsync(itunes, track, title, artist, token);
+            if (itunesIdentity?.AppleMusicIds is { Count: > 0 } appleIds)
+            {
+                foreach (var appleId in appleIds.Where(ValidAppleMusicId).Distinct(StringComparer.Ordinal).Take(3))
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var appleHit = await GetAsync("appleMusicId", appleId, token);
+                        if (appleHit != null && MatchesDuration(track, appleHit))
+                        {
+                            return appleHit;
+                        }
+                    }
+                    catch (InvalidDataException)
+                    {
+                        // Ignore a mismatched or malformed single Apple Music ID entry and continue probing.
+                    }
+                }
+            }
+        }
+
+        var searchPlans = BuildSearchPlans(title, artist, itunesIdentity);
+        foreach (var (planTitle, planArtist) in searchPlans)
+        {
+            token.ThrowIfCancellationRequested();
+            var doc = await SearchAndResolveAsync(track, planTitle, planArtist, mid, ncmId, entryId, itunesIdentity, token);
+            if (doc != null)
+            {
+                return doc;
+            }
+        }
+
+        return null;
+    }
+
+    private static List<(string Title, string Artist)> BuildSearchPlans(
+        string title,
+        string artist,
+        ItunesTrackIdentity? itunesIdentity)
+    {
+        var plans = new List<(string Title, string Artist)>(3);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string? t, string? a)
+        {
+            var cleanTitle = t?.Trim() ?? string.Empty;
+            if (cleanTitle.Length == 0) return;
+            var cleanArtist = a?.Trim() ?? string.Empty;
+            if (seen.Add($"{cleanTitle}\0{cleanArtist}"))
+            {
+                plans.Add((cleanTitle, cleanArtist));
+            }
+        }
+
+        TryAdd(title, artist);
+        var simpTitle = ChineseScriptNormalizer.ToSimplified(title);
+        var simpArtist = ChineseScriptNormalizer.ToSimplified(artist);
+        TryAdd(simpTitle, simpArtist);
+
+        if (itunesIdentity is not null && !string.IsNullOrWhiteSpace(itunesIdentity.LocalizedTitle))
+        {
+            var locTitle = ChineseScriptNormalizer.ToSimplified(itunesIdentity.LocalizedTitle);
+            var locArtist = !string.IsNullOrWhiteSpace(itunesIdentity.LocalizedArtist)
+                ? ChineseScriptNormalizer.ToSimplified(itunesIdentity.LocalizedArtist)
+                : simpArtist;
+            TryAdd(locTitle, locArtist);
+        }
+
+        return plans;
+    }
+
+    private async Task<LyricsDocumentModel?> SearchAndResolveAsync(
+        TrackModel track,
+        string searchTitle,
+        string searchArtist,
+        string? mid,
+        string? ncmId,
+        string? entryId,
+        ItunesTrackIdentity? itunesIdentity,
+        CancellationToken token)
+    {
+        var query = "musicName=" + Uri.EscapeDataString(searchTitle);
+        if (searchArtist.Length > 0) query += "&artistName=" + Uri.EscapeDataString(searchArtist);
         var entries = await SearchAsync(query, token);
-        bool ExactId(Entry e) => (mid != null && e.Mids.Contains(mid)) || (ncmId != null && e.NcmIds.Contains(ncmId));
-        var version = VersionTags(title);
-        bool SameTitle(Entry e) => e.Titles.Any(t => LyricsService.IsExactIdentity(title, t))
-            && e.Titles.All(t => VersionTags(t).SetEquals(version));
-        bool SameAlbum(Entry e) => e.Albums.Any(a => LyricsService.IsExactIdentity(track.Album, a));
-        bool SameArtist(Entry e) => e.Artists.Any(a => LyricsService.IsExactIdentity(artist, a))
-            || LyricsService.IsMatchingArtist(artist, string.Join(" / ", e.Artists));
-        var matches = entries.Where(e => ExactId(e) || (SameTitle(e) && (artist.Length == 0 || SameArtist(e))
+        if (entries.Length == 0) return null;
+
+        var appleIdSet = itunesIdentity?.AppleMusicIds is { Count: > 0 } ids
+            ? new HashSet<string>(ids.Where(ValidAppleMusicId), StringComparer.Ordinal)
+            : null;
+
+        bool ExactId(Entry e) =>
+            (mid != null && e.Mids.Contains(mid))
+            || (ncmId != null && e.NcmIds.Contains(ncmId))
+            || (appleIdSet != null && e.AppleIds.Any(appleIdSet.Contains));
+
+        var version = LyricsTextMatcher.ExtractVersionTags(searchTitle);
+        var targetFull = LyricsTextMatcher.NormalizeFull(searchTitle);
+        var targetCore = LyricsTextMatcher.NormalizeKey(searchTitle);
+        var allowCoreMatch = searchArtist.Length > 0 && targetCore.Length > 0;
+
+        bool SameTitle(Entry e)
+        {
+            if (e.Titles.Any(t =>
+                !LyricsTextMatcher.ExtractVersionTags(t).SetEquals(version)
+                || LyricsTextMatcher.HasMismatchedEditionTag(searchTitle, track.Album, t)))
+            {
+                return false;
+            }
+
+            return e.Titles.Any(t =>
+                LyricsService.IsExactIdentity(searchTitle, t)
+                || (targetFull.Length > 0 && LyricsTextMatcher.NormalizeFull(t) == targetFull)
+                || (allowCoreMatch && LyricsTextMatcher.NormalizeKey(t) == targetCore));
+        }
+
+        bool SameAlbum(Entry e) => !string.IsNullOrWhiteSpace(track.Album)
+            && e.Albums.Any(a => LyricsService.IsExactIdentity(track.Album, a));
+
+        bool SameArtist(Entry e)
+        {
+            if (e.Artists.Length == 0) return false;
+            var joined = string.Join(" / ", e.Artists);
+            return e.Artists.Any(a => LyricsService.IsExactIdentity(searchArtist, a))
+                || LyricsService.IsCompatibleArtistEntity(searchArtist, joined);
+        }
+
+        var matches = entries.Where(e => ExactId(e) || (SameTitle(e) && (searchArtist.Length == 0 || SameArtist(e))
             && (mid == null || e.Mids.Length == 0) && (ncmId == null || e.NcmIds.Length == 0)))
             .OrderByDescending(ExactId).ThenByDescending(SameAlbum).ToArray();
         if (matches.Length == 0) return null;
+
         var first = matches[0];
         if (!ExactId(first) && matches.Skip(1).Any(e => SameAlbum(e) == SameAlbum(first)
-            && !e.Mids.Intersect(first.Mids).Any() && !e.NcmIds.Intersect(first.NcmIds).Any()
-            && !e.Isrcs.Intersect(first.Isrcs).Any())) return null;
+            && !e.Mids.Intersect(first.Mids).Any()
+            && !e.NcmIds.Intersect(first.NcmIds).Any()
+            && !e.Isrcs.Intersect(first.Isrcs).Any()
+            && !e.AppleIds.Intersect(first.AppleIds).Any()))
+        {
+            return null;
+        }
 
         LyricsDocumentModel? fallback = null;
         foreach (var match in matches.Where(e => ExactId(e) == ExactId(first) && SameAlbum(e) == SameAlbum(first)).Take(2))
         {
             if (match.Id == entryId) continue;
             var doc = await GetByIdAsync(match.Id, token);
-            if (doc?.HasTimedSegments == true) return doc;
+            if (doc == null || !MatchesDuration(track, doc)) continue;
+            if (doc.HasTimedSegments) return doc;
             fallback ??= doc;
         }
+
         return fallback;
     }
 
-    // Some entries list the studio title as an alias for a live or remixed version.
-    private static HashSet<string> VersionTags(string title) => Regex.Matches(title,
-            @"\b(?:live|remix|cover|acoustic|instrumental|karaoke|demo|remaster(?:ed)?)\b|现场|現場|翻唱|混音|伴奏",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-        .Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static bool MatchesDuration(TrackModel track, LyricsDocumentModel doc)
+    {
+        if (track.DurationSeconds <= 0 || doc.Lines.Count == 0)
+        {
+            return true;
+        }
+
+        return doc.Lines[^1].TimeSeconds <= track.DurationSeconds + 15.0;
+    }
+
+    private static async Task<ItunesTrackIdentity?> TryLookupItunesAsync(
+        ItunesCatalogService itunes,
+        TrackModel track,
+        string title,
+        string artist,
+        CancellationToken token)
+    {
+        try
+        {
+            return await itunes.LookupIdentityAsync(
+                title,
+                artist.Length > 0 ? artist : null,
+                string.IsNullOrWhiteSpace(track.Album) ? null : track.Album,
+                track.DurationSeconds > 0 ? track.DurationSeconds : null,
+                token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private async Task<LyricsDocumentModel?> GetAsync(string field, string value, CancellationToken token)
     {
@@ -121,7 +306,9 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
         if ((field == "id" && entry.Id != value)
             || (field == "qqMusicId" && entry.Mids.Length > 0 && !entry.Mids.Contains(value))
             || (field == "ncmMusicId" && entry.NcmIds.Length > 0 && !entry.NcmIds.Contains(value))
-            || data.GetProperty("format").GetString() != "ttml" || data.GetProperty("lyrics").GetString() is not { Length: > 0 } xml)
+            || (field == "appleMusicId" && entry.AppleIds.Length > 0 && !entry.AppleIds.Contains(value))
+            || !data.TryGetProperty("format", out var formatEl) || formatEl.GetString() != "ttml"
+            || !data.TryGetProperty("lyrics", out var lyricsEl) || lyricsEl.GetString() is not { Length: > 0 } xml)
             throw new InvalidDataException();
         var doc = AmllTtmlParser.Parse(xml);
         if (doc.IsEmpty) throw new InvalidDataException();
@@ -144,9 +331,19 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
                 await response.Content.LoadIntoBufferAsync(2_097_152, token);
                 json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
             }
+
             using (json)
             {
-                if (json != null) status = json.RootElement.GetProperty("status").GetInt32();
+                if (json != null)
+                {
+                    if (json.RootElement.ValueKind != JsonValueKind.Object
+                        || !json.RootElement.TryGetProperty("status", out var statusEl)
+                        || !statusEl.TryGetInt32(out status))
+                    {
+                        throw new InvalidDataException("Unexpected AMLL JSON payload.");
+                    }
+                }
+
                 if (status == 404) return null;
                 if (status != 200)
                 {
@@ -155,8 +352,14 @@ internal sealed class AmllLyricsClient(HttpClient http, Func<bool> enabled)
                         BackOff(delay?.Date ?? (DateTimeOffset.UtcNow + delay?.Delta));
                     throw new HttpRequestException("AMLL unavailable", null, (HttpStatusCode)status);
                 }
+
                 lock (_gate) _failures = 0;
-                return json!.RootElement.GetProperty("data").Clone();
+                if (!json!.RootElement.TryGetProperty("data", out var dataEl))
+                {
+                    throw new InvalidDataException("Missing AMLL data payload.");
+                }
+
+                return dataEl.Clone();
             }
         }
         catch (HttpRequestException ex) when (!token.IsCancellationRequested && ex.StatusCode is null)

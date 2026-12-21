@@ -33,9 +33,26 @@ public partial class App : Application
                 catch (AggregateException error) { StartupLog.Write("Listening history flush failed", error); }
             };
             _ = InitializeLibraryAsync();
+            if (Services.SettingsService.Current.OnlineModeEnabled)
+            {
+                _ = PrewarmCommunityTtmlIndexesAsync();
+            }
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>后台预热社区 TTML 歌词索引（仅在开启在线模式时触发）。</summary>
+    private static async Task PrewarmCommunityTtmlIndexesAsync()
+    {
+        try
+        {
+            await Services.CommunityTtmlLyricsClient.PrewarmIndexesAsync();
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write("Avalonia community TTML prewarm failed", exception);
+        }
     }
 
     /// <summary>对齐 WinUI OnLaunched：启动时初始化本地曲库（扫描已配置文件夹）。</summary>

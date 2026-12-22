@@ -23,6 +23,8 @@ public interface ILibraryService
     Task RemoveFolderAsync(string folder, CancellationToken cancellationToken) => RemoveFolderAsync(folder);
     Task RescanAsync();
     Task RescanAsync(CancellationToken cancellationToken) => RescanAsync();
+    Task SyncNavidromeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    void ApplyEnrichedMetadata(string trackPath, string? coverUrl, string? artist, string? album) { }
     Task RenameAlbumAsync(AlbumModel album, string title) => throw new NotSupportedException();
     Task ToggleFavoriteAsync(TrackModel track);
     Task AddOnlineTrackAsync(TrackModel track) => Task.CompletedTask;

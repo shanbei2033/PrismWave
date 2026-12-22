@@ -21,6 +21,8 @@ public sealed partial class LibraryService
             var tracks = GetAlbumTracks(album.Id);
             if (tracks.Count == 0 || tracks.Count != album.TrackCount)
                 throw new InvalidOperationException("专辑曲目已变动，请重新选择专辑。");
+            if (tracks.Any(NavidromeTrackIdentity.IsNavidromeTrack))
+                throw new InvalidOperationException("远程 Navidrome 服务器的歌曲暂不支持修改专辑标签。");
             var targetId = AlbumIdOf(tracks[0] with { Album = title });
             if (!targetId.Equals(album.Id, StringComparison.OrdinalIgnoreCase) && _albumTracks.Contains(targetId))
                 throw new InvalidOperationException("这位艺术家已有同名专辑，请换一个名称。");
@@ -64,6 +66,12 @@ public sealed partial class LibraryService
             {
                 var track = _tracks[i];
                 if (paths.Contains(track.Path)) _tracks[i] = track with { Album = title,
+                    FileSizeBytes = batch.Sizes.GetValueOrDefault(track.Path, track.FileSizeBytes) };
+            }
+            for (var i = 0; i < _localTracks.Count; i++)
+            {
+                var track = _localTracks[i];
+                if (paths.Contains(track.Path)) _localTracks[i] = track with { Album = title,
                     FileSizeBytes = batch.Sizes.GetValueOrDefault(track.Path, track.FileSizeBytes) };
             }
             RebuildDerivedCollections(_settingsService.Current.FavoriteOrderPaths);

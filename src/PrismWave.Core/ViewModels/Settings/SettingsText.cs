@@ -225,6 +225,69 @@ public sealed partial class SettingsText
     public string AddMusicOrAdjustSearch => T("添加音乐或调整搜索关键词", "新增音樂或調整搜尋關鍵字", "Add music or adjust your search");
     public string ReturnToAlbum => T("返回专辑", "返回專輯", "Back to album");
     public string CoverSearchPlaceholder => T("Track, artist or album", "歌曲、藝人或專輯", "Track, artist, or album");
+    public string ServerCountUnit => T("台服务器", "台伺服器", "servers");
+    public string NavidromeSectionTitle => T("Navidrome / Subsonic 音乐库", "Navidrome / Subsonic 音樂庫", "Navidrome / Subsonic Library");
+    public string NavidromeSectionDescription => T(
+        "连接自建 Navidrome 或兼容 Subsonic 的音乐服务器，与本地音乐混合浏览并直连播放。",
+        "連線至自架 Navidrome 或相容 Subsonic 的音樂伺服器，與本機音樂混合瀏覽並直連播放。",
+        "Connect a self-hosted Navidrome or Subsonic-compatible music server alongside your local library.");
+    public string NavidromeManageServers => T("管理远程音乐库", "管理遠端音樂庫", "Manage remote library");
+    public string NavidromeAddServer => T("添加服务器", "新增伺服器", "Add server");
+    public string NavidromeEditServer => T("编辑服务器", "編輯伺服器", "Edit server");
+    public string NavidromeSyncNow => T("立即同步", "立即同步", "Sync now");
+    public string NavidromeSyncing => T("正在同步远程曲库…", "正在同步遠端曲庫…", "Syncing remote library…");
+    public string NavidromeTestConnection => T("测试连接", "測試連線", "Test connection");
+    public string NavidromeTestingConnection => T("正在测试连接…", "正在測試連線…", "Testing connection…");
+    public string NavidromeConnectionSuccess => T("连接成功", "連線成功", "Connected");
+    public string NavidromeSave => T("保存", "儲存", "Save");
+    public string NavidromeCancel => T("取消", "取消", "Cancel");
+    public string NavidromeEdit => T("编辑", "編輯", "Edit");
+    public string NavidromeDelete => T("删除", "刪除", "Delete");
+    public string NavidromeServerName => T("服务器名称", "伺服器名稱", "Server name");
+    public string NavidromeServerNamePlaceholder => T("例如：家里 NAS", "例如：家中 NAS", "e.g. Home NAS");
+    public string NavidromeServerUrl => T("服务器地址", "伺服器網址", "Server URL");
+    public string NavidromeServerUrlPlaceholder => T(
+        "例如：https://music.example.com 或 http://192.168.1.10:4533",
+        "例如：https://music.example.com 或 http://192.168.1.10:4533",
+        "e.g. https://music.example.com or http://192.168.1.10:4533");
+    public string NavidromeUsername => T("用户名", "使用者名稱", "Username");
+    public string NavidromePassword => T("密码", "密碼", "Password");
+    public string NavidromePasswordEditHint => T("留空表示保持当前密码不变", "留空表示保持目前密碼不變", "Leave blank to keep the saved password");
+    public string NavidromeSyncFavorites => T("双向同步红心收藏", "雙向同步紅心收藏", "Sync favorites (stars) with server");
+    public string NavidromeCacheAudio => T("缓存已播放的远程音频到本地", "快取已播放的遠端音訊到本機", "Cache played remote audio locally");
+    public string NavidromeNoServers => T("尚未添加远程音乐服务器", "尚未新增遠端音樂伺服器", "No remote music servers added");
+    public string NavidromeAllDisabled => T("已添加的服务器均已停用", "已新增的伺服器均已停用", "All configured servers are disabled");
+    public string NavidromeDisabled => T("已停用", "已停用", "Disabled");
+    public string NavidromeWaitingSync => T("等待同步", "等待同步", "Waiting to sync");
+    public string NavidromeConnected => T("已连接", "已連線", "Connected");
+    public string NavidromeConnectionFailed => T("连接失败", "連線失敗", "Connection failed");
+    public string NavidromeSummary(int enabledServers, int tracks) => T(
+        $"已启用 {enabledServers} 台服务器 · {tracks} 首歌曲",
+        $"已啟用 {enabledServers} 台伺服器 · {tracks} 首歌曲",
+        $"{enabledServers} active server(s) · {tracks} songs");
+    public string NavidromeSyncedTracks(int tracks) => T(
+        $"已同步 · {tracks} 首歌曲",
+        $"已同步 · {tracks} 首歌曲",
+        $"Synced · {tracks} songs");
+    public string NavidromeLastSynced(DateTimeOffset time) => T(
+        $"最近同步 {time.ToLocalTime():HH:mm}",
+        $"最近同步 {time.ToLocalTime():HH:mm}",
+        $"Synced {time.ToLocalTime():HH:mm}");
+    public string LibrarySummary(int tracks, int folders, int servers) => servers switch
+    {
+        > 0 when folders > 0 => T(
+            $"{tracks} 首歌曲 · {folders} 个文件夹 · {servers} 台服务器",
+            $"{tracks} 首歌曲 · {folders} 個資料夾 · {servers} 台伺服器",
+            $"{tracks} songs · {folders} folders · {servers} servers"),
+        > 0 => T(
+            $"{tracks} 首歌曲 · {servers} 台服务器",
+            $"{tracks} 首歌曲 · {servers} 台伺服器",
+            $"{tracks} songs · {servers} servers"),
+        _ => T(
+            $"{tracks} 首歌曲 · {folders} 个文件夹",
+            $"{tracks} 首歌曲 · {folders} 個資料夾",
+            $"{tracks} songs · {folders} folders")
+    };
     private string T(string simplified, string traditional, string english) => _language switch
     {
         "zh-TW" => traditional,

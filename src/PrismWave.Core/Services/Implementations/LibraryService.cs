@@ -9,11 +9,16 @@ namespace PrismWave_WinUI.Services.Implementations;
 public sealed partial class LibraryService : ILibraryService
 {
     private const char AlbumKeySeparator = '\u001f';
+    private const int MaxNavidromeEnrichmentPerSync = 25;
+    private const int MaxNavidromeEnrichmentConcurrency = 2;
     private readonly ISettingsService _settingsService;
     private readonly ICoverService _coverService;
     private readonly ILocalMusicScanner _scanner;
     private readonly IUiDispatcher _uiDispatcher;
+    private readonly INavidromeService? _navidromeService;
     private readonly List<TrackModel> _tracks = new();
+    private readonly List<TrackModel> _localTracks = new();
+    private readonly List<TrackModel> _navidromeTracks = new();
     private readonly List<string> _folders = new();
     private readonly List<AlbumModel> _albums = new();
     private ILookup<string, TrackModel> _albumTracks = Array.Empty<TrackModel>().ToLookup(AlbumIdOf, StringComparer.OrdinalIgnoreCase);
@@ -24,10 +29,11 @@ public sealed partial class LibraryService : ILibraryService
     private readonly SemaphoreSlim _folderMutationGate = new(1, 1);
     private readonly object _scanSync = new();
     private CancellationTokenSource? _activeScanCancellation;
+    private CancellationTokenSource? _enrichmentCancellation;
     private long _scanRevision;
 
     public LibraryService(ISettingsService settingsService, ICoverService coverService)
-        : this(settingsService, coverService, new LocalMusicScanner(), new ImmediateUiDispatcher())
+        : this(settingsService, coverService, new LocalMusicScanner(), new ImmediateUiDispatcher(), null)
     {
     }
 
@@ -35,12 +41,14 @@ public sealed partial class LibraryService : ILibraryService
         ISettingsService settingsService,
         ICoverService coverService,
         ILocalMusicScanner scanner,
-        IUiDispatcher uiDispatcher)
+        IUiDispatcher uiDispatcher,
+        INavidromeService? navidromeService = null)
     {
         _settingsService = settingsService;
         _coverService = coverService;
         _scanner = scanner;
         _uiDispatcher = uiDispatcher;
+        _navidromeService = navidromeService;
         _coverService.CoverChanged += CoverService_CoverChanged;
         ReplaceFolders(settingsService.Current.LibraryFolders);
         RefreshConfiguredFolderStatuses();
@@ -57,11 +65,41 @@ public sealed partial class LibraryService : ILibraryService
     public string? Error { get; private set; }
     public event EventHandler? LibraryChanged;
 
-    public Task InitializeAsync(CancellationToken cancellationToken = default)
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        return _folders.Count == 0
-            ? CompleteEmptyInitializationAsync()
-            : RescanAsync(cancellationToken);
+        var hasNavidrome = HasEnabledNavidromeServers();
+        if (_folders.Count == 0 && !hasNavidrome)
+        {
+            await CompleteEmptyInitializationAsync();
+            return;
+        }
+
+        if (hasNavidrome)
+        {
+            try
+            {
+                var cached = await _navidromeService!.LoadCachedTracksAsync(cancellationToken);
+                if (cached.Count > 0)
+                {
+                    _navidromeTracks.Clear();
+                    _navidromeTracks.AddRange(cached);
+                    var settings = _settingsService.Current;
+                    var tracks = BuildTracks(_localTracks, _navidromeTracks, settings);
+                    ReplaceTracks(tracks, settings.FavoriteOrderPaths);
+                    Notify();
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                StartupLog.Write($"library.navidrome.cache-load.failed: {OnlineProviderLogSanitizer.Describe(exception)}");
+            }
+        }
+
+        await RescanAsync(cancellationToken);
     }
 
     public Task AddFolderAsync(string folder) => AddFolderAsync(folder, CancellationToken.None);
@@ -144,10 +182,13 @@ public sealed partial class LibraryService : ILibraryService
             ScanProgress = new LibraryScanProgress(revision, LibraryScanPhase.Enumerating, 0, 0, null);
             Notify();
 
-            if (_folders.Count == 0)
+            var hasNavidrome = HasEnabledNavidromeServers();
+            if (_folders.Count == 0 && !hasNavidrome)
             {
                 if (IsCurrentScan(revision))
                 {
+                    _localTracks.Clear();
+                    _navidromeTracks.Clear();
                     _folderStatuses.Clear();
                     RestoreOnlineTracks();
                     IsScanning = false;
@@ -158,7 +199,6 @@ public sealed partial class LibraryService : ILibraryService
             }
 
             var settings = _settingsService.Current;
-            StartupLog.Write($"library.scan.start: folders={_folders.Count}");
             var customCovers = settings.CustomCoverPaths
                 ?? DecodeStringMap(settings.Migration.Values, "library.customCoverPaths");
             var progress = new InlineProgress<LibraryScanProgress>(value =>
@@ -171,48 +211,98 @@ public sealed partial class LibraryService : ILibraryService
                 ScanProgress = value with { Revision = revision };
                 Notify();
             });
-            var scanResult = await _scanner.ScanAsync(
-                _folders.ToList(),
-                customCovers,
-                progress,
-                scanToken);
-            scanToken.ThrowIfCancellationRequested();
-            if (!IsCurrentScan(revision))
+
+            var warnings = new List<string>();
+            var hasUnavailableFolder = false;
+
+            if (_folders.Count > 0)
             {
-                return;
+                StartupLog.Write($"library.scan.start: folders={_folders.Count}");
+                var scanResult = await _scanner.ScanAsync(
+                    _folders.ToList(),
+                    customCovers,
+                    progress,
+                    scanToken);
+                scanToken.ThrowIfCancellationRequested();
+                if (!IsCurrentScan(revision))
+                {
+                    return;
+                }
+
+                ReplaceFolderStatuses(scanResult.FolderStatuses);
+                hasUnavailableFolder = scanResult.FolderStatuses.Any(folder => !folder.IsAvailable);
+                if (scanResult.FatalError is not null)
+                {
+                    if (!hasNavidrome)
+                    {
+                        if (_tracks.Count == 0) RestoreOnlineTracks();
+                        Error = scanResult.FatalError;
+                        ScanProgress = new LibraryScanProgress(
+                            revision,
+                            LibraryScanPhase.Failed,
+                            ScanProgress.DiscoveredFiles,
+                            ScanProgress.ProcessedFiles,
+                            null);
+                        StartupLog.Write($"library.scan.failed: {scanResult.FatalError}");
+                        return;
+                    }
+
+                    warnings.Add(scanResult.FatalError);
+                    StartupLog.Write($"library.scan.local-failed: {scanResult.FatalError}");
+                }
+                else
+                {
+                    _localTracks.Clear();
+                    _localTracks.AddRange(scanResult.Tracks);
+                    warnings.AddRange(scanResult.Warnings);
+                }
+            }
+            else
+            {
+                _localTracks.Clear();
+                _folderStatuses.Clear();
             }
 
-            ReplaceFolderStatuses(scanResult.FolderStatuses);
-            if (scanResult.FatalError is not null)
+            if (hasNavidrome)
             {
-                if (_tracks.Count == 0) RestoreOnlineTracks();
-                Error = scanResult.FatalError;
-                ScanProgress = new LibraryScanProgress(
-                    revision,
-                    LibraryScanPhase.Failed,
-                    ScanProgress.DiscoveredFiles,
-                    ScanProgress.ProcessedFiles,
-                    null);
-                StartupLog.Write($"library.scan.failed: {scanResult.FatalError}");
-                return;
+                var navidromeResult = await _navidromeService!.SyncAllAsync(progress, scanToken);
+                scanToken.ThrowIfCancellationRequested();
+                if (!IsCurrentScan(revision))
+                {
+                    return;
+                }
+
+                _navidromeTracks.Clear();
+                _navidromeTracks.AddRange(navidromeResult.Tracks);
+                if (!string.IsNullOrWhiteSpace(navidromeResult.FatalError))
+                {
+                    warnings.Add(navidromeResult.FatalError);
+                }
+                warnings.AddRange(navidromeResult.Warnings);
+            }
+            else
+            {
+                _navidromeTracks.Clear();
             }
 
             // Metadata enumeration may take minutes. Only the file list belongs to
             // this scan; favorites, hidden tracks and online entries are live edits.
+            await MergeNavidromeFavoritesAsync(_navidromeTracks, _settingsService.Current);
             settings = _settingsService.Current;
-            var tracks = BuildTracks(scanResult.Tracks, settings);
+            var tracks = BuildTracks(_localTracks, _navidromeTracks, settings);
             ReplaceTracks(tracks, settings.FavoriteOrderPaths);
-            Error = scanResult.Warnings.FirstOrDefault();
+            Error = warnings.FirstOrDefault();
             ScanProgress = new LibraryScanProgress(
                 revision,
                 LibraryScanPhase.Completed,
                 ScanProgress.DiscoveredFiles,
                 tracks.Count,
                 null);
-            StartupLog.Write($"library.scan.complete: tracks={tracks.Count}, albums={_albums.Count}, artists={_artists.Count}");
+            StartupLog.Write($"library.scan.complete: tracks={tracks.Count}, local={_localTracks.Count}, navidrome={_navidromeTracks.Count}, albums={_albums.Count}, artists={_artists.Count}");
+            ScheduleNavidromeMetadataEnrichment(tracks, settings);
 
             // An incomplete scan is not evidence that a song was removed.
-            if (scanResult.Warnings.Count > 0 || scanResult.FolderStatuses.Any(folder => !folder.IsAvailable))
+            if (warnings.Count > 0 || hasUnavailableFolder)
                 return;
 
             var normalizedOrder = tracks.Select(track => track.Path).ToList();
@@ -254,9 +344,118 @@ public sealed partial class LibraryService : ILibraryService
         }
     }
 
+    public async Task SyncNavidromeAsync(CancellationToken cancellationToken = default)
+    {
+        if (_renamingAlbum)
+        {
+            await _folderMutationGate.WaitAsync(cancellationToken);
+            _folderMutationGate.Release();
+        }
+
+        var (revision, scanCancellation) = BeginScan(cancellationToken);
+        try
+        {
+            var scanToken = scanCancellation.Token;
+            scanToken.ThrowIfCancellationRequested();
+            IsScanning = true;
+            Error = null;
+            ScanProgress = new LibraryScanProgress(revision, LibraryScanPhase.Enumerating, 0, 0, null);
+            Notify();
+
+            var warnings = new List<string>();
+            if (HasEnabledNavidromeServers())
+            {
+                var progress = new InlineProgress<LibraryScanProgress>(value =>
+                {
+                    if (!IsCurrentScan(revision))
+                    {
+                        return;
+                    }
+
+                    ScanProgress = value with { Revision = revision };
+                    Notify();
+                });
+
+                var navidromeResult = await _navidromeService!.SyncAllAsync(progress, scanToken);
+                scanToken.ThrowIfCancellationRequested();
+                if (!IsCurrentScan(revision))
+                {
+                    return;
+                }
+
+                _navidromeTracks.Clear();
+                _navidromeTracks.AddRange(navidromeResult.Tracks);
+                if (!string.IsNullOrWhiteSpace(navidromeResult.FatalError))
+                {
+                    warnings.Add(navidromeResult.FatalError);
+                }
+                warnings.AddRange(navidromeResult.Warnings);
+            }
+            else
+            {
+                _navidromeTracks.Clear();
+            }
+
+            await MergeNavidromeFavoritesAsync(_navidromeTracks, _settingsService.Current);
+            var settings = _settingsService.Current;
+            var tracks = BuildTracks(_localTracks, _navidromeTracks, settings);
+            ReplaceTracks(tracks, settings.FavoriteOrderPaths);
+            Error = warnings.FirstOrDefault();
+            ScanProgress = new LibraryScanProgress(
+                revision,
+                LibraryScanPhase.Completed,
+                ScanProgress.DiscoveredFiles,
+                tracks.Count,
+                null);
+            StartupLog.Write($"library.navidrome.sync.complete: navidrome={_navidromeTracks.Count}, total={tracks.Count}, albums={_albums.Count}, artists={_artists.Count}");
+            ScheduleNavidromeMetadataEnrichment(tracks, settings);
+
+            if (warnings.Count > 0 || _folderStatuses.Any(folder => !folder.IsAvailable))
+                return;
+
+            var normalizedOrder = tracks.Select(track => track.Path).ToList();
+            if (!SequenceEqual(settings.TrackOrderPaths, normalizedOrder))
+            {
+                await SaveSettingsAsync(settings with { TrackOrderPaths = normalizedOrder });
+            }
+        }
+        catch (OperationCanceledException) when (scanCancellation.IsCancellationRequested)
+        {
+            if (IsCurrentScan(revision))
+            {
+                ScanProgress = LibraryScanProgress.Idle with { Revision = revision };
+            }
+        }
+        catch (Exception exception)
+        {
+            if (IsCurrentScan(revision))
+            {
+                Error = $"Navidrome 同步失败：{NavidromeTrackIdentity.SanitizeUrlForLog(exception.Message)}";
+                ScanProgress = new LibraryScanProgress(
+                    revision,
+                    LibraryScanPhase.Failed,
+                    ScanProgress.DiscoveredFiles,
+                    ScanProgress.ProcessedFiles,
+                    null);
+                StartupLog.Write($"library.navidrome.sync.failed: {OnlineProviderLogSanitizer.Describe(exception)}");
+            }
+        }
+        finally
+        {
+            if (IsCurrentScan(revision))
+            {
+                IsScanning = false;
+                Notify();
+            }
+
+            EndScan(scanCancellation);
+        }
+    }
+
     public async Task ToggleFavoriteAsync(TrackModel track)
     {
-        if (track.IsRemote)
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
+        if (track.IsRemote && !isNavidrome)
         {
             await SaveOnlineTrackAsync(track, toggleFavorite: true);
             return;
@@ -269,6 +468,7 @@ public sealed partial class LibraryService : ILibraryService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var existing = favorites.FirstOrDefault(path => PathsEqual(path, track.Path));
+        bool isFavorite;
         if (existing is null)
         {
             favorites.Add(track.Path);
@@ -276,11 +476,13 @@ public sealed partial class LibraryService : ILibraryService
             {
                 favoriteOrder.Add(track.Path);
             }
+            isFavorite = true;
         }
         else
         {
             favorites.Remove(existing);
             favoriteOrder.RemoveAll(path => PathsEqual(path, track.Path));
+            isFavorite = false;
         }
 
         await SaveSettingsAsync(_settingsService.Current with
@@ -289,15 +491,22 @@ public sealed partial class LibraryService : ILibraryService
             FavoriteOrderPaths = favoriteOrder
         });
         ApplyFavoriteFlags(_settingsService.Current.FavoritePaths, _settingsService.Current.FavoriteOrderPaths);
-        StartupLog.Write($"library.favorite: path={track.Path}, favorite={favorites.Contains(track.Path, StringComparer.OrdinalIgnoreCase)}");
+        StartupLog.Write($"library.favorite: path={NavidromeTrackIdentity.SanitizeUrlForLog(track.Path)}, favorite={isFavorite}");
         Notify();
+
+        if (isNavidrome
+            && _navidromeService is not null
+            && NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out var songId))
+        {
+            await SyncNavidromeStarredBestEffortAsync(serverId, songId, isFavorite);
+        }
     }
 
     public Task AddOnlineTrackAsync(TrackModel track) => SaveOnlineTrackAsync(track, toggleFavorite: false);
 
     private async Task SaveOnlineTrackAsync(TrackModel track, bool toggleFavorite)
     {
-        if (!track.IsRemote || string.IsNullOrWhiteSpace(track.Path))
+        if (!track.IsRemote || NavidromeTrackIdentity.IsNavidromeTrack(track) || string.IsNullOrWhiteSpace(track.Path))
         {
             return;
         }
@@ -383,7 +592,8 @@ public sealed partial class LibraryService : ILibraryService
 
     public async Task RemoveTrackAsync(TrackModel track, bool deleteSourceFile)
     {
-        if (track.IsRemote)
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
+        if (track.IsRemote && !isNavidrome)
         {
             var descriptor = track.Path;
             var entries = (_settingsService.Current.OnlineLibraryTracks ?? [])
@@ -408,7 +618,8 @@ public sealed partial class LibraryService : ILibraryService
             return;
         }
 
-        if (deleteSourceFile)
+        var shouldDeleteLocalFile = !isNavidrome && deleteSourceFile;
+        if (shouldDeleteLocalFile)
         {
             try
             {
@@ -427,7 +638,7 @@ public sealed partial class LibraryService : ILibraryService
         var hidden = settings.HiddenTrackPaths
             .Where(path => !PathsEqual(path, track.Path))
             .ToList();
-        if (!deleteSourceFile && !hidden.Contains(track.Path, StringComparer.OrdinalIgnoreCase))
+        if ((isNavidrome || !shouldDeleteLocalFile) && !hidden.Contains(track.Path, StringComparer.OrdinalIgnoreCase))
         {
             hidden.Add(track.Path);
         }
@@ -444,8 +655,10 @@ public sealed partial class LibraryService : ILibraryService
         });
 
         _tracks.RemoveAll(item => PathsEqual(item.Path, track.Path));
+        _localTracks.RemoveAll(item => PathsEqual(item.Path, track.Path));
+        _navidromeTracks.RemoveAll(item => PathsEqual(item.Path, track.Path));
         Error = null;
-        StartupLog.Write($"library.remove: path={track.Path}, deleteSource={deleteSourceFile}");
+        StartupLog.Write($"library.remove: path={NavidromeTrackIdentity.SanitizeUrlForLog(track.Path)}, deleteSource={shouldDeleteLocalFile}");
         RebuildDerivedCollections(favoriteOrder);
         Notify();
     }
@@ -460,22 +673,210 @@ public sealed partial class LibraryService : ILibraryService
         return _artistTracks[ArtistCredits.Normalize(artistName)].ToList();
     }
 
-    private void CoverService_CoverChanged(object? sender, CoverChangedEventArgs e)
+    public void ApplyEnrichedMetadata(string trackPath, string? coverUrl, string? artist, string? album)
+    {
+        if (string.IsNullOrWhiteSpace(trackPath))
+        {
+            return;
+        }
+
+        var normalizedCover = string.IsNullOrWhiteSpace(coverUrl) ? null : coverUrl.Trim();
+        var normalizedArtist = ItunesCatalogService.CleanMetadata(artist);
+        var normalizedAlbum = ItunesCatalogService.CleanMetadata(album);
+        if (normalizedCover is null && normalizedArtist.Length == 0 && normalizedAlbum.Length == 0)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            var settings = _settingsService.Current;
+            var customCovers = settings.CustomCoverPaths
+                ?? DecodeStringMap(settings.Migration.Values, "library.customCoverPaths");
+            var changed = ApplyEnrichedMetadataToList(_tracks, trackPath, normalizedCover, normalizedArtist, normalizedAlbum, customCovers);
+            ApplyEnrichedMetadataToList(_localTracks, trackPath, normalizedCover, normalizedArtist, normalizedAlbum, customCovers);
+            ApplyEnrichedMetadataToList(_navidromeTracks, trackPath, normalizedCover, normalizedArtist, normalizedAlbum, customCovers);
+            if (!changed)
+            {
+                return;
+            }
+
+            RebuildDerivedCollections(settings.FavoriteOrderPaths);
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (_uiDispatcher.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            _uiDispatcher.Enqueue(Apply);
+        }
+    }
+
+    private static bool ApplyEnrichedMetadataToList(
+        List<TrackModel> tracks,
+        string trackPath,
+        string? coverUrl,
+        string artist,
+        string album,
+        IReadOnlyDictionary<string, string>? customCovers)
     {
         var changed = false;
-        for (var index = 0; index < _tracks.Count; index++)
+        for (var index = 0; index < tracks.Count; index++)
         {
-            var track = _tracks[index];
-            if (!string.Equals(track.Id, e.TrackId, StringComparison.OrdinalIgnoreCase)
-                && !PathsEqual(track.Path, e.TrackPath)
-                && !TrackCoverIdentity.Matches(track.Title, track.Artist, e.Title, e.Artist))
+            var track = tracks[index];
+            if (!PathsEqual(track.Path, trackPath))
             {
                 continue;
             }
 
-            _tracks[index] = track with { CoverPath = e.CoverPath };
-            changed = true;
+            var hasCustomCover = ResolveCustomCoverPath(track, customCovers) is not null;
+            var nextCover = !hasCustomCover
+                && string.IsNullOrWhiteSpace(track.CoverPath)
+                && !string.IsNullOrWhiteSpace(coverUrl)
+                    ? coverUrl
+                    : track.CoverPath;
+            var nextArtist = ItunesCatalogService.IsPlaceholderMetadata(track.Artist) && artist.Length > 0
+                ? artist
+                : track.Artist;
+            var nextAlbum = ItunesCatalogService.IsPlaceholderMetadata(track.Album) && album.Length > 0
+                ? album
+                : track.Album;
+
+            var updated = track with
+            {
+                CoverPath = nextCover,
+                Artist = nextArtist,
+                Album = nextAlbum,
+                AlbumArtist = ItunesCatalogService.IsPlaceholderMetadata(track.AlbumArtist) ? null : track.AlbumArtist
+            };
+            var customCoverAfterEnrich = ResolveCustomCoverPath(updated, customCovers);
+            if (customCoverAfterEnrich is not null)
+            {
+                updated = updated with { CoverPath = customCoverAfterEnrich };
+            }
+
+            if (!Equals(updated, track))
+            {
+                tracks[index] = updated;
+                changed = true;
+            }
         }
+
+        return changed;
+    }
+
+    private void ScheduleNavidromeMetadataEnrichment(IReadOnlyList<TrackModel> tracks, SettingsSnapshot settings)
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource? next = null;
+
+        var candidates = settings.OnlineModeEnabled
+            ? tracks
+                .Where(track => NavidromeTrackIdentity.IsNavidromeTrack(track)
+                    && (string.IsNullOrWhiteSpace(track.CoverPath)
+                        || ItunesCatalogService.IsPlaceholderMetadata(track.Artist)))
+                .Take(MaxNavidromeEnrichmentPerSync)
+                .ToList()
+            : [];
+
+        lock (_scanSync)
+        {
+            previous = _enrichmentCancellation;
+            if (candidates.Count > 0)
+            {
+                next = new CancellationTokenSource();
+            }
+            _enrichmentCancellation = next;
+        }
+
+        CancelSafely(previous);
+
+        if (next is not null)
+        {
+            _ = EnrichNavidromeTracksAsync(candidates, next);
+        }
+    }
+
+    private static void CancelSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task EnrichNavidromeTracksAsync(
+        IReadOnlyList<TrackModel> candidates,
+        CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        using var concurrency = new SemaphoreSlim(MaxNavidromeEnrichmentConcurrency, MaxNavidromeEnrichmentConcurrency);
+        try
+        {
+            var tasks = candidates.Select(async candidate =>
+            {
+                await concurrency.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    var metadata = await _coverService.TryResolveAutomaticMetadataAsync(candidate, token).ConfigureAwait(false);
+                    if (metadata is { HasAny: true } && !token.IsCancellationRequested)
+                    {
+                        ApplyEnrichedMetadata(candidate.Path, metadata.CoverUrl, metadata.Artist, metadata.Album);
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                }
+                catch (Exception exception)
+                {
+                    StartupLog.Write($"library.navidrome.enrich.failed: {OnlineProviderLogSanitizer.Describe(exception)}");
+                }
+                finally
+                {
+                    concurrency.Release();
+                }
+            });
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"library.navidrome.enrich.batch-failed: {OnlineProviderLogSanitizer.Describe(exception)}");
+        }
+        finally
+        {
+            lock (_scanSync)
+            {
+                if (ReferenceEquals(_enrichmentCancellation, cts))
+                {
+                    _enrichmentCancellation = null;
+                }
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CoverService_CoverChanged(object? sender, CoverChangedEventArgs e)
+    {
+        var changed = ApplyCoverChanged(_tracks, e);
+        ApplyCoverChanged(_localTracks, e);
+        ApplyCoverChanged(_navidromeTracks, e);
 
         if (!changed)
         {
@@ -486,20 +887,62 @@ public sealed partial class LibraryService : ILibraryService
         Notify();
     }
 
-    private static List<TrackModel> BuildTracks(IReadOnlyList<TrackModel> local, SettingsSnapshot settings)
+    private static bool ApplyCoverChanged(List<TrackModel> tracks, CoverChangedEventArgs e)
+    {
+        var changed = false;
+        for (var index = 0; index < tracks.Count; index++)
+        {
+            var track = tracks[index];
+            if (!string.Equals(track.Id, e.TrackId, StringComparison.OrdinalIgnoreCase)
+                && !PathsEqual(track.Path, e.TrackPath)
+                && !TrackCoverIdentity.Matches(track.Title, track.Artist, e.Title, e.Artist))
+            {
+                continue;
+            }
+
+            tracks[index] = track with { CoverPath = e.CoverPath };
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private static List<TrackModel> BuildTracks(
+        IReadOnlyList<TrackModel> local,
+        IReadOnlyList<TrackModel> navidrome,
+        SettingsSnapshot settings)
     {
         var hidden = settings.HiddenTrackPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var favorites = settings.FavoritePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var customCovers = settings.CustomCoverPaths
+            ?? DecodeStringMap(settings.Migration.Values, "library.customCoverPaths");
         var byPath = new Dictionary<string, TrackModel>(StringComparer.OrdinalIgnoreCase);
         foreach (var track in local)
         {
             if (!hidden.Contains(track.Path))
                 byPath.TryAdd(track.Path, track with { IsFavorite = favorites.Contains(track.Path) });
         }
+        foreach (var track in navidrome)
+        {
+            if (hidden.Contains(track.Path))
+            {
+                continue;
+            }
+
+            var customCover = ResolveCustomCoverPath(track, customCovers);
+            byPath.TryAdd(track.Path, track with
+            {
+                CoverPath = customCover ?? track.CoverPath,
+                IsFavorite = favorites.Contains(track.Path)
+            });
+        }
         foreach (var entry in settings.OnlineLibraryTracks ?? [])
         {
             var track = FromEntry(entry);
-            byPath.TryAdd(track.Path, track);
+            if (!NavidromeTrackIdentity.IsNavidromeTrack(track))
+            {
+                byPath.TryAdd(track.Path, track);
+            }
         }
         var ordered = new List<TrackModel>(byPath.Count);
 
@@ -512,8 +955,32 @@ public sealed partial class LibraryService : ILibraryService
         }
 
         ordered.AddRange(byPath.Values.Where(t => !t.IsRemote).OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase));
-        ordered.AddRange(byPath.Values.Where(t => t.IsRemote));
+        ordered.AddRange(byPath.Values.Where(NavidromeTrackIdentity.IsNavidromeTrack).OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase));
+        ordered.AddRange(byPath.Values.Where(t => t.IsRemote && !NavidromeTrackIdentity.IsNavidromeTrack(t)));
         return ordered;
+    }
+
+    private static string? ResolveCustomCoverPath(
+        TrackModel track,
+        IReadOnlyDictionary<string, string>? customCovers)
+    {
+        if (customCovers is null || customCovers.Count == 0)
+        {
+            return null;
+        }
+
+        var identityKey = TrackCoverIdentity.CreateKey(track.Title, track.Artist);
+        foreach (var key in new[] { identityKey, track.Path, track.Id }.Where(value => !string.IsNullOrWhiteSpace(value)))
+        {
+            if (customCovers.TryGetValue(key, out var customCover)
+                && !string.IsNullOrWhiteSpace(customCover)
+                && File.Exists(customCover))
+            {
+                return customCover;
+            }
+        }
+
+        return null;
     }
 
     private static List<string> IncludeUnavailable(IReadOnlyList<string> saved, IEnumerable<TrackModel> tracks) =>
@@ -546,11 +1013,96 @@ public sealed partial class LibraryService : ILibraryService
         var favorites = favoritePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < _tracks.Count; index++)
         {
-            if (_tracks[index].IsRemote) continue;
+            if (_tracks[index].IsRemote && !NavidromeTrackIdentity.IsNavidromeTrack(_tracks[index])) continue;
             _tracks[index] = _tracks[index] with { IsFavorite = favorites.Contains(_tracks[index].Path) };
         }
 
+        for (var index = 0; index < _navidromeTracks.Count; index++)
+        {
+            _navidromeTracks[index] = _navidromeTracks[index] with { IsFavorite = favorites.Contains(_navidromeTracks[index].Path) };
+        }
+
         RebuildDerivedCollections(favoriteOrder);
+    }
+
+    private bool HasEnabledNavidromeServers() =>
+        _navidromeService?.Servers.Any(server => server.Enabled) == true;
+
+    private async Task MergeNavidromeFavoritesAsync(
+        IReadOnlyList<TrackModel> navidromeTracks,
+        SettingsSnapshot settings)
+    {
+        if (navidromeTracks.Count == 0)
+        {
+            return;
+        }
+
+        var syncFavoritesByServer = (_navidromeService?.Servers ?? [])
+            .ToDictionary(server => server.Id, server => server.SyncFavorites, StringComparer.OrdinalIgnoreCase);
+        var hidden = settings.HiddenTrackPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var favorites = settings.FavoritePaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var favoriteSet = favorites.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var favoriteOrder = settings.FavoriteOrderPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var favoriteOrderSet = favoriteOrder.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+
+        foreach (var track in navidromeTracks)
+        {
+            if (!track.IsFavorite || string.IsNullOrWhiteSpace(track.Path) || hidden.Contains(track.Path))
+            {
+                continue;
+            }
+
+            if (NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out _)
+                && syncFavoritesByServer.TryGetValue(serverId, out var syncEnabled)
+                && !syncEnabled)
+            {
+                continue;
+            }
+
+            if (favoriteSet.Add(track.Path))
+            {
+                favorites.Add(track.Path);
+                changed = true;
+            }
+
+            if (favoriteOrderSet.Add(track.Path))
+            {
+                favoriteOrder.Add(track.Path);
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await SaveSettingsAsync(settings with
+            {
+                FavoritePaths = favorites,
+                FavoriteOrderPaths = favoriteOrder
+            });
+        }
+    }
+
+    private async Task SyncNavidromeStarredBestEffortAsync(string serverId, string songId, bool isFavorite)
+    {
+        if (_navidromeService is null)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            var synced = await _navidromeService.SetStarredAsync(serverId, songId, isFavorite, cts.Token);
+            if (!synced)
+            {
+                StartupLog.Write($"library.navidrome.favorite.sync-skipped: server={serverId}, starred={isFavorite}");
+            }
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"library.navidrome.favorite.sync-failed: server={serverId}, starred={isFavorite}, {OnlineProviderLogSanitizer.Describe(exception)}");
+        }
     }
 
     private void ReorderTracksInMemory(IReadOnlyList<string> orderedPaths)
@@ -661,13 +1213,21 @@ public sealed partial class LibraryService : ILibraryService
 
     private (long Revision, CancellationTokenSource Cancellation) BeginScan(CancellationToken cancellationToken)
     {
+        CancellationTokenSource? previousEnrichment;
+        (long Revision, CancellationTokenSource Cancellation) result;
         lock (_scanSync)
         {
+            previousEnrichment = _enrichmentCancellation;
+            _enrichmentCancellation = null;
             _activeScanCancellation?.Cancel();
             _activeScanCancellation?.Dispose();
             _activeScanCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            return (++_scanRevision, _activeScanCancellation);
+            result = (++_scanRevision, _activeScanCancellation);
         }
+
+        CancelSafely(previousEnrichment);
+
+        return result;
     }
 
     private bool IsCurrentScan(long revision)
@@ -807,7 +1367,7 @@ public sealed partial class LibraryService : ILibraryService
     private void RestoreOnlineTracks()
     {
         var settings = _settingsService.Current;
-        ReplaceTracks(BuildTracks([], settings), settings.FavoriteOrderPaths);
+        ReplaceTracks(BuildTracks([], _navidromeTracks, settings), settings.FavoriteOrderPaths);
     }
 
     private static string AlbumIdOf(TrackModel track) => AlbumIdOf(track, ArtistCredits.Primary(track.Artist));
@@ -815,10 +1375,15 @@ public sealed partial class LibraryService : ILibraryService
     private static string AlbumIdOf(TrackModel track, string primary) =>
         $"{AlbumArtistOf(track, primary)}{AlbumKeySeparator}{NormalizeAlbum(track.Album)}";
 
-    private static string AlbumArtistOf(TrackModel track, string primary) => string.IsNullOrWhiteSpace(track.AlbumArtist)
-        ? primary : ArtistCredits.Normalize(track.AlbumArtist);
+    private static string AlbumArtistOf(TrackModel track, string primary) =>
+        ItunesCatalogService.IsPlaceholderMetadata(track.AlbumArtist)
+            ? primary
+            : ArtistCredits.Normalize(track.AlbumArtist!);
 
-    private static string NormalizeAlbum(string? value) => FirstNonEmpty(value, "Unknown Album");
+    private static string NormalizeAlbum(string? value) =>
+        ItunesCatalogService.IsPlaceholderMetadata(value)
+            ? "Unknown Album"
+            : value!.Trim();
 
     private static string FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;

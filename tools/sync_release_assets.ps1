@@ -20,6 +20,10 @@ $target = @($releases | Where-Object { $_.tag_name -ceq "v$Version" -and !$_.pre
 if ($target.Count -ne 1) { throw "Expected one stable release or draft v$Version." }
 $names = @("PrismWave-Setup-$Version.exe")
 if ($LegacyPatches) {
+    $universalName = "PrismWave-Patch-$Version.exe"
+    if (Test-Path -LiteralPath (Join-Path $dir $universalName)) {
+        $names += $universalName
+    }
     $tags = $releases | Where-Object { !$_.draft -and !$_.prerelease } | Select-Object -ExpandProperty tag_name
     $sources = @(Get-PatchSources -Tags $tags -To $Version | Sort-Object { [version]$_ } -Unique)
     foreach ($from in $sources) { $names += "PrismWave-Patch-$from-$Version.exe" }
@@ -32,11 +36,12 @@ $expected = @{}
 foreach ($name in $names) {
     $path = Join-Path $dir $name
     if (!(Test-Path -LiteralPath $path)) {
-        throw "Missing $name. Restore the original payload and run build_installer.ps1 -Version $Version -UniversalPatch."
+        $hint = if ($LegacyPatches) { "build_installer.ps1 -Version $Version -LegacyPatches" } else { "build_installer.ps1 -Version $Version -UniversalPatch" }
+        throw "Missing $name. Restore the original payload and run $hint."
     }
     Assert-ReleaseAsset $path
     foreach ($file in @($path, "$path.sha256")) {
-        $expected[(Split-Path $file -Leaf)] = 'sha256:' + (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        $expected[(Split-Path $file -Leaf)] = 'sha256:' + (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 }
 

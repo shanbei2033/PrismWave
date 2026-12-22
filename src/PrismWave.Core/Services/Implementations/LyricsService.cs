@@ -65,9 +65,9 @@ public sealed class LyricsService : ILyricsService
     private readonly ItunesCatalogService _itunes;
     private readonly CommunityTtmlLyricsClient _communityTtml;
     private readonly HostCooldownGuard _cooldown;
+    private readonly INavidromeService? _navidromeService;
+    private readonly GdStudioCircuitGuard _gdStudioGuard;
     private readonly SemaphoreSlim _cacheWriter = new(1, 1);
-    private readonly object _gdStudioGate = new();
-    private DateTimeOffset _gdStudioLyricsDeferUntil;
 
     internal TimeSpan SourceBudget { get; init; } = TimeSpan.FromSeconds(8);
     internal TimeSpan TranslationBackfillGrace { get; init; } = TimeSpan.FromMilliseconds(1200);
@@ -93,7 +93,9 @@ public sealed class LyricsService : ILyricsService
     public LyricsService(
         ISettingsService settingsService,
         ItunesCatalogService? itunesCatalog,
-        CommunityTtmlLyricsClient? communityTtml = null)
+        CommunityTtmlLyricsClient? communityTtml = null,
+        INavidromeService? navidromeService = null,
+        GdStudioCircuitGuard? gdStudioGuard = null)
         : this(
             settingsService,
             new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }),
@@ -107,12 +109,14 @@ public sealed class LyricsService : ILyricsService
             ttmlCacheDirectory: Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PrismWave",
-                "ttml_index_cache"))
+                "ttml_index_cache"),
+            navidromeService: navidromeService,
+            gdStudioGuard: gdStudioGuard)
     {
     }
 
     public LyricsService(ISettingsService settingsService, HttpClient httpClient, string cacheDirectory)
-        : this(settingsService, httpClient, cacheDirectory, itunesCatalog: null, communityTtml: null, cooldown: null)
+        : this(settingsService, httpClient, cacheDirectory, itunesCatalog: null, communityTtml: null, cooldown: null, navidromeService: null, gdStudioGuard: null)
     {
     }
 
@@ -122,7 +126,9 @@ public sealed class LyricsService : ILyricsService
         string cacheDirectory,
         ItunesCatalogService? itunesCatalog,
         CommunityTtmlLyricsClient? communityTtml = null,
-        HostCooldownGuard? cooldown = null)
+        HostCooldownGuard? cooldown = null,
+        INavidromeService? navidromeService = null,
+        GdStudioCircuitGuard? gdStudioGuard = null)
         : this(
             settingsService,
             httpClient,
@@ -130,7 +136,9 @@ public sealed class LyricsService : ILyricsService
             itunesCatalog,
             communityTtml,
             cooldown,
-            ttmlCacheDirectory: Path.Combine(cacheDirectory, "ttml_index_cache"))
+            ttmlCacheDirectory: Path.Combine(cacheDirectory, "ttml_index_cache"),
+            navidromeService: navidromeService,
+            gdStudioGuard: gdStudioGuard)
     {
     }
 
@@ -141,12 +149,16 @@ public sealed class LyricsService : ILyricsService
         ItunesCatalogService? itunesCatalog,
         CommunityTtmlLyricsClient? communityTtml,
         HostCooldownGuard? cooldown,
-        string ttmlCacheDirectory)
+        string ttmlCacheDirectory,
+        INavidromeService? navidromeService = null,
+        GdStudioCircuitGuard? gdStudioGuard = null)
     {
         _settingsService = settingsService;
         _httpClient = httpClient;
         _cacheDirectory = cacheDirectory;
         _cooldown = cooldown ?? new HostCooldownGuard();
+        _navidromeService = navidromeService;
+        _gdStudioGuard = gdStudioGuard ?? GdStudioCircuitGuard.Shared;
         _amll = new(httpClient, () => CanQuery);
         _itunes = itunesCatalog ?? new ItunesCatalogService(httpClient, () => CanQuery, _cooldown);
         _communityTtml = communityTtml ?? new CommunityTtmlLyricsClient(
@@ -182,12 +194,16 @@ public sealed class LyricsService : ILyricsService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
         var preference = sourceOverride;
         if (preference == null) _settingsService.Current.PreferredLyricsSources?.TryGetValue(GetTrackKey(track), out preference);
-        var local = LyricsDocumentModel.Empty(track.IsRemote || preference == OnlineSource ? OnlineSource : LocalSource);
+        var local = LyricsDocumentModel.Empty((track.IsRemote && !isNavidrome) || preference == OnlineSource ? OnlineSource : LocalSource);
         if (preference != null) preference = NormalizeSource(preference);
-        if (!track.IsRemote && !forceOnline && preference == LocalSource)
-            return await LoadLocalLyricsAsync(track, cancellationToken);
+        if (!forceOnline && preference == LocalSource)
+        {
+            if (!track.IsRemote) return await LoadLocalLyricsAsync(track, cancellationToken);
+            if (isNavidrome) return await LoadNavidromeServerLyricsAsync(track, cancellationToken);
+        }
 
         var cached = await LoadCacheAsync(track, cancellationToken);
         if (!forceOnline && cached.SelectionKind == LyricsSelectionKind.Manual) return cached;
@@ -200,15 +216,38 @@ public sealed class LyricsService : ILyricsService
         var best = forceOnline ? LyricsDocumentModel.Empty(OnlineSource) : Better(local, cached);
         if (CanQuery)
         {
-            best = await ResolveAsync(track, best, cancellationToken);
+            best = await ResolveAsync(
+                track,
+                best,
+                cancellationToken,
+                includeNavidromeServer: isNavidrome && !forceOnline && preference != OnlineSource);
             if (!best.IsEmpty && best.Source == OnlineSource && !ReferenceEquals(best.Lines, cached.Lines))
                 await SaveCacheAsync(track, best, cancellationToken, forceOnline ? cached : null);
         }
-        else best = Better(best, cached) with { LookupIncomplete = true };
-        if (best.IsEmpty && !track.IsRemote && sourceOverride == null && (preference == OnlineSource || forceOnline))
+        else if (isNavidrome)
         {
-            local = await LoadLocalLyricsAsync(track, cancellationToken);
-            if (!local.IsEmpty) return local;
+            if (preference != OnlineSource)
+            {
+                var serverDoc = await LoadNavidromeServerLyricsAsync(track, cancellationToken);
+                best = Better(best, serverDoc);
+            }
+            best = Better(best, cached);
+            if (best.IsEmpty) best = best with { LookupIncomplete = true };
+        }
+        else best = Better(best, cached) with { LookupIncomplete = true };
+
+        if (best.IsEmpty && sourceOverride == null && (preference == OnlineSource || forceOnline))
+        {
+            if (!track.IsRemote)
+            {
+                local = await LoadLocalLyricsAsync(track, cancellationToken);
+                if (!local.IsEmpty) return local;
+            }
+            else if (isNavidrome)
+            {
+                var serverDoc = await LoadNavidromeServerLyricsAsync(track, cancellationToken);
+                if (!serverDoc.IsEmpty) return serverDoc;
+            }
         }
         return best;
     }
@@ -283,7 +322,12 @@ public sealed class LyricsService : ILyricsService
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!CanQuery) return [];
-        var text = string.IsNullOrWhiteSpace(query) ? BuildDefaultQuery(track) : query.Trim();
+        var lookupTrack = track with
+        {
+            Artist = ItunesCatalogService.CleanMetadata(track.Artist),
+            Album = ItunesCatalogService.CleanMetadata(track.Album)
+        };
+        var text = string.IsNullOrWhiteSpace(query) ? BuildDefaultQuery(lookupTrack) : query.Trim();
         if (text.Length == 0 || text.Contains("://") || Path.IsPathRooted(text)) return [];
 
         var settings = _settingsService.Current;
@@ -294,16 +338,16 @@ public sealed class LyricsService : ILyricsService
             ? lookup.Run("lrclib", async ct => await RequestSearchAsync(text, ct))
             : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
         var qqTask = settings.QqLyricsEnabled
-            ? lookup.Run("qq", async ct => await SearchQqLyricsAsync(track, text, ct))
+            ? lookup.Run("qq", async ct => await SearchQqLyricsAsync(lookupTrack, text, ct))
             : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
         var neteaseTask = settings.NetEaseLyricsEnabled
-            ? lookup.Run("netease", async ct => await SearchNeteaseLyricsAsync(track, text, ct))
+            ? lookup.Run("netease", async ct => await SearchNeteaseLyricsAsync(lookupTrack, text, ct))
             : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
         var kugouTask = settings.KugouLyricsEnabled
-            ? lookup.Run("kugou", async ct => await SearchKugouLyricsAsync(track, text, ct))
+            ? lookup.Run("kugou", async ct => await SearchKugouLyricsAsync(lookupTrack, text, ct))
             : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
         var gdStudioTask = settings.GdStudioLyricsEnabled && !IsGdStudioLyricsThrottled()
-            ? lookup.Run("gdstudio", async ct => await SearchGdStudioLyricsAsync(track, text, ct))
+            ? lookup.Run("gdstudio", async ct => await SearchGdStudioLyricsAsync(lookupTrack, text, ct))
             : Task.FromResult<IReadOnlyList<LyricsSearchResultModel>?>(Array.Empty<LyricsSearchResultModel>());
         var amllTask = settings.AmllLyricsEnabled
             ? lookup.Run("AMLL", async ct => await _amll.SearchManualAsync(text, ct))
@@ -313,8 +357,8 @@ public sealed class LyricsService : ILyricsService
         cancellationToken.ThrowIfCancellationRequested();
 
         var amll = groups[5] ?? [];
-        var others = ScoreResults(groups.Take(5).SelectMany(g => g ?? []), track, text).Take(Math.Max(0, 20 - amll.Count));
-        var results = ScoreResults(others.Concat(amll), track, text).ToList();
+        var others = ScoreResults(groups.Take(5).SelectMany(g => g ?? []), lookupTrack, text).Take(Math.Max(0, 20 - amll.Count));
+        var results = ScoreResults(others.Concat(amll), lookupTrack, text).ToList();
         if (results.Count == 0 && lookup.Incomplete) throw new HttpRequestException("歌词源暂不可用，请稍后重试");
         return results;
     }
@@ -404,7 +448,8 @@ public sealed class LyricsService : ILyricsService
         TrackModel track, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!CanQuery || (!track.IsRemote && _settingsService.Current.PreferredLyricsSources?.TryGetValue(
+        var canPreferLocal = !track.IsRemote || NavidromeTrackIdentity.IsNavidromeTrack(track);
+        if (!CanQuery || (canPreferLocal && _settingsService.Current.PreferredLyricsSources?.TryGetValue(
                 GetTrackKey(track), out var source) == true && source == LocalSource)) return null;
         var cached = await LoadCacheAsync(track, cancellationToken);
         if (cached.SelectionKind == LyricsSelectionKind.Manual) return null;
@@ -417,7 +462,11 @@ public sealed class LyricsService : ILyricsService
 
     private sealed record PendingSource(string Provider, bool IsTranslator, Task<LyricsDocumentModel?> Task);
 
-    private async Task<LyricsDocumentModel> ResolveAsync(TrackModel track, LyricsDocumentModel best, CancellationToken token)
+    private async Task<LyricsDocumentModel> ResolveAsync(
+        TrackModel track,
+        LyricsDocumentModel best,
+        CancellationToken token,
+        bool includeNavidromeServer = false)
     {
         var settings = _settingsService.Current;
         using var lookup = new Lookup(SourceBudget, token);
@@ -425,10 +474,27 @@ public sealed class LyricsService : ILyricsService
 
         var direct = GetNeteaseCandidate(track);
         var qqMid = AmllLyricsClient.ExtractQqMid(track);
-        track = track with { Title = AmllLyricsClient.Title(track) };
-        var query = string.Join(" ", new[] { track.Title, track.Artist }.Where(v => !string.IsNullOrWhiteSpace(v)));
+        var cleanArtist = ItunesCatalogService.CleanMetadata(track.Artist);
+        var cleanAlbum = ItunesCatalogService.CleanMetadata(track.Album);
+        var lookupTrack = track with
+        {
+            Title = AmllLyricsClient.Title(track),
+            Artist = cleanArtist,
+            Album = cleanAlbum
+        };
+        var query = string.Join(" ", new[] { lookupTrack.Title, lookupTrack.Artist }.Where(v => !string.IsNullOrWhiteSpace(v)));
         var pending = new List<PendingSource>();
         var confirmedInstrumental = false;
+
+        if (includeNavidromeServer && _navidromeService is not null)
+        {
+            pending.Add(new PendingSource(
+                NavidromeTrackIdentity.ProviderKey,
+                IsTranslator: false,
+                lookup.Run(NavidromeTrackIdentity.ProviderKey, ct => LoadNavidromeServerLyricsNullableAsync(track, ct))));
+        }
+
+        track = lookupTrack;
 
         if (settings.NetEaseLyricsEnabled)
         {
@@ -969,7 +1035,8 @@ public sealed class LyricsService : ILyricsService
 
     public string GetPreferredSource(TrackModel track)
     {
-        if (track.IsRemote)
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
+        if (track.IsRemote && !isNavidrome)
         {
             return OnlineSource;
         }
@@ -978,7 +1045,7 @@ public sealed class LyricsService : ILyricsService
         var sources = _settingsService.Current.PreferredLyricsSources;
         return sources is not null && sources.TryGetValue(key, out var source)
             ? NormalizeSource(source)
-            : LocalSource;
+            : isNavidrome ? OnlineSource : LocalSource;
     }
 
     public double GetOffsetSeconds(TrackModel track)
@@ -991,11 +1058,12 @@ public sealed class LyricsService : ILyricsService
     public Task SetPreferredSourceAsync(TrackModel track, string source)
     {
         var key = GetTrackKey(track);
+        var isNonNavidromeRemote = track.IsRemote && !NavidromeTrackIdentity.IsNavidromeTrack(track);
         var sources = new Dictionary<string, string>(
             _settingsService.Current.PreferredLyricsSources ?? new Dictionary<string, string>(),
             StringComparer.OrdinalIgnoreCase)
         {
-            [key] = track.IsRemote ? OnlineSource : NormalizeSource(source)
+            [key] = isNonNavidromeRemote ? OnlineSource : NormalizeSource(source)
         };
         return _settingsService.SaveAsync(_settingsService.Current with { PreferredLyricsSources = sources });
     }
@@ -1017,6 +1085,61 @@ public sealed class LyricsService : ILyricsService
         }
 
         return _settingsService.SaveAsync(_settingsService.Current with { LyricsOffsets = offsets });
+    }
+
+    private async Task<LyricsDocumentModel?> LoadNavidromeServerLyricsNullableAsync(
+        TrackModel track,
+        CancellationToken cancellationToken)
+    {
+        var document = await LoadNavidromeServerLyricsAsync(track, cancellationToken);
+        return document.IsEmpty ? null : document;
+    }
+
+    private async Task<LyricsDocumentModel> LoadNavidromeServerLyricsAsync(
+        TrackModel track,
+        CancellationToken cancellationToken)
+    {
+        if (_navidromeService is null
+            || !NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out var songId))
+        {
+            return LyricsDocumentModel.Empty(LocalSource);
+        }
+
+        try
+        {
+            var cleanArtist = ItunesCatalogService.CleanMetadata(track.Artist);
+            var raw = await _navidromeService.TryGetServerLyricsAsync(
+                serverId,
+                songId,
+                cleanArtist.Length > 0 ? cleanArtist : null,
+                track.Title,
+                cancellationToken);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return LyricsDocumentModel.Empty(LocalSource);
+            }
+
+            var document = LyricsParser.Parse(
+                raw,
+                track.DurationSeconds,
+                LocalSource,
+                NavidromeTrackIdentity.ProviderKey);
+            if (!document.IsEmpty)
+            {
+                StartupLog.Write($"lyrics.navidrome.server: lines={document.Lines.Count}, synced={document.IsSynced}");
+            }
+
+            return document;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"lyrics.navidrome.server.failed: {OnlineProviderLogSanitizer.Describe(exception)}");
+            return LyricsDocumentModel.Empty(LocalSource);
+        }
     }
 
     private async Task<LyricsDocumentModel> LoadLocalLyricsAsync(
@@ -1522,14 +1645,21 @@ public sealed class LyricsService : ILyricsService
         TrackModel track,
         CancellationToken cancellationToken)
     {
+        var cleanArtist = ItunesCatalogService.CleanMetadata(track.Artist);
+        if (cleanArtist.Length == 0)
+        {
+            return null;
+        }
+
+        var cleanAlbum = ItunesCatalogService.CleanMetadata(track.Album);
         var parameters = new Dictionary<string, string>
         {
             ["track_name"] = track.Title,
-            ["artist_name"] = track.Artist
+            ["artist_name"] = cleanArtist
         };
-        if (!string.IsNullOrWhiteSpace(track.Album))
+        if (cleanAlbum.Length > 0)
         {
-            parameters["album_name"] = track.Album;
+            parameters["album_name"] = cleanAlbum;
         }
 
         if (track.DurationSeconds > 0)
@@ -2231,29 +2361,7 @@ public sealed class LyricsService : ILyricsService
         }
     }
 
-    private bool IsGdStudioLyricsThrottled()
-    {
-        lock (_gdStudioGate)
-        {
-            return DateTimeOffset.UtcNow < _gdStudioLyricsDeferUntil;
-        }
-    }
-
-    private void RecordGdStudioLyricsThrottle(HttpResponseMessage response)
-    {
-        var delay = response.Headers.RetryAfter?.Delta
-            ?? (response.Headers.RetryAfter?.Date is { } dt ? dt - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(60));
-        if (delay < TimeSpan.FromSeconds(60)) delay = TimeSpan.FromSeconds(60);
-        if (delay > TimeSpan.FromMinutes(15)) delay = TimeSpan.FromMinutes(15);
-        var until = DateTimeOffset.UtcNow + delay;
-        lock (_gdStudioGate)
-        {
-            if (until > _gdStudioLyricsDeferUntil)
-            {
-                _gdStudioLyricsDeferUntil = until;
-            }
-        }
-    }
+    private bool IsGdStudioLyricsThrottled() => _gdStudioGuard.IsDeferred(isPlayback: false);
 
     private async Task<IReadOnlyList<LyricsSearchResultModel>> SearchGdStudioLyricsAsync(
         TrackModel track,
@@ -2407,16 +2515,31 @@ public sealed class LyricsService : ILyricsService
             request.Headers.Referrer = new Uri("https://music.gdstudio.xyz/");
         }
 
+        var isGdStudio = trackGdStudioThrottle || GdStudioCircuitGuard.IsGdStudioHost(host);
+        IDisposable? gdStudioSlot = null;
+        if (isGdStudio)
+        {
+            if (_gdStudioGuard.IsDeferred(isPlayback: false)) return null;
+            gdStudioSlot = await _gdStudioGuard.AcquireSlotAsync(cancellationToken);
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(DefaultRequestTimeout);
 
         try
         {
+            if (isGdStudio && _gdStudioGuard.IsDeferred(isPlayback: false)) return null;
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
-            if (trackGdStudioThrottle && response.StatusCode == HttpStatusCode.TooManyRequests)
+            if (isGdStudio && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
             {
-                RecordGdStudioLyricsThrottle(response);
+                _gdStudioGuard.RecordRateLimit(isPlayback: false, response.Headers.RetryAfter);
+                return null;
+            }
+
+            if (isGdStudio && (int)response.StatusCode >= 500)
+            {
+                _gdStudioGuard.RecordTransientFailure(isPlayback: false);
                 return null;
             }
 
@@ -2453,9 +2576,23 @@ public sealed class LyricsService : ILyricsService
 
             return JsonDocument.Parse(text);
         }
+        catch (HttpRequestException) when (isGdStudio)
+        {
+            _gdStudioGuard.RecordTransientFailure(isPlayback: false);
+            throw;
+        }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (isGdStudio)
+            {
+                _gdStudioGuard.RecordTransientFailure(isPlayback: false);
+            }
+
             throw new TimeoutException();
+        }
+        finally
+        {
+            gdStudioSlot?.Dispose();
         }
     }
 
@@ -2865,7 +3002,7 @@ public sealed class LyricsService : ILyricsService
 
     private static string BuildDefaultQuery(TrackModel track)
     {
-        return string.Join(" ", new[] { AmllLyricsClient.Title(track), track.Artist }
+        return string.Join(" ", new[] { AmllLyricsClient.Title(track), ItunesCatalogService.CleanMetadata(track.Artist) }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 

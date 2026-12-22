@@ -196,6 +196,7 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
         var bitrate = 0;
         var sampleRate = 0;
         var channels = 0;
+        var bitsPerSample = 0;
         var codec = Path.GetExtension(file).TrimStart('.').ToUpperInvariant();
         string? coverPath = null;
         var waveInfo = Path.GetExtension(file).Equals(".wav", StringComparison.OrdinalIgnoreCase)
@@ -216,6 +217,7 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
             bitrate = taggedFile.Properties.AudioBitrate;
             sampleRate = taggedFile.Properties.AudioSampleRate;
             channels = taggedFile.Properties.AudioChannels;
+            bitsPerSample = taggedFile.Properties.BitsPerSample;
             codec = taggedFile.Properties.Codecs.FirstOrDefault()?.Description ?? codec;
             coverPath = ExtractCover(file, taggedFile.Tag.Pictures);
         }
@@ -259,7 +261,8 @@ public sealed class LocalMusicScanner : ILocalMusicScanner
             FileSizeBytes: fileSize,
             Codec: codec,
             Genre: genre,
-            AlbumArtist: albumArtist);
+            AlbumArtist: albumArtist,
+            BitsPerSample: bitsPerSample);
     }
 
     private static WaveInfo ReadWaveInfo(string file)

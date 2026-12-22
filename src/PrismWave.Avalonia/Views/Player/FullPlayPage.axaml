@@ -75,8 +75,8 @@
         <ColumnDefinition Width="58*" />
       </Grid.ColumnDefinitions>
       <!-- 左列：播放器 -->
-      <Grid RowDefinitions="*,Auto,Auto,Auto,Auto,*" RowSpacing="14" MaxWidth="520" HorizontalAlignment="Center">
-        <Viewbox Grid.Row="1" MaxWidth="420" MaxHeight="420" Margin="0,0,0,4" Stretch="Uniform" ClipToBounds="False">
+      <Grid x:Name="FullPlayLeftColumn" VerticalAlignment="Center" RowDefinitions="*,Auto,Auto,Auto" RowSpacing="12" MaxWidth="460" HorizontalAlignment="Stretch">
+        <Viewbox Grid.Row="0" MaxWidth="420" MaxHeight="420" Margin="0,0,0,4" Stretch="Uniform" HorizontalAlignment="Center" ClipToBounds="False">
           <Border x:Name="FullPlayCover" Width="420" Height="420"
                   CornerRadius="16" DoubleTapped="FullPlayCover_DoubleTapped" Cursor="Hand"
                   RenderTransformOrigin="50%,50%">
@@ -92,18 +92,26 @@
           </Border>
         </Viewbox>
 
-        <StackPanel Grid.Row="2" MaxWidth="500" Spacing="3">
-          <TextBlock Text="{Binding CurrentTitle}" FontSize="28" FontWeight="SemiBold"
+        <StackPanel Grid.Row="1" Spacing="3" HorizontalAlignment="Stretch">
+          <TextBlock x:Name="FullPlayTitleText" Text="{Binding CurrentTitle}" FontSize="28" FontWeight="SemiBold"
                      Foreground="{StaticResource PrismTextPrimaryBrush}" TextAlignment="Center"
-                     TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-          <TextBlock Text="{Binding CurrentArtist}" FontSize="15"
+                     HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+          <TextBlock x:Name="FullPlayArtistText" Text="{Binding CurrentArtist}" FontSize="15"
                      Foreground="{StaticResource PrismTextSecondaryBrush}" TextAlignment="Center"
-                     TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                     HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+          <playback:AudioQualityBadge x:Name="AudioQualityBadge"
+                                      Margin="0,7,0,0"
+                                      HorizontalAlignment="Center"
+                                      IsVisible="{Binding HasAudioQualityBadge}"
+                                      BadgeText="{Binding AudioQualityBadgeLabel}"
+                                      DetailText="{Binding AudioQualityDetailText}"
+                                      IconKind="{Binding AudioQualityIconKind}"
+                                      TrackIdentity="{Binding CurrentTrack}" />
         </StackPanel>
 
-        <Grid x:Name="FullPlayTransportGrid" Grid.Row="3" HorizontalAlignment="Center" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="7">
-          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-            <Button Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+        <Grid x:Name="FullPlayTransportGrid" Grid.Row="2" HorizontalAlignment="Stretch" ColumnDefinitions="*,Auto,Auto,Auto,*" ColumnSpacing="7">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Button x:Name="FullPlayFavoriteButton" Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
                     Command="{Binding ToggleCurrentFavoriteCommand}" IsEnabled="{Binding CanFavoriteCurrentTrack}">
               <TextBlock Text="{Binding CurrentFavoriteGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Button>
@@ -125,18 +133,21 @@
                   Command="{Binding NextCommand}">
             <TextBlock Text="&#xE893;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Button>
-          <Button Classes="flat" Grid.Column="4" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8" x:Name="QueueButton" Click="FullPlayQueueButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}">
-            <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Button>
-          <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <TextBlock Text="&#xE995;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
-            <Slider x:Name="VolumeSlider" Classes="filledProgress volume" Width="76" Minimum="0" Maximum="1" SmallChange="0.01"
-                    ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
-                    Value="{Binding Volume, Mode=OneWay}" ValueChanged="VolumeSlider_ValueChanged" />
+          <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="7" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Button Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8" x:Name="QueueButton" Click="FullPlayQueueButton_Click" ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}">
+              <TextBlock Text="&#xE8FD;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="FullPlayVolumeButton" Classes="flat" Width="42" Height="42" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="8"
+                    Click="FullPlayVolumeButton_Click"
+                    PointerWheelChanged="FullPlayVolume_PointerWheelChanged"
+                    ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
+                    AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}">
+              <TextBlock x:Name="FullPlayVolumeGlyph" Text="{Binding VolumeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
           </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="4" ColumnDefinitions="48,*,48" ColumnSpacing="10">
+        <Grid Grid.Row="3" ColumnDefinitions="48,*,48" ColumnSpacing="10">
           <TextBlock Text="{Binding PositionLabel}" Classes="caption" HorizontalAlignment="Right" VerticalAlignment="Center" />
           <playback:PlaybackSeekSlider x:Name="SeekSlider" Classes="filledProgress" IsEnabled="{Binding CanSeek}" AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackProgress}" Grid.Column="1" Minimum="0"
                   Maximum="{Binding SeekMaximum, Mode=OneWay}"
@@ -222,6 +233,26 @@
             Click="BackButton_Click" Background="Transparent" Padding="0" BorderThickness="0" BorderBrush="Transparent" CornerRadius="8">
       <TextBlock Classes="fullPlayBackIcon" Text="&#xE72B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Button>
+    <Canvas x:Name="FullPlayVolumeOverlay" Background="{x:Null}">
+      <media:AnimatedReveal x:Name="FullPlayVolumeReveal" ClosedOffsetY="8" EnterDuration="0:0:0.18" ExitDuration="0:0:0.15">
+        <Border x:Name="FullPlayVolumePopover"
+                CornerRadius="12"
+                Padding="12,8"
+                Background="#CC1E1E26"
+                BorderBrush="#22FFFFFF"
+                BorderThickness="1"
+                PointerWheelChanged="FullPlayVolume_PointerWheelChanged">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Text="{Binding VolumeGlyph}" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                       FontSize="15" Foreground="{StaticResource PrismTextPrimaryBrush}" VerticalAlignment="Center" />
+            <Slider x:Name="VolumeSlider" Classes="filledProgress volume" Width="112" Minimum="0" Maximum="1" SmallChange="0.01"
+                    ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
+                    AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
+                    Value="{Binding Volume, Mode=OneWay}" ValueChanged="VolumeSlider_ValueChanged" />
+          </StackPanel>
+        </Border>
+      </media:AnimatedReveal>
+    </Canvas>
     <media:AnimatedReveal x:Name="FullPlayQueueOverlay" Margin="0,46,0,0" ClosedOffsetY="0">
       <Grid>
         <Border x:Name="FullPlayQueueBackdrop" Background="Transparent" PointerPressed="FullPlayQueueBackdrop_PointerPressed" />

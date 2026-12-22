@@ -1,6 +1,6 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-21（`main`，已发布版本 2.6.0）
+更新于 2026-12-22（`main`，已发布版本 2.7.0）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
@@ -9,6 +9,52 @@
 **用户于 2026-12-20 明确要求：每次修完 Bug，都必须主动启动包含本次修复的最新 Avalonia 构建版，无需等待用户再次提出。** 此要求同样适用于 Core、后台逻辑和非界面修复，优先于下方历史记录。
 
 完成构建和相关回归后，通过终端启动本次构建生成的程序，核对进程路径、PID 和主窗口响应。**交付时保留最新窗口运行，方便用户直接体验，除非用户明确要求关闭。** 若验证后又修改了源码，须重新构建并启动更新后的版本。构建或启动失败时应排查并如实说明，不能用旧安装版、旧进程或仅有的测试结果代替。
+
+## 长期要求：发版格式规范与全版本通用增量更新包（2026-12-22 生效）
+
+**用户于 2026-12-22 明确要求，后续每次正式发版均必须严格遵循以下两条规范：**
+
+1. **GitHub Release 固定写作格式**：
+   - 版本说明文件同步保存为 `docs/releases/vX.Y.Z.md`，GitHub Release 标题统一为 `PrismWave X.Y.Z`，Tag 为 `vX.Y.Z`。
+   - 正文结构严格沿用历史版本格式：首行一句话总览（`- 发布 PrismWave X.Y.Z，...`）→ `### feat`（新功能条目）→ `### fix`（问题修复与体验优化条目）→ `### 安装与更新`（说明单份全版本通用增量补丁与完整安装包用法），中英文 README 同步更新版本号与更新摘要。
+2. **每版必打“每个历史版本都能用”的通用增量更新包**：
+   - 必须通过 `.\tools\build_installer.ps1 -Version X.Y.Z` 打包完整安装包 `PrismWave-Setup-X.Y.Z.exe` 及**单份全版本通用增量补丁 `PrismWave-Patch-X.Y.Z.exe`**（以 `2.5.0` 为运行时基线，自动扫描 `artifacts/release-v2.5.0/` 起直至上一正式版的全部历史 `payload-win-x64/`，包含所有变更与新增文件并清理废弃文件、支持失败原子回滚，同时兼容应用内 `/UPDATE` 一键更新与手动双击升级，确保 `2.5.0+` 每一个已安装版本都能用同一份小体积增量包直接升级，跨小版本与跨大版本均适用）。
+   - 发布后必须执行 `.\tools\sync_release_assets.ps1 -Version X.Y.Z -Upload` 完成 4 份附件（Setup + Patch 及各自 `.sha256`）上传与远端 SHA-256 一致性核验；严禁覆盖或删除任何历史版本的 `artifacts/release-v*/payload-win-x64/` 原始基线目录。
+
+## 2026-12-22 · PrismWave 2.7.0 发布（Navidrome 远程音乐库、FullPlay 音质标签与对齐重塑、HITS 电台 2.0 云端流光三态重构、大陆网络/封面加速与通用增量更新升级）
+
+本轮基于 `2.6.0` 完整落地 Navidrome / Subsonic 协议接入、FullPlay 布局居中与实时音质标签、HITS 电台 `PRISM-RADIO-V1` 云端曲库与 FullPlay 同源三态无边界流光重塑、大陆弱网与封面四项同源底层修复、首页隐藏滚动条以及全版本通用增量补丁双模式升级，版本号统一至 `2.7.0`（[版本说明](docs/releases/v2.7.0.md)）。保留所有本地未跟踪的 `artifacts/`、`pics/`、`.tmp/`、`website/` 与本地材料。
+
+### 1. Navidrome / Subsonic（OpenSubsonic v1.16.1）远程音乐库接入
+- 新增 `Models/NavidromeModels.cs`、`Services/Contracts/INavidromeService.cs`、`Services/Implementations/NavidromeService.cs`、`ViewModels/Settings/NavidromeSettingsViewModel.cs` 与 `Views/Library/Dialogs/NavidromeServerDialog.cs`，并打通 `LibraryService`、`PlaybackService`、`OnlinePlaybackResolver`、`OnlineAudioCache`、`CoverService`、`LyricsService`、`ArtistPhotoService`、`RemoteCoverStore`（自定义 `subsonic-cover` 协议与动态签名解析）。
+- 支持多服务器管理、实时曲库扫描同步与在线流式播放，与本地/在线曲库完全无缝融合；经本机官方 `navidrome.exe 0.65.0` 沙盒 + 5 首完全无标签音频实测，5/5 完整触发自动元数据补齐（高清封面、歌手/专辑识别、双语逐字歌词与歌手头像）。
+
+### 2. FullPlay 布局对齐、弹出音量与 `libmpv` 实时音质标签
+- 重排 `FullPlayPage.axaml(.cs)` 左列播放控制为对称 3-1-3 网格（`*,Auto,Auto,Auto,*`），将歌名、歌手与居中圆形播放暂停键严格锁死在同一竖直中轴；音量条收纳为 `FullPlayVolumeButton` 触发的悬浮弹窗并支持滚轮调节。
+- 新增 `Models/AudioQualityModels.cs`、`MpvPlaybackEngine.ReadAudioQuality()` 与零高光哑光模糊亚克力控件 `Controls/Playback/AudioQualityBadge.cs`（严禁加高光/外发光，点击原地横向平滑展开，仅展示音频规格与实时码率，切歌与点击外部自动收起）。
+
+### 3. HITS 电台 2.0：云端曲库同步、FullPlay 同源三态无边界流光 UI 与音源补强
+- **云端优先 + 本地缓存 + 内置兜底（`PrismRadioCatalogEngine.cs`、`HitsService.cs`、内置 `Resources/radio-catalog-v1.json`）**：启动 0ms 同步读取 `%LocalAppData%\PrismWave\radio\radio-catalog-v1.json`（缺失回退内置兜底库），后台 6 小时 TTL 竞速 3 条 CDN 同步 `shanbei2033/prismwave-hits` 的 `radio/radio-catalog-v1.json`，严格校验后原子落盘并线程安全热替换（播放中保护当前曲目不被中途掐断）。
+- **逐帧 `HITS` 进场动画与 FullPlay 同源三态界面（`Controls/HitsIntro.cs`、`Views/Hits/HitsStatusPage.axaml(.cs)`、`StableCoverImage.cs`）**：
+  - 保留 `H` 左入、`TS` 右入、玫瑰红 `I` 顶落拼合 `HITS` 再划走的进场动画；主界面全面对齐经典 FullPlay，复用 `FullPlayBackdrop` 动态流光背景、`CoverTiltPresenter`、`AudioQualityBadge` 与弹出音量条，删除封面下方频道说明小字，彻底清除页内所有 `ToolTip` 浮窗，并新增 `StableCoverImage.HasArtwork` 杜绝封面占位音符叠影。
+  - **三态交互**：默认居中大封面 + 右边缘无边框圆润胶囊 `<` 箭头（`CornerRadius="19"`）；点击滑出 **方案 A 无边界融于流光**的右侧节目单（顶部去重 `FM` 的半透明分段胶囊 4 频道切换 + 无横线留白列表 + 上下 `OpacityMask` 羽化渐隐 + 隐藏滚动条 + 最右缘无边框 `>` 箭头，主舞台平滑左移绝不遮挡）；点击音量右侧歌词按钮原地缩小左移封面与控件并在右侧展开只读 `LyricsStage`（歌词态自动收起并禁用节目单）。
+- **严格直播槽位与高命中音源补强（`HitsStatusViewModel.cs`、`HitsStatusViewModel.Fallback.cs`、`OnlineProviderTrackModel.cs`、`OnlineProviderService.cs`、`PlaybackService.HitsSession.cs`、`PlaybackViewModel.cs`）**：
+  - 彻底移除自动连跳逻辑，无可用音源时严格停留在实时直播槽位并提示「当前曲目暂无可用音源」+ 手动「重试」按钮，时段自然结束后自动切入下一首。
+  - 补接 `BackupSources`（LX / JSON 备用源）并发竞速、为云端 94 首 `live-*` `210s` 占位时长曲目放宽完整录音校验（`75s..600s`，仍严拒 30s 试听）、规范化弯引号与剥离 `(feat. ...)`/无害重制版标签、解析网易云 `ar[].tns`/`al.tns` 跨语言别名并新增 Stage 3 专辑+歌手兜底与钢琴/伴奏版拦截、为单候选设置 6.5s 独立超时预算；接入 `IUiDispatcher` 根除进页 UI 线程竞态未自动开播问题，并在 HITS 会话中同步实时刷新 `libmpv` 音质。
+
+### 4. 大陆弱网加速、封面三源并发、首页细节与通用增量更新升级
+- **GDStudio 全局共享熔断（`Infrastructure/GdStudioCircuitGuard.cs`、`OnlineProviderService.cs`、`LyricsService.cs`）**：音源与歌词共享全局并发上限（2）与 `429` 冷却熔断器，触发 429 立即短路让位给国内直连与备用音源。
+- **首页趋势三 CDN 竞速 & 隐藏滚动条（`SampleOnlineHomeService.cs`、`HomePage.axaml`）**：补齐 `fastly.jsdelivr.net`，改为 0ms 双 CDN 竞速 + 300ms 延迟 `raw.githubusercontent.com` 兜底；仅隐藏首页右侧垂直滚动条并对齐左右对称留白（滚轮正常滚动，其他页面保持滚动条）。
+- **封面大陆三源并发与海外失效救援（`ICoverService.cs`、`CoverService.cs`、`RemoteCoverStore.cs`、`HomeViewModel.cs`）**：自动封面升级为 iTunes + 网易云 + QQ 音乐 `<= 2.6s` 并行竞速（含网易云跨语言别名与专辑兜底，海外慢源移出主链路）；电台封面 4 并发可重试加载；首页遇到海外失效/慢图床封面自动触发大陆高清封面救援。
+- **通用增量补丁双模式升级（`tools/setup.iss`、`update.iss`、`patch.iss`、`build_patch.ps1`、`UpdateService*.cs`）**：为已发布 `v2.6.0` 补齐 `2.5.0–2.5.4 → 2.6.0` 桥接补丁后，进一步升级单份通用补丁支持应用内 `/UPDATE` 与手动双击双模式、跨小/大版本升级、旧版废弃文件清理与失败原子回滚。
+
+### 5. 构建回归、发布产物与运行入口
+- **构建与全量回归（`2.7.0`）**：Avalonia `2.7.0` 非增量 Release 构建 **0 警告、0 错误**；Core（`PrismWave.WinUI.Tests`）**998/998**、Avalonia（`PrismWave.Avalonia.Tests`）**540/540**，合计 **1,538/1,538 全部通过**（0 失败、0 跳过、0 警告）。
+- **GitHub Release `v2.7.0` 与产物（`artifacts/release-v2.7.0/`，恒定 4 附件）**：
+  - Release 页面：`https://github.com/shanbei2033/PrismWave/releases/tag/v2.7.0`
+  - 完整安装包 `PrismWave-Setup-2.7.0.exe`：**67,476,502 字节**（约 64.35 MiB），SHA-256 `B70B5C1082015A44E6D13594DD87EA7634AC98B3908EE4E64CF7E84FA9D386B7`
+  - 单份全版本通用增量补丁 `PrismWave-Patch-2.7.0.exe`（基线 `2.5.0`，扫描 `2.5.0–2.6.0` 全部 **6 份历史基线**，含 **5 个覆盖文件** `PrismWave.Avalonia.deps.json` / `PrismWave.Avalonia.dll` / `PrismWave.Avalonia.exe` / `PrismWave.Avalonia.runtimeconfig.json` / `PrismWave.Core.dll`、**228 项共享运行时校验**与 **0 项废弃移除**）：**3,093,681 字节**（约 2.95 MiB，远低于 128 MiB 上限），SHA-256 `B87C79CF990E7AA3587698E7836277443C8281A26D75E6D79D40066663C93C49`
+- **最新运行体验入口**：`F:\Project\PrismWave\src\PrismWave.Avalonia\bin\Release\net10.0\PrismWave.Avalonia.exe`（`FileVersion 2.7.0.0`，发版交付时按文首要求保留最新构建窗口运行并核验主窗口 `PrismWave` 与 `Responding = True`）。
 
 ## 2026-12-21 · PrismWave 2.6.0 发布（移动端核心能力同步、Avalonia 视觉动效升级、右键菜单修复与单份通用补丁首版）
 

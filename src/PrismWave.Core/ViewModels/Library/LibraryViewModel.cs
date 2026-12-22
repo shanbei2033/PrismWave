@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.ViewModels.Settings;
 
 namespace PrismWave_WinUI.ViewModels.Library;
 
@@ -10,6 +11,7 @@ public sealed partial class LibraryViewModel : ObservableObject
 {
     private readonly ILibraryService _libraryService;
     private readonly IPlaybackService _playbackService;
+    private readonly INavidromeService? _navidromeService;
     private string _searchQuery = string.Empty;
     private string? _currentTrackId;
     private string? _currentTrackPath;
@@ -17,13 +19,27 @@ public sealed partial class LibraryViewModel : ObservableObject
     public LibraryViewModel(
         ILibraryService libraryService,
         IPlaybackService playbackService,
-        LibraryFolderManagerViewModel libraryFolders)
+        LibraryFolderManagerViewModel libraryFolders,
+        INavidromeService? navidromeService = null)
     {
         _libraryService = libraryService;
         _playbackService = playbackService;
         LibraryFolders = libraryFolders;
+        _navidromeService = navidromeService ?? libraryFolders.NavidromeService;
         _libraryService.LibraryChanged += (_, _) => RefreshAll();
         _playbackService.StateChanged += (_, _) => RefreshCurrentTrack();
+        LibraryFolders.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(LibraryFolderManagerViewModel.ServerCount)
+                or nameof(LibraryFolderManagerViewModel.StatusText))
+            {
+                RefreshDerivedState();
+            }
+        };
+        if (_navidromeService is not null)
+        {
+            _navidromeService.ServersChanged += (_, _) => RefreshDerivedState();
+        }
         RefreshVisibleTracks();
         RefreshCurrentTrack();
     }
@@ -55,6 +71,9 @@ public sealed partial class LibraryViewModel : ObservableObject
     }
     public int TrackCount => _libraryService.Tracks.Count;
     public int FolderCount => _libraryService.Folders.Count;
+    public int ServerCount => _navidromeService?.Servers.Count(server => server.Enabled) ?? 0;
+    public bool HasServers => ServerCount > 0;
+    public string Subtitle => SettingsText.For(LibraryFolders.Language).LibrarySummary(TrackCount, FolderCount, ServerCount);
     public int FavoriteCount => _libraryService.Favorites.Count;
     public bool IsEmpty => VisibleTracks.Count == 0;
 
@@ -171,6 +190,9 @@ public sealed partial class LibraryViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(TrackCount));
         OnPropertyChanged(nameof(FolderCount));
+        OnPropertyChanged(nameof(ServerCount));
+        OnPropertyChanged(nameof(HasServers));
+        OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(FavoriteCount));
     }
 

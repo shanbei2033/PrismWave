@@ -9,6 +9,7 @@ namespace PrismWave.Avalonia.Views.Library;
 
 public partial class LibraryPage : UserControl
 {
+    private bool _isNavidromeDialogOpen;
     private LibraryViewModel Vm => (LibraryViewModel)DataContext!;
 
     public LibraryPage()
@@ -31,6 +32,24 @@ public partial class LibraryPage : UserControl
     private async void OpenFolderManager_Click(object? sender, RoutedEventArgs e)
     {
         await Dialogs.LibraryFoldersDialog.ShowAsync(this);
+    }
+
+    private async void OpenNavidromeManager_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isNavidromeDialogOpen || App.Services?.Settings?.Navidrome is not { } navidrome || !navidrome.IsAvailable)
+        {
+            return;
+        }
+
+        _isNavidromeDialogOpen = true;
+        try
+        {
+            await Dialogs.NavidromeServerDialog.ShowManagerAsync(this, navidrome);
+        }
+        finally
+        {
+            _isNavidromeDialogOpen = false;
+        }
     }
 
     private void OpenLocation_Click(object? sender, RoutedEventArgs e)

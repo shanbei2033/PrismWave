@@ -4,11 +4,11 @@
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
              x:Class="PrismWave.Avalonia.Views.Library.LibraryPage">
   <UserControl.Styles>
-    <Style Selector="Button.libraryTool">
+    <Style Selector="Button.libraryTool, Button.libraryRemoteTool">
       <Setter Property="Width" Value="38" /><Setter Property="Height" Value="38" />
       <Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" />
     </Style>
-    <Style Selector="Button.libraryTool Path">
+    <Style Selector="Button.libraryTool Path, Button.libraryRemoteTool Path">
       <Setter Property="Width" Value="20" /><Setter Property="Height" Value="20" />
       <Setter Property="Stretch" Value="Uniform" /><Setter Property="StrokeThickness" Value="1.65" />
       <Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
@@ -19,13 +19,7 @@
     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16" Margin="0,0,0,20">
       <StackPanel Spacing="3">
         <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.LibraryTitle}" Classes="pageTitle" />
-        <StackPanel Orientation="Horizontal" Spacing="5">
-          <TextBlock Text="{Binding TrackCount}" Classes="caption" />
-          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.SongCountUnit}" Classes="caption" />
-          <TextBlock Text="·" Classes="caption" />
-          <TextBlock Text="{Binding FolderCount}" Classes="caption" />
-          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FolderCountUnit}" Classes="caption" />
-        </StackPanel>
+        <TextBlock x:Name="LibrarySubtitle" Text="{Binding Subtitle}" Classes="caption" TextTrimming="CharacterEllipsis" />
       </StackPanel>
       <Grid Grid.Column="1" ColumnDefinitions="*,Auto" VerticalAlignment="Center" x:Name="SearchArea">
         <TextBox x:Name="LibrarySearch" Grid.Column="1" MaxWidth="340" Height="38" VerticalAlignment="Center"
@@ -43,6 +37,11 @@
                 ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ManageFolders}"
                 AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.ManageFolders}">
           <Path Data="M2 18 V5 Q2 3 4 3 H9 L12 6 H20 Q22 6 22 8 V10 M2 18 L5 10 H23 L20 19 Q19.5 21 18 21 H4 Q2 21 2 18 Z" />
+        </Button>
+        <Button Classes="flat libraryRemoteTool" x:Name="ManageNavidromeButton" Click="OpenNavidromeManager_Click"
+                ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NavidromeManageServers}"
+                AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NavidromeManageServers}">
+          <Path Data="M4 6 Q4 4 6 4 H18 Q20 4 20 6 V9 Q20 11 18 11 H6 Q4 11 4 9 Z M4 15 Q4 13 6 13 H18 Q20 13 20 15 V18 Q20 20 18 20 H6 Q4 20 4 18 Z M7.5 7.5 H8.5 M7.5 16.5 H8.5" />
         </Button>
         <Button Classes="flat libraryTool" x:Name="AddFolderButton" Command="{Binding LibraryFolders.AddFolderCommand}"
                 ToolTip.Tip="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddFolder}"
@@ -151,7 +150,10 @@
             HorizontalAlignment="Center" />
         <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NoMusicFound}" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{StaticResource PrismTextPrimaryBrush}" />
         <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddMusicOrClearSearch}" Classes="caption" HorizontalAlignment="Center" />
-        <Button Command="{Binding LibraryFolders.AddFolderCommand}" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddFolder}" HorizontalAlignment="Center" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+          <Button Command="{Binding LibraryFolders.AddFolderCommand}" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.AddFolder}" />
+          <Button x:Name="EmptyAddNavidromeButton" Click="OpenNavidromeManager_Click" Content="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.NavidromeAddServer}" />
+        </StackPanel>
       </StackPanel>
     </Grid>
   </Grid>

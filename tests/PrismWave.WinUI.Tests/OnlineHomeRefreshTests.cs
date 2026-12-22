@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Xunit;
 using System.Diagnostics;
 using System.Text.Json;
@@ -45,9 +46,12 @@ public sealed class OnlineHomeRefreshTests(ITestOutputHelper output) : IDisposab
         Assert.Single(service.Albums);
     }
 
+    private void SeedStaleBundle() => File.WriteAllText(Bundle, Feed(Today.AddDays(-2), "bundle"));
+
     [Fact]
     public async Task FastCdnWinsAgainstBlockedRaw()
     {
+        SeedStaleBundle();
         var json = Feed(Today);
         using var client = new HttpClient(new Handler(async (uri, token) =>
         {
@@ -63,7 +67,74 @@ public sealed class OnlineHomeRefreshTests(ITestOutputHelper output) : IDisposab
         var service = new OnlineHomeService(new Dispatcher(), client, _root, Bundle);
         await service.InitialRefresh;
         output.WriteLine($"raw 1200ms failure, CDN 25ms success: {watch.ElapsedMilliseconds} ms");
-        Assert.Contains("cdn.jsdelivr.net", service.SourcePath);
+        Assert.Contains("jsdelivr.net", service.SourcePath);
+        Assert.True(watch.ElapsedMilliseconds < 900, $"Expected CDN race to beat blocked raw, took {watch.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public async Task DualJsDelivrCdnsRaceAtZeroMsAheadOfStaggeredOrigin()
+    {
+        SeedStaleBundle();
+        var json = Feed(Today, "fastly-win");
+        var hosts = new ConcurrentQueue<string>();
+        using var client = new HttpClient(new Handler(async (uri, token) =>
+        {
+            hosts.Enqueue(uri.Host);
+            if (uri.Host == "fastly.jsdelivr.net")
+            {
+                await Task.Delay(15, token);
+                return Reply(json);
+            }
+
+            if (uri.Host == "cdn.jsdelivr.net")
+            {
+                await Task.Delay(160, token);
+                return Reply(Feed(Today, "cdn-slower"));
+            }
+
+            await Task.Delay(20, token);
+            return Reply(Feed(Today, "origin"));
+        }));
+
+        var service = new OnlineHomeService(new Dispatcher(), client, _root, Bundle);
+        await service.InitialRefresh;
+
+        Assert.Contains("fastly.jsdelivr.net", service.SourcePath);
+        Assert.Equal("fastly-win", service.TopPlaylist.Tracks.Single().Title);
+        var seen = hosts.ToArray();
+        Assert.Contains("fastly.jsdelivr.net", seen);
+        Assert.Contains("cdn.jsdelivr.net", seen);
+        Assert.DoesNotContain("raw.githubusercontent.com", seen);
+    }
+
+    [Fact]
+    public async Task BothJsDelivrCdnsFailingEarlyWakesOriginImmediately()
+    {
+        SeedStaleBundle();
+        var json = Feed(Today, "origin-rescue");
+        var hosts = new ConcurrentQueue<string>();
+        using var client = new HttpClient(new Handler((uri, _) =>
+        {
+            hosts.Enqueue(uri.Host);
+            if (uri.Host.EndsWith("jsdelivr.net", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new HttpRequestException("CDN unavailable");
+            }
+
+            return Task.FromResult(Reply(json));
+        }));
+
+        var watch = Stopwatch.StartNew();
+        var service = new OnlineHomeService(new Dispatcher(), client, _root, Bundle);
+        await service.InitialRefresh;
+        watch.Stop();
+
+        Assert.Contains("raw.githubusercontent.com", service.SourcePath);
+        Assert.Equal("origin-rescue", service.TopPlaylist.Tracks.Single().Title);
+        Assert.Contains("cdn.jsdelivr.net", hosts);
+        Assert.Contains("fastly.jsdelivr.net", hosts);
+        Assert.Contains("raw.githubusercontent.com", hosts);
+        Assert.True(watch.ElapsedMilliseconds < 260, $"Expected origin wakeup before 300ms stagger, took {watch.ElapsedMilliseconds}ms");
     }
 
     [Fact]
@@ -83,9 +154,10 @@ public sealed class OnlineHomeRefreshTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public async Task StaleCdnDoesNotMaskNewerOriginOrOverwriteTodayOnForcedRefresh()
     {
+        SeedStaleBundle();
         var stale = Feed(Today.AddDays(-1));
         var origin = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var client = new HttpClient(new Handler((uri, _) => uri.Host == "cdn.jsdelivr.net"
+        using var client = new HttpClient(new Handler((uri, _) => uri.Host.EndsWith("jsdelivr.net", StringComparison.OrdinalIgnoreCase)
             ? Task.FromResult(Reply(stale)) : origin.Task));
         var service = new OnlineHomeService(new Dispatcher(), client, _root, Bundle);
         Assert.False(service.InitialRefresh.IsCompleted);
@@ -124,6 +196,7 @@ public sealed class OnlineHomeRefreshTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public async Task CacheWriteFailureStillDisplaysFreshData()
     {
+        SeedStaleBundle();
         File.WriteAllText(Latest, "not a directory");
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(Reply(Feed(Today)))));
         var service = new OnlineHomeService(new Dispatcher(), client, Latest, Bundle);

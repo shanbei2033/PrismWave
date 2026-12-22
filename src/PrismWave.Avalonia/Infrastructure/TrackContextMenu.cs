@@ -19,7 +19,8 @@ internal sealed record TrackMenuActions(
     Action OpenLocation, Func<Task> RemoveLibrary, Func<Task> Properties,
     UserPlaylistStore Playlists, Func<Task<string?>> NewPlaylistName,
     bool IsFavorite, bool InLibrary, bool IsLocal,
-    Action? RemoveQueue = null, Action? ViewPlaylists = null);
+    Action? RemoveQueue = null, Action? ViewPlaylists = null,
+    bool IsNavidrome = false);
 
 internal static class TrackContextMenu
 {
@@ -43,16 +44,51 @@ internal static class TrackContextMenu
                 home.Title, home.Artist, home.Album, home.Duration, home.CoverUrl,
                 IsRemote: true, Provider: home.Provider, PlaybackUrl: home.AudioUrl,
                 DurationSeconds: ParseDuration(home.Duration), OnlineProviderTrackId: home.ProviderTrackId, Genre: home.Genre),
-            SearchResultModel result => new TrackModel(result.IsLocal ? result.Source ?? result.Title :
-                $"{result.ProviderKey}:{result.ProviderTrackId ?? result.Source ?? result.Title}",
-                result.Source ?? (result.IsLocal ? result.Title :
-                    $"online://{result.ProviderKey ?? result.Provider}/{Uri.EscapeDataString(result.ProviderTrackId ?? result.Title)}"),
-                result.Title, result.Artist, result.Album, result.Duration, result.CoverPath,
-                IsRemote: !result.IsLocal, Provider: result.ProviderKey ?? result.Provider,
-                PlaybackUrl: result.PlaybackUrl, DurationSeconds: ParseDuration(result.Duration),
-                IsFavorite: result.IsFavorite, OnlineProviderTrackId: result.ProviderTrackId, Genre: result.Genre),
+            SearchResultModel result => CreateTrackFromSearchResult(result),
             _ => null
         };
+    }
+
+    private static TrackModel CreateTrackFromSearchResult(SearchResultModel result)
+    {
+        if (NavidromeTrackIdentity.TryParseTrackPath(result.Source, out var serverId, out var songId))
+        {
+            return new TrackModel(
+                NavidromeTrackIdentity.CreateTrackId(serverId, songId),
+                result.Source!,
+                result.Title,
+                result.Artist,
+                result.Album,
+                result.Duration,
+                result.CoverPath,
+                IsRemote: true,
+                Provider: NavidromeTrackIdentity.ProviderKey,
+                PlaybackUrl: null,
+                DurationSeconds: ParseDuration(result.Duration),
+                IsFavorite: result.IsFavorite,
+                OnlineProviderTrackId: result.ProviderTrackId ?? $"{serverId}:{songId}",
+                Genre: result.Genre);
+        }
+
+        return new TrackModel(
+            result.IsLocal
+                ? result.Source ?? result.Title
+                : $"{result.ProviderKey}:{result.ProviderTrackId ?? result.Source ?? result.Title}",
+            result.Source ?? (result.IsLocal
+                ? result.Title
+                : $"online://{result.ProviderKey ?? result.Provider}/{Uri.EscapeDataString(result.ProviderTrackId ?? result.Title)}"),
+            result.Title,
+            result.Artist,
+            result.Album,
+            result.Duration,
+            result.CoverPath,
+            IsRemote: !result.IsLocal,
+            Provider: result.ProviderKey ?? result.Provider,
+            PlaybackUrl: result.PlaybackUrl,
+            DurationSeconds: ParseDuration(result.Duration),
+            IsFavorite: result.IsFavorite,
+            OnlineProviderTrackId: result.ProviderTrackId,
+            Genre: result.Genre);
     }
 
     private static double ParseDuration(string value) =>
@@ -68,6 +104,7 @@ internal static class TrackContextMenu
         var current = library.Tracks.FirstOrDefault(t => UserPlaylistStore.SameTrack(t, track)) ?? track;
         var inLibrary = library.Tracks.Any(t => UserPlaylistStore.SameTrack(t, track));
         var favorite = current.IsFavorite || library.Favorites.Any(t => UserPlaylistStore.SameTrack(t, track));
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(current);
         var owner = TopLevel.GetTopLevel(host) as Window;
         return Build(host, current, new TrackMenuActions(
             () => PlaySource(host, source, current),
@@ -76,16 +113,19 @@ internal static class TrackContextMenu
             () => library.ToggleFavoriteAsync(current),
             () => library.AddOnlineTrackAsync(current),
             () => ViewAlbum(current), () => ViewArtist(current),
-            () => { if (File.Exists(current.Path)) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{current.Path}\"") { UseShellExecute = true }); },
+            () => { if (!isNavidrome && File.Exists(current.Path)) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{current.Path}\"") { UseShellExecute = true }); },
             () => library.RemoveTrackAsync(current, deleteSourceFile: false),
             () => { services.Shell.ShowTrackProperties(current); return Task.CompletedTask; },
             services.Playlists, () => PromptPlaylistNameAsync(owner),
-            favorite, inLibrary, !current.IsRemote,
-            removeQueue, () => services.Shell.NavigateCommand.Execute("Playlists")));
+            favorite, inLibrary, !current.IsRemote && !isNavidrome,
+            removeQueue, () => services.Shell.NavigateCommand.Execute("Playlists"),
+            IsNavidrome: isNavidrome));
     }
 
     internal static ContextMenu Build(Control host, TrackModel track, TrackMenuActions actions)
     {
+        var isNavidrome = actions.IsNavidrome || NavidromeTrackIdentity.IsNavidromeTrack(track);
+        var isLocalFile = actions.IsLocal && !isNavidrome;
         var menu = new ContextMenu();
         // FluentAvalonia styles its own MenuFlyout controls, not Avalonia's
         // ContextMenu/MenuItem. Supply their native templates locally; the app
@@ -108,8 +148,8 @@ internal static class TrackContextMenu
         menu.Items.Add(Sync("AddToQueue", "添加到播放队列", actions.AddToQueue));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("FavoriteTrack", actions.IsFavorite ? "从我最爱的移除" : "添加到我最爱的", actions.Favorite));
-        menu.Items.Add(Item("AddToLibrary", actions.InLibrary || actions.IsLocal ? "已在音乐库中" : "添加到库",
-            actions.AddToLibrary, !actions.InLibrary && !actions.IsLocal));
+        menu.Items.Add(Item("AddToLibrary", actions.InLibrary || isLocalFile ? "已在音乐库中" : "添加到库",
+            actions.AddToLibrary, !actions.InLibrary && !isLocalFile && !isNavidrome));
         var playlists = new MenuItem { Name = "AddToPlaylist", Header = "我的歌单" };
         foreach (var playlist in actions.Playlists.Playlists)
         {
@@ -128,7 +168,7 @@ internal static class TrackContextMenu
         menu.Items.Add(new Separator());
         menu.Items.Add(Sync("ViewAlbum", "查看专辑", actions.ViewAlbum, !string.IsNullOrWhiteSpace(track.Album)));
         menu.Items.Add(Sync("ViewArtist", "查看艺术家", actions.ViewArtist, !string.IsNullOrWhiteSpace(track.Artist)));
-        if (actions.IsLocal) menu.Items.Add(Sync("OpenLocation", "打开文件位置", actions.OpenLocation, File.Exists(track.Path)));
+        if (isLocalFile) menu.Items.Add(Sync("OpenLocation", "打开文件位置", actions.OpenLocation, File.Exists(track.Path)));
         menu.Items.Add(Item("TrackProperties", "属性", actions.Properties));
         if (actions.RemoveQueue is { } remove)
         {
@@ -138,7 +178,9 @@ internal static class TrackContextMenu
         if (actions.InLibrary)
         {
             menu.Items.Add(new Separator());
-            menu.Items.Add(Item("RemoveFromLibrary", "从音乐库移除（保留文件）", actions.RemoveLibrary));
+            menu.Items.Add(Item("RemoveFromLibrary",
+                isNavidrome ? "从音乐库隐藏" : "从音乐库移除（保留文件）",
+                actions.RemoveLibrary));
         }
         return menu;
     }
@@ -184,8 +226,17 @@ internal static class TrackContextMenu
 
     private static void ViewAlbum(TrackModel track)
     {
-        var album = App.Services.LibraryService.Albums.FirstOrDefault(a => string.Equals(a.Title, track.Album, StringComparison.OrdinalIgnoreCase) &&
-            App.Services.LibraryService.GetAlbumTracks(a.Id).Any(t => UserPlaylistStore.SameTrack(t, track)));
+        var library = App.Services.LibraryService;
+        var album = library.Albums.FirstOrDefault(a => string.Equals(a.Title, track.Album, StringComparison.OrdinalIgnoreCase) &&
+            library.GetAlbumTracks(a.Id).Any(t => UserPlaylistStore.SameTrack(t, track)));
+        if (album is null && NavidromeTrackIdentity.IsNavidromeTrack(track) && !string.IsNullOrWhiteSpace(track.Album))
+        {
+            var primary = ArtistCredits.Primary(string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist);
+            album = library.Albums.FirstOrDefault(a =>
+                string.Equals(a.Title, track.Album, StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(ArtistCredits.Primary(a.Artist), primary, StringComparison.OrdinalIgnoreCase)
+                 || string.IsNullOrWhiteSpace(a.Artist)));
+        }
         if (album is not null)
         {
             App.Services.Albums.SelectAlbumCommand.Execute(album);

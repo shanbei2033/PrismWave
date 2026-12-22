@@ -27,6 +27,7 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     }
 
     private const int MpvFormatFlag = 3;
+    private const int MpvFormatInt64 = 4;
     private const int MpvFormatDouble = 5;
     private const int MpvEventShutdown = 1;
     private const int MpvEventEndFileId = 7;
@@ -253,6 +254,125 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public AudioStreamQualityInfo? ReadAudioQuality()
+    {
+        if (_disposed || !_loaded)
+        {
+            return null;
+        }
+
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed || !_loaded || _handle == IntPtr.Zero)
+                {
+                    return null;
+                }
+
+                var codecName = NormalizeQualityText(ReadPropertyLocked("audio-codec-name"));
+                var codecDescription = NormalizeQualityText(ReadPropertyLocked("audio-codec"));
+                var sampleFormat = NormalizeQualityText(ReadPropertyLocked("audio-params/format"));
+
+                var sampleRateHz = ReadPositiveIntLocked("audio-params/samplerate");
+                if (sampleRateHz <= 0)
+                {
+                    sampleRateHz = ReadPositiveIntLocked("audio-out-params/samplerate");
+                }
+
+                var channels = ReadPositiveIntLocked("audio-params/channel-count");
+                if (channels <= 0)
+                {
+                    channels = ReadPositiveIntLocked("audio-out-params/channel-count");
+                }
+
+                var channelLayout = NormalizeQualityText(ReadPropertyLocked("audio-params/hr-channels"))
+                    ?? NormalizeQualityText(ReadPropertyLocked("audio-params/channels"))
+                    ?? NormalizeQualityText(ReadPropertyLocked("audio-out-params/hr-channels"));
+
+                var bitrateKbps = ConvertBitsPerSecondToKbps(GetDoubleLocked("audio-bitrate"));
+                string? codecProfile = null;
+                var isDolbyCapable = AudioQualityClassifier.IsDolbyCapableCodec(codecName, codecDescription);
+
+                if (isDolbyCapable)
+                {
+                    codecProfile = NormalizeQualityText(ReadPropertyLocked("current-tracks/audio/codec-profile"));
+                }
+
+                if (bitrateKbps <= 0)
+                {
+                    bitrateKbps = ConvertBitsPerSecondToKbps(GetDoubleLocked("current-tracks/audio/demux-bitrate"));
+                }
+
+                if (bitrateKbps <= 0 || codecName is null || (isDolbyCapable && codecProfile is null))
+                {
+                    TryFillFromTrackListLocked(
+                        ref codecName,
+                        ref codecDescription,
+                        ref codecProfile,
+                        ref bitrateKbps,
+                        ref sampleRateHz,
+                        ref channels,
+                        ref channelLayout);
+                }
+
+                if (codecName is null
+                    && codecDescription is null
+                    && sampleRateHz <= 0
+                    && bitrateKbps <= 0
+                    && channels <= 0)
+                {
+                    return null;
+                }
+
+                if (codecProfile is not null
+                    && (codecDescription is null
+                        || !codecDescription.Contains(codecProfile, StringComparison.OrdinalIgnoreCase)))
+                {
+                    codecDescription = codecDescription is null
+                        ? codecProfile
+                        : $"{codecDescription} ({codecProfile})";
+                }
+
+                var isDsd = AudioQualityClassifier.IsDsdCodec(codecName, codecDescription);
+                var isDolbyAtmos = AudioQualityClassifier.IsDolbyAtmosStream(
+                    codecName,
+                    codecDescription,
+                    channelLayout,
+                    codecProfile);
+                var isLossless = !isDsd && AudioQualityClassifier.IsLosslessCodec(codecName, codecDescription);
+                var bitDepth = ResolveDecodedBitDepth(codecName, codecDescription, sampleFormat, isLossless, isDsd);
+
+                if (bitrateKbps <= 0
+                    && !isDsd
+                    && sampleRateHz > 0
+                    && channels > 0
+                    && bitDepth > 0
+                    && AudioQualityClassifier.IsUncompressedPcmCodec(codecName, codecDescription))
+                {
+                    var computedBps = (double)sampleRateHz * channels * bitDepth;
+                    bitrateKbps = ConvertBitsPerSecondToKbps(computedBps);
+                }
+
+                return new AudioStreamQualityInfo(
+                    CodecName: codecName,
+                    CodecDescription: codecDescription,
+                    BitrateKbps: bitrateKbps,
+                    SampleRateHz: sampleRateHz,
+                    BitDepth: bitDepth,
+                    Channels: channels,
+                    ChannelLayout: channelLayout,
+                    IsDolbyAtmos: isDolbyAtmos,
+                    IsLossless: isLossless,
+                    IsDsd: isDsd);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public void Dispose()
     {
         IntPtr handle;
@@ -446,12 +566,195 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
     {
         lock (_gate)
         {
-            if (_disposed) return null;
-            var value = mpv_get_property_string(_handle, property);
-            if (value == IntPtr.Zero) return null;
-            try { return Marshal.PtrToStringUTF8(value); }
-            finally { mpv_free(value); }
+            return ReadPropertyLocked(property);
         }
+    }
+
+    private string? ReadPropertyLocked(string property)
+    {
+        if (_disposed || _handle == IntPtr.Zero) return null;
+        var value = mpv_get_property_string(_handle, property);
+        if (value == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringUTF8(value); }
+        finally { mpv_free(value); }
+    }
+
+    private void TryFillFromTrackListLocked(
+        ref string? codecName,
+        ref string? codecDescription,
+        ref string? codecProfile,
+        ref int bitrateKbps,
+        ref int sampleRateHz,
+        ref int channels,
+        ref string? channelLayout)
+    {
+        var trackListJson = ReadPropertyLocked("track-list");
+        if (string.IsNullOrEmpty(trackListJson))
+        {
+            return;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(trackListJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            JsonElement? fallbackAudioTrack = null;
+            JsonElement? selectedAudioTrack = null;
+            foreach (var entry in document.RootElement.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object
+                    || !entry.TryGetProperty("type", out var typeProperty)
+                    || typeProperty.ValueKind != JsonValueKind.String
+                    || !string.Equals(typeProperty.GetString(), "audio", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                fallbackAudioTrack ??= entry;
+                if (entry.TryGetProperty("selected", out var selectedProperty)
+                    && selectedProperty.ValueKind == JsonValueKind.True)
+                {
+                    selectedAudioTrack = entry;
+                    break;
+                }
+            }
+
+            var audioTrack = selectedAudioTrack ?? fallbackAudioTrack;
+            if (audioTrack is not { } track)
+            {
+                return;
+            }
+
+            codecName ??= ReadJsonString(track, "codec");
+            codecDescription ??= ReadJsonString(track, "codec-desc");
+            codecProfile ??= ReadJsonString(track, "codec-profile");
+            channelLayout ??= ReadJsonString(track, "demux-channels");
+
+            if (bitrateKbps <= 0)
+            {
+                bitrateKbps = ConvertBitsPerSecondToKbps(ReadJsonDouble(track, "demux-bitrate"));
+            }
+
+            if (sampleRateHz <= 0)
+            {
+                sampleRateHz = ReadJsonPositiveInt(track, "demux-samplerate");
+            }
+
+            if (channels <= 0)
+            {
+                channels = ReadJsonPositiveInt(track, "demux-channel-count");
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    private static int ResolveDecodedBitDepth(
+        string? codecName,
+        string? codecDescription,
+        string? sampleFormat,
+        bool isLossless,
+        bool isDsd)
+    {
+        if (!isLossless || isDsd)
+        {
+            return 0;
+        }
+
+        if (AudioQualityClassifier.TryParsePcmCodecBitDepth(codecName, codecDescription, out var pcmBitDepth))
+        {
+            return pcmBitDepth;
+        }
+
+        var normalizedFormat = sampleFormat?.ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalizedFormat))
+        {
+            return 0;
+        }
+
+        return normalizedFormat switch
+        {
+            "u8" or "u8p" or "s8" => 8,
+            "s16" or "s16p" => 16,
+            "s24" or "s24p" => 24,
+            "s32" or "s32p" => AudioQualityClassifier.IsCompressedLosslessCodec(codecName, codecDescription)
+                ? 24
+                : 32,
+            "float" or "floatp" => IsFloatLosslessCodec(codecName, codecDescription) ? 32 : 0,
+            "double" or "doublep" => AudioQualityClassifier.IsUncompressedPcmCodec(codecName, codecDescription) ? 64 : 0,
+            _ => 0
+        };
+    }
+
+    private static bool IsFloatLosslessCodec(string? codecName, string? codecDescription)
+    {
+        if (AudioQualityClassifier.IsUncompressedPcmCodec(codecName, codecDescription))
+        {
+            return true;
+        }
+
+        var lowerName = codecName?.ToLowerInvariant();
+        return lowerName is "wavpack" or "wv";
+    }
+
+    private static int ConvertBitsPerSecondToKbps(double bitsPerSecond)
+    {
+        if (!double.IsFinite(bitsPerSecond) || bitsPerSecond <= 0)
+        {
+            return 0;
+        }
+
+        var kbps = bitsPerSecond / 1000d;
+        return kbps > 0 && kbps < int.MaxValue ? (int)Math.Round(kbps) : 0;
+    }
+
+    private static string? NormalizeQualityText(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static string? ReadJsonString(JsonElement element, string propertyName)
+    {
+        return element.TryGetProperty(propertyName, out var property)
+            && property.ValueKind == JsonValueKind.String
+            ? NormalizeQualityText(property.GetString())
+            : null;
+    }
+
+    private static double ReadJsonDouble(JsonElement element, string propertyName)
+    {
+        return element.TryGetProperty(propertyName, out var property)
+            && property.ValueKind == JsonValueKind.Number
+            && property.TryGetDouble(out var value)
+            && double.IsFinite(value)
+            ? value
+            : 0d;
+    }
+
+    private static int ReadJsonPositiveInt(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var property)
+            || property.ValueKind != JsonValueKind.Number)
+        {
+            return 0;
+        }
+
+        if (property.TryGetInt32(out var intValue))
+        {
+            return intValue > 0 ? intValue : 0;
+        }
+
+        return property.TryGetDouble(out var doubleValue)
+            && double.IsFinite(doubleValue)
+            && doubleValue > 0
+            && doubleValue <= int.MaxValue
+            ? (int)Math.Round(doubleValue)
+            : 0;
     }
 
     private bool TryConsumeSuppressedStop()
@@ -704,13 +1007,34 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
 
     private double GetDouble(string name)
     {
-        var value = 0d;
         lock (_gate)
         {
-            if (_disposed) return 0;
-            var result = mpv_get_property(_handle, name, MpvFormatDouble, ref value);
-            return result >= 0 && !double.IsNaN(value) && !double.IsInfinity(value) ? value : 0;
+            return GetDoubleLocked(name);
         }
+    }
+
+    private double GetDoubleLocked(string name)
+    {
+        if (_disposed || _handle == IntPtr.Zero) return 0;
+        var value = 0d;
+        var result = mpv_get_property(_handle, name, MpvFormatDouble, ref value);
+        return result >= 0 && !double.IsNaN(value) && !double.IsInfinity(value) ? value : 0;
+    }
+
+    private int ReadPositiveIntLocked(string name)
+    {
+        if (_disposed || _handle == IntPtr.Zero) return 0;
+        long intValue = 0;
+        var result = mpv_get_property(_handle, name, MpvFormatInt64, ref intValue);
+        if (result >= 0)
+        {
+            return intValue > 0 && intValue <= int.MaxValue ? (int)intValue : 0;
+        }
+
+        var doubleValue = GetDoubleLocked(name);
+        return doubleValue > 0 && double.IsFinite(doubleValue) && doubleValue <= int.MaxValue
+            ? (int)Math.Round(doubleValue)
+            : 0;
     }
 
     private static string ErrorString(int error)
@@ -793,6 +1117,9 @@ public sealed class MpvPlaybackEngine : IPlaybackEngine
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_get_property(IntPtr ctx, string name, int format, ref int value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private static extern int mpv_get_property(IntPtr ctx, string name, int format, ref long value);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int mpv_get_property(IntPtr ctx, string name, int format, ref double value);

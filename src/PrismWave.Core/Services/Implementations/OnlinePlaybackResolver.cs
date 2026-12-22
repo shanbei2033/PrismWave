@@ -10,16 +10,21 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
     private static readonly TimeSpan FallbackDelay = TimeSpan.FromMilliseconds(300);
     private readonly IOnlineProviderService _providerService;
     private readonly Func<IReadOnlyList<TrackModel>>? _libraryTracks;
+    private readonly INavidromeService? _navidromeService;
 
     public OnlinePlaybackResolver()
         : this(new OnlineProviderService())
     {
     }
 
-    public OnlinePlaybackResolver(IOnlineProviderService providerService, Func<IReadOnlyList<TrackModel>>? libraryTracks = null)
+    public OnlinePlaybackResolver(
+        IOnlineProviderService providerService,
+        Func<IReadOnlyList<TrackModel>>? libraryTracks = null,
+        INavidromeService? navidromeService = null)
     {
         _providerService = providerService;
         _libraryTracks = libraryTracks;
+        _navidromeService = navidromeService;
     }
 
     public async Task<OnlinePlaybackResolution?> ResolveAsync(
@@ -63,6 +68,11 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
     private async Task<OnlinePlaybackResolution?> ResolveCoreAsync(
         TrackModel track, OnlinePlaybackExclusions exclusions, int attempt, CancellationToken cancellationToken)
     {
+        if (NavidromeTrackIdentity.IsNavidromeTrack(track))
+        {
+            return await ResolveNavidromeAsync(track, exclusions, attempt, cancellationToken);
+        }
+
         var online = await ResolveOnlineAsync(track, exclusions, attempt, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (online is not null || _libraryTracks is null || !track.IsRemote || !(track.DurationSeconds > 0)
@@ -218,6 +228,65 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
         }
     }
 
+    private async Task<OnlinePlaybackResolution?> ResolveNavidromeAsync(
+        TrackModel track,
+        OnlinePlaybackExclusions exclusions,
+        int attempt,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_navidromeService is null
+            || !NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out var songId))
+        {
+            return null;
+        }
+
+        var candidateKey = NavidromeTrackIdentity.CreateTrackId(serverId, songId);
+        if (exclusions.ContainsCandidate(candidateKey))
+        {
+            return null;
+        }
+
+        try
+        {
+            var streamUri = await _navidromeService.BuildStreamUriAsync(serverId, songId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (streamUri is null)
+            {
+                StartupLog.Write($"navidrome.resolve.unavailable: server={serverId}, candidate={candidateKey}, attempt={attempt}");
+                return null;
+            }
+
+            var resolution = new OnlinePlaybackResolution(
+                PlaybackUrl: streamUri.AbsoluteUri,
+                Provider: NavidromeTrackIdentity.ProviderKey,
+                ProviderTrackId: $"{serverId}:{songId}",
+                PlaybackHeaders: null,
+                CoverUrl: track.CoverPath,
+                DurationSeconds: track.DurationSeconds,
+                CandidateKey: candidateKey,
+                Quality: OnlineQualityPreference.Lossless,
+                Attempt: attempt,
+                IsAuthenticatedSource: true);
+            if (exclusions.Contains(resolution))
+            {
+                return null;
+            }
+
+            StartupLog.Write($"navidrome.resolve.ready: server={serverId}, candidate={candidateKey}, attempt={attempt}");
+            return resolution;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"navidrome.resolve.error: server={serverId}, {OnlineProviderLogSanitizer.Describe(exception)}");
+            return null;
+        }
+    }
+
     private static async Task ObserveFallbackAsync(Task task)
     {
         await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -225,6 +294,11 @@ public sealed class OnlinePlaybackResolver : IOnlinePlaybackResolver
 
     public void ReportPlaybackFailure(TrackModel track)
     {
+        if (NavidromeTrackIdentity.IsNavidromeTrack(track))
+        {
+            return;
+        }
+
         if (_providerService is OnlineProviderService provider) provider.ReportPlaybackFailure(track);
         InvalidatePlaybackUrl(track.PlaybackSource);
     }

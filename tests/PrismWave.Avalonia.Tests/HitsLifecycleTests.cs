@@ -1,6 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PrismWave.Avalonia.Controls.Media;
+using PrismWave.Avalonia.Controls.Playback;
 using SkiaSharp;
 using Avalonia.Headless.XUnit;
 using PrismWave.Avalonia.Views.Hits;
@@ -14,7 +17,7 @@ namespace PrismWave.Avalonia.Tests;
 public sealed class HitsLifecycleTests
 {
     [AvaloniaFact]
-    public async Task RadioArtworkFollowsAudioAndSettlesOnPause()
+    public async Task RadioCoverScalesSmoothlyOnPauseAndUsesFullPlayBackdropWithoutTagline()
     {
         using var motion = new SettingsMotionTests.IsolatedMotionPreference();
         MotionPreferences.AnimationsEnabled = true;
@@ -36,25 +39,32 @@ public sealed class HitsLifecycleTests
         try
         {
             window.Show();
-            var backdrop = page.FindControl<FullPlayBackdrop>("RadioBackdrop")!;
-            var scale = Assert.IsType<ScaleTransform>(backdrop.RenderTransform);
-            for (var i = 0; i < 60 && !backdrop.IsArtworkLoaded; i++) await Task.Delay(25);
-            Assert.True(backdrop.IsArtworkLoaded);
-            Assert.Equal(1, scale.ScaleX);
-            session.AudioLevel = 1;
-            for (var i = 0; i < 30 && scale.ScaleX == 1; i++) await Task.Delay(25);
-            Assert.InRange(scale.ScaleX, 1.01, 1.065);
-            vm.ToggleLivePlaybackCommand.Execute(null);
-            await Task.Delay(80);
-            Assert.Equal(1, scale.ScaleX);
-            Assert.False(backdrop.IsAnimationRunning);
+            for (var i = 0; i < 40 && !vm.IsSessionActive; i++) await Task.Delay(15);
+            Assert.True(vm.IsSessionActive);
+            // FullPlay-identical 3-state design: flowing FullPlayBackdrop present, zero ChannelTaglineText, zero DockGlass.
+            Assert.NotNull(page.FindControl<FullPlayBackdrop>("HitsBackdrop"));
+            Assert.Null(page.FindControl<TextBlock>("ChannelTaglineText"));
+            Assert.Empty(page.GetVisualDescendants().OfType<DockGlass>());
+
+            var coverButton = page.FindControl<Button>("CoverButton")!;
+            var scale = Assert.IsType<ScaleTransform>(coverButton.RenderTransform);
+            Assert.Equal(2, scale.Transitions!.Count);
+
+            // Disable motion -> cover scale snaps deterministically on pause & resume (0.93 <-> 1.0) with zero active transitions.
             MotionPreferences.AnimationsEnabled = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(scale.Transitions!);
+            Assert.Equal(1.0, scale.ScaleX, 2);
+
             vm.ToggleLivePlaybackCommand.Execute(null);
-            await Task.Delay(80);
-            Assert.Equal(1, scale.ScaleX);
-            Assert.False(backdrop.IsAnimationRunning);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.93, scale.ScaleX, 2);
+
+            vm.ToggleLivePlaybackCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1.0, scale.ScaleX, 2);
         }
-        finally { window.Close(); File.Delete(path); }
+        finally { page.StopSession(); window.Close(); File.Delete(path); }
     }
 
     [AvaloniaFact]

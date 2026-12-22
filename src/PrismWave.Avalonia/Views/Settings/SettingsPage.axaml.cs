@@ -18,6 +18,7 @@ public partial class SettingsPage : UserControl
     private bool _updatingExperimentalToggle;
     private bool _updatingMotionToggle;
     private bool _isManualLoginDialogOpen;
+    private bool _isNavidromeDialogOpen;
     private int _lastTab;
     private CancellationTokenSource? _tabMotion;
 
@@ -242,5 +243,75 @@ public partial class SettingsPage : UserControl
     private async void AudioDevice_DropDownOpened(object? sender, EventArgs e)
     {
         if (DataContext is SettingsViewModel viewModel) await viewModel.RefreshAudioDevicesAsync();
+    }
+
+    private async void NavidromeAddServer_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isNavidromeDialogOpen || DataContext is not SettingsViewModel viewModel || !viewModel.Navidrome.IsAvailable)
+        {
+            return;
+        }
+
+        _isNavidromeDialogOpen = true;
+        try
+        {
+            await Views.Library.Dialogs.NavidromeServerDialog.ShowAsync(this, viewModel.Navidrome);
+        }
+        finally
+        {
+            _isNavidromeDialogOpen = false;
+        }
+    }
+
+    private async void NavidromeEditServer_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isNavidromeDialogOpen
+            || sender is not Button { Tag: NavidromeServerItemViewModel item }
+            || DataContext is not SettingsViewModel viewModel
+            || !viewModel.Navidrome.IsAvailable)
+        {
+            return;
+        }
+
+        _isNavidromeDialogOpen = true;
+        try
+        {
+            await Views.Library.Dialogs.NavidromeServerDialog.ShowAsync(this, viewModel.Navidrome, item.ToConfig());
+        }
+        finally
+        {
+            _isNavidromeDialogOpen = false;
+        }
+    }
+
+    private async void NavidromeServerEnabled_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch { Tag: NavidromeServerItemViewModel item } toggle
+            || DataContext is not SettingsViewModel viewModel)
+        {
+            return;
+        }
+
+        var enabled = toggle.IsChecked == true;
+        if (enabled == item.Enabled)
+        {
+            return;
+        }
+
+        toggle.IsEnabled = false;
+        try
+        {
+            await viewModel.Navidrome.ToggleEnabledAsync(item.Id, enabled);
+        }
+        catch (Exception error)
+        {
+            PrismWave_WinUI.Infrastructure.StartupLog.Write(
+                $"settings.navidrome.toggle.failed: {error.GetType().Name}");
+            toggle.IsChecked = item.Enabled;
+        }
+        finally
+        {
+            toggle.IsEnabled = true;
+        }
     }
 }

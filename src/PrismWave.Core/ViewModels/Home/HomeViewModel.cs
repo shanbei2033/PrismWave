@@ -3,15 +3,24 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.Services.Implementations;
 
 namespace PrismWave_WinUI.ViewModels.Home;
 
 public sealed partial class HomeViewModel : ObservableObject
 {
+    private const int MaxCoverRescueConcurrency = 4;
+    private const int MaxCoverRescuesPerCatalog = 48;
+
     private readonly IOnlineHomeService _homeService;
     private readonly IPlaybackService _playbackService;
     private readonly ICoverService? _coverService;
+    private readonly SynchronizationContext? _synchronizationContext = SynchronizationContext.Current;
     private readonly Dictionary<TrackCoverKey, string> _coverOverrides = new();
+    private readonly HashSet<TrackCoverKey> _attemptedCoverRescues = new();
+    private readonly SemaphoreSlim _coverRescueGate = new(MaxCoverRescueConcurrency, MaxCoverRescueConcurrency);
+    private readonly object _headlessCoverUpdateGate = new();
+    private CancellationTokenSource? _coverRescueCts;
     private HomeSectionModel? _sourceTop;
     private IReadOnlyList<HomeSectionModel>? _sourceSections;
     private IReadOnlyList<AlbumModel>? _sourceAlbums;
@@ -199,6 +208,7 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshHomeAsync()
     {
+        _attemptedCoverRescues.Clear();
         _refreshingCatalog = true;
         try { await _homeService.RefreshAsync(force: true); }
         finally { _refreshingCatalog = false; }
@@ -220,6 +230,7 @@ public sealed partial class HomeViewModel : ObservableObject
             if (revision != _albumLoadRevision) return;
             foreach (var track in tracks) SelectedAlbumTracks.Add(ApplyCoverOverride(track));
             if (tracks.Count == 0) AlbumError = "No album tracks are currently available.";
+            else ScheduleCoverRescueForTracks(SelectedAlbumTracks, resetCatalogRun: false);
         }
         catch (Exception error)
         {
@@ -293,6 +304,8 @@ public sealed partial class HomeViewModel : ObservableObject
             var remaining = _batch.Tracks.Where(t => !Infrastructure.RecommendationIdentity.Keys(t).Any(blocked.Contains)).ToArray();
             if (remaining.Length != _batch.Tracks.Count) PublishBatch(_batch with { Tracks = remaining });
         }
+
+        ScheduleCoverRescueForCatalog();
     }
 
     private void RefreshDerivedCollections()
@@ -358,6 +371,7 @@ public sealed partial class HomeViewModel : ObservableObject
 
         var coverPath = _coverService?.ResolveCoverPath(currentTrack) ?? currentTrack.CoverPath;
         if (string.IsNullOrWhiteSpace(coverPath)
+            || CoverService.IsOverseasSlowCoverUrl(coverPath)
             || (_coverOverrides.TryGetValue(key, out var existing)
                 && string.Equals(existing, coverPath, StringComparison.OrdinalIgnoreCase)))
         {
@@ -366,6 +380,204 @@ public sealed partial class HomeViewModel : ObservableObject
 
         _coverOverrides[key] = coverPath;
         ApplyCoverOverridesToCurrentCatalog();
+    }
+
+    private void ScheduleCoverRescueForCatalog()
+    {
+        var orderedTracks = TopPlaylist.Tracks
+            .Concat(GlobalTrendingTracks)
+            .Concat(EditorialSection.Tracks)
+            .Concat(Sections.SelectMany(section => section.Tracks))
+            .Concat(SelectedAlbumTracks)
+            .Concat(_batch.Tracks);
+        ScheduleCoverRescueForTracks(orderedTracks, resetCatalogRun: true);
+    }
+
+    private void ScheduleCoverRescueForTracks(
+        IEnumerable<HomeTrackModel> tracks,
+        bool resetCatalogRun)
+    {
+        if (_coverService is null
+            || (_settings is not null && !_settings.Current.OnlineModeEnabled))
+        {
+            return;
+        }
+
+        if (resetCatalogRun)
+        {
+            CancelSafely(_coverRescueCts);
+            _attemptedCoverRescues.Clear();
+        }
+
+        var candidates = new List<(TrackCoverKey Key, HomeTrackModel Track)>();
+        var seenInBatch = new HashSet<TrackCoverKey>();
+        foreach (var track in tracks)
+        {
+            if (!NeedsCoverRescue(track)
+                || !TryCreateCoverKey(track.Title, track.Artist, out var key)
+                || _coverOverrides.ContainsKey(key)
+                || _attemptedCoverRescues.Contains(key)
+                || !seenInBatch.Add(key))
+            {
+                continue;
+            }
+
+            _attemptedCoverRescues.Add(key);
+            candidates.Add((key, track));
+            if (candidates.Count >= MaxCoverRescuesPerCatalog)
+            {
+                break;
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        if (resetCatalogRun)
+        {
+            _coverRescueCts = cts;
+        }
+
+        _ = RescueCoversAsync(candidates, cts, resetCatalogRun);
+    }
+
+    private async Task RescueCoversAsync(
+        IReadOnlyList<(TrackCoverKey Key, HomeTrackModel Track)> candidates,
+        CancellationTokenSource cts,
+        bool ownsCatalogCts)
+    {
+        var token = cts.Token;
+        var tasks = new List<Task>(candidates.Count);
+        try
+        {
+            for (var index = 0; index < candidates.Count; index++)
+            {
+                var (key, track) = candidates[index];
+                var id = $"home-rescue-{index}";
+                tasks.Add(RescueSingleCoverAsync(key, track, id, token));
+            }
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Superseded by a newer home catalog refresh.
+        }
+        catch (Exception)
+        {
+            // Cover rescue is strictly best-effort and must never surface unhandled task exceptions.
+        }
+        finally
+        {
+            if (ownsCatalogCts && ReferenceEquals(_coverRescueCts, cts))
+            {
+                _coverRescueCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private async Task RescueSingleCoverAsync(
+        TrackCoverKey key,
+        HomeTrackModel track,
+        string id,
+        CancellationToken cancellationToken)
+    {
+        if (_coverService is null)
+        {
+            return;
+        }
+
+        await _coverRescueGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var rescuedUrl = await _coverService.TryRescueCoverUrlAsync(
+                ToTrack(track, id),
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(rescuedUrl)
+                || CoverService.IsOverseasSlowCoverUrl(rescuedUrl)
+                || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            PostToUiThread(() =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (_coverOverrides.TryGetValue(key, out var existing)
+                    && string.Equals(existing, rescuedUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                _coverOverrides[key] = rescuedUrl;
+                ApplyCoverOverridesToCurrentCatalog();
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled cleanly.
+        }
+        catch (Exception)
+        {
+            // Best-effort rescue; skip failing item without blocking siblings.
+        }
+        finally
+        {
+            _coverRescueGate.Release();
+        }
+    }
+
+    private static bool NeedsCoverRescue(HomeTrackModel track) =>
+        string.IsNullOrWhiteSpace(track.CoverUrl)
+        || CoverService.IsOverseasSlowCoverUrl(track.CoverUrl);
+
+    private void PostToUiThread(Action action)
+    {
+        var context = _synchronizationContext;
+        if (context is null)
+        {
+            // Headless / test host without a UI SynchronizationContext: serialize catalog mutations.
+            lock (_headlessCoverUpdateGate)
+            {
+                action();
+            }
+
+            return;
+        }
+
+        if (ReferenceEquals(SynchronizationContext.Current, context))
+        {
+            action();
+            return;
+        }
+
+        context.Post(static state => ((Action)state!)(), action);
+    }
+
+    private static void CancelSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void ApplyCoverOverridesToCurrentCatalog()

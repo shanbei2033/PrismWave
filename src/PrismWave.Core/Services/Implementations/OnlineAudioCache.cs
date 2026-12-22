@@ -15,6 +15,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
     private readonly HttpClient _httpClient;
     private readonly IOnlineAccountService? _accountService;
     private readonly Func<bool>? _isVipAuthenticated;
+    private readonly INavidromeService? _navidromeService;
     private readonly object _gate = new();
     private readonly HashSet<string> _activeKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _ownsHttpClient;
@@ -25,13 +26,15 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         ISettingsService settingsService,
         HttpClient? httpClient = null,
         IOnlineAccountService? accountService = null,
-        Func<bool>? isVipAuthenticated = null)
+        Func<bool>? isVipAuthenticated = null,
+        INavidromeService? navidromeService = null)
     {
         _settingsService = settingsService;
         _httpClient = httpClient ?? new HttpClient();
         _ownsHttpClient = httpClient is null;
         _accountService = accountService;
         _isVipAuthenticated = isVipAuthenticated;
+        _navidromeService = navidromeService;
         _settingsService.SettingsChanged += SettingsService_SettingsChanged;
         if (_accountService is not null)
         {
@@ -51,7 +54,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
 
     public TrackModel? TryGetCachedTrack(TrackModel track)
     {
-        if (!track.IsRemote)
+        if (!track.IsRemote || ShouldSkipNavidromeCache(track))
         {
             return null;
         }
@@ -80,11 +83,14 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested || !track.IsRemote
+            || ShouldSkipNavidromeCache(track)
             || !Uri.TryCreate(resolution.PlaybackUrl, UriKind.Absolute, out var source)
             || (source.Scheme != Uri.UriSchemeHttp && source.Scheme != Uri.UriSchemeHttps))
         {
             return;
         }
+
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
 
         var effectiveDuration = track.DurationSeconds > 0
             ? track.DurationSeconds
@@ -141,7 +147,8 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
                 return;
 
             var declaredLength = headers.ContentLength;
-            if (declaredLength is long expectedBytes
+            if (!isNavidrome
+                && declaredLength is long expectedBytes
                 && AudioStreamTrialGuard.IsLikelyTrialClip(expectedBytes, effectiveDuration))
             {
                 StartupLog.Write(
@@ -221,7 +228,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             output.Close();
             if (written > 0 && (declaredLength is not long length || written == length))
             {
-                if (AudioStreamTrialGuard.IsLikelyTrialClip(written, effectiveDuration))
+                if (!isNavidrome && AudioStreamTrialGuard.IsLikelyTrialClip(written, effectiveDuration))
                 {
                     StartupLog.Write(
                         $"playback.cache.rejected-trial: key={key}, title=\"{track.Title}\", bytes={written}, duration={effectiveDuration:0.#}");
@@ -268,7 +275,7 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
             or IOException
             or UnauthorizedAccessException)
         {
-            StartupLog.Write($"playback.cache.failed: title=\"{track.Title}\", error={exception.Message}");
+            StartupLog.Write($"playback.cache.failed: title=\"{track.Title}\", error={NavidromeTrackIdentity.SanitizeUrlForLog(exception.Message)}");
         }
         finally
         {
@@ -403,8 +410,25 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         };
     }
 
+    private bool ShouldSkipNavidromeCache(TrackModel track)
+    {
+        if (!NavidromeTrackIdentity.IsNavidromeTrack(track))
+        {
+            return false;
+        }
+
+        if (_navidromeService is null
+            || !NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out _))
+        {
+            return true;
+        }
+
+        return !_navidromeService.ShouldCacheAudio(serverId);
+    }
+
     private static bool ShouldScopeByVip(TrackModel track) =>
-        !track.Path.StartsWith("hits:", StringComparison.OrdinalIgnoreCase);
+        !track.Path.StartsWith("hits:", StringComparison.OrdinalIgnoreCase)
+        && !NavidromeTrackIdentity.IsNavidromeTrack(track);
 
     private static bool IsAllZeros(ReadOnlySpan<byte> data)
     {
@@ -473,6 +497,20 @@ public sealed class OnlineAudioCache : IOnlineAudioCache, IDisposable
         OnlineQualityPreference preference,
         bool isVip = false)
     {
+        if (NavidromeTrackIdentity.IsNavidromeTrack(track))
+        {
+            var navidromeIdentity = string.Join("|", new[]
+            {
+                "navidrome-v1",
+                track.Path,
+                Normalize(track.Title),
+                Normalize(track.Artist),
+                Normalize(track.Album),
+                Math.Round(track.DurationSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            });
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(navidromeIdentity)));
+        }
+
         var identity = string.Join("|", new[]
         {
             // Legacy entries may contain a different mix cached under the original title.

@@ -1,14 +1,16 @@
-using PrismWave.Avalonia.Infrastructure;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
-using Avalonia.Media;
-using PrismWave.Avalonia.Controls.Media;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using PrismWave_WinUI.Models;
+using PrismWave.Avalonia.Controls.Media;
+using PrismWave.Avalonia.Infrastructure;
+using PrismWave_WinUI.ViewModels.Hits;
 using PrismWave_WinUI.ViewModels.Player;
 
 namespace PrismWave.Avalonia.Controls.Playback;
@@ -23,6 +25,9 @@ public partial class QueuePane : UserControl
     private readonly DispatcherTimer _edgeScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(70) };
     private IPointer? _activePointer;
     private PlaybackViewModel? _gestureViewModel;
+    private PlaybackViewModel? _observedPlaybackViewModel;
+    private HitsStatusViewModel? _observedRadioViewModel;
+    private HitsStatusViewModel? _radioViewModelOverride;
     private PlaybackQueueItemViewModel? _pressedItem;
     private PlaybackQueueItemViewModel[] _originalOrder = Array.Empty<PlaybackQueueItemViewModel>();
     private Point _pressPosition;
@@ -40,6 +45,18 @@ public partial class QueuePane : UserControl
     internal bool IsRowMotionRunning => _rowMotionTimer.IsEnabled;
     internal Func<Control, PlaybackQueueItemViewModel, ContextMenu>? ContextMenuFactory { get; set; }
 
+    internal HitsStatusViewModel? RadioViewModelOverride
+    {
+        get => _radioViewModelOverride;
+        set
+        {
+            _radioViewModelOverride = value;
+            SyncHitsScheduleBinding();
+        }
+    }
+
+    private bool IsHitsRadioMode => DataContext is PlaybackViewModel { IsHitsSessionActive: true };
+
     public event EventHandler? CloseRequested;
 
     public QueuePane()
@@ -47,8 +64,13 @@ public partial class QueuePane : UserControl
         InitializeComponent();
         TrackContextInput.Attach(QueueList, (row, source) => {
             var item = (PlaybackQueueItemViewModel)source;
+            if (IsHitsRadioMode)
+            {
+                return new ContextMenu();
+            }
+
             return ContextMenuFactory?.Invoke(row, item) ?? TrackContextMenu.Create(row, item, () => {
-                if (DataContext is PlaybackViewModel vm) vm.RemoveQueueItem(item);
+                if (DataContext is PlaybackViewModel vm && !vm.IsHitsSessionActive) vm.RemoveQueueItem(item);
             });
         });
         // Observe input before ListBoxItem consumes it for selection/capture.
@@ -56,7 +78,7 @@ public partial class QueuePane : UserControl
         QueueList.AddHandler(PointerMovedEvent, QueueList_PointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         QueueList.AddHandler(PointerReleasedEvent, QueueList_PointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, QueueList_KeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
-        QueueList.AddHandler(PointerCaptureLostEvent, QueueList_PointerCaptureLost, handledEventsToo: true);
+        QueueList.AddHandler(PointerCaptureLostEvent, QueueList_PointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
         QueueList.ContainerClearing += (_, e) => {
             if (e.Container is ListBoxItem row) ResetRowVisual(row);
         };
@@ -65,16 +87,180 @@ public partial class QueuePane : UserControl
             ResetRowVisual(row);
             if (_isDragging && ReferenceEquals(row.DataContext, _pressedItem)) row.Opacity = .24;
         };
-        Loaded += (_, _) => MotionPreferences.Changed += MotionPreferences_Changed;
+        Loaded += (_, _) =>
+        {
+            MotionPreferences.Changed += MotionPreferences_Changed;
+            AttachPlaybackObserver();
+            SyncHitsScheduleBinding();
+        };
         Unloaded += (_, _) =>
         {
             MotionPreferences.Changed -= MotionPreferences_Changed;
+            DetachPlaybackObserver();
+            DetachRadioObserver();
             FinishGesture(commit: false);
         };
-        DataContextChanged += (_, _) => FinishGesture(commit: false);
+        DataContextChanged += (_, _) =>
+        {
+            FinishGesture(commit: false);
+            AttachPlaybackObserver();
+            SyncHitsScheduleBinding();
+        };
         _longPressTimer.Tick += LongPressTimer_Tick;
         _edgeScrollTimer.Tick += EdgeScrollTimer_Tick;
         _rowMotionTimer.Tick += (_, _) => AdvanceRowMotion();
+    }
+
+    private void AttachPlaybackObserver()
+    {
+        var next = DataContext as PlaybackViewModel;
+        if (ReferenceEquals(_observedPlaybackViewModel, next))
+        {
+            return;
+        }
+
+        DetachPlaybackObserver();
+        _observedPlaybackViewModel = next;
+        if (_observedPlaybackViewModel is not null)
+        {
+            _observedPlaybackViewModel.PropertyChanged += PlaybackViewModel_PropertyChanged;
+        }
+    }
+
+    private void DetachPlaybackObserver()
+    {
+        if (_observedPlaybackViewModel is not null)
+        {
+            _observedPlaybackViewModel.PropertyChanged -= PlaybackViewModel_PropertyChanged;
+            _observedPlaybackViewModel = null;
+        }
+    }
+
+    private void PlaybackViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(PlaybackViewModel.IsHitsSessionActive))
+        {
+            return;
+        }
+
+        void Update()
+        {
+            if (IsHitsRadioMode)
+            {
+                FinishGesture(commit: false);
+            }
+
+            SyncHitsScheduleBinding();
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            Update();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(Update);
+        }
+    }
+
+    private void SyncHitsScheduleBinding()
+    {
+        if (!IsHitsRadioMode)
+        {
+            DetachRadioObserver();
+            HitsUpcomingList.ItemsSource = null;
+            HitsUpcomingEmptyState.IsVisible = false;
+            return;
+        }
+
+        var radio = _radioViewModelOverride ?? (App.Services is { } services ? services.Hits : null);
+        if (!ReferenceEquals(_observedRadioViewModel, radio))
+        {
+            DetachRadioObserver();
+            _observedRadioViewModel = radio;
+            if (_observedRadioViewModel is not null)
+            {
+                _observedRadioViewModel.PropertyChanged += RadioViewModel_PropertyChanged;
+                _observedRadioViewModel.UpcomingTracks.CollectionChanged += RadioUpcoming_CollectionChanged;
+            }
+        }
+
+        HitsUpcomingList.ItemsSource = radio?.UpcomingTracks;
+        UpdateHitsScheduleText(radio);
+    }
+
+    private void DetachRadioObserver()
+    {
+        if (_observedRadioViewModel is not null)
+        {
+            _observedRadioViewModel.PropertyChanged -= RadioViewModel_PropertyChanged;
+            _observedRadioViewModel.UpcomingTracks.CollectionChanged -= RadioUpcoming_CollectionChanged;
+            _observedRadioViewModel = null;
+        }
+    }
+
+    private void RadioViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(HitsStatusViewModel.ChannelName)
+            or nameof(HitsStatusViewModel.TodayDateLabel)
+            or nameof(HitsStatusViewModel.HasUpcomingTracks)))
+        {
+            return;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            UpdateHitsScheduleText(_observedRadioViewModel);
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => UpdateHitsScheduleText(_observedRadioViewModel));
+        }
+    }
+
+    private void RadioUpcoming_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            UpdateHitsScheduleText(_observedRadioViewModel);
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => UpdateHitsScheduleText(_observedRadioViewModel));
+        }
+    }
+
+    private void UpdateHitsScheduleText(HitsStatusViewModel? radio)
+    {
+        var lang = App.Services?.SettingsService?.Current.Language;
+        HitsQueueTitle.Text = lang switch
+        {
+            "zh-TW" => "接下來播出",
+            "en-US" => "Up Next",
+            _ => "接下来播出"
+        };
+        HitsQueueFooterLabel.Text = lang switch
+        {
+            "zh-TW" => "電台直播排程 · 無法手動切歌或排序",
+            "en-US" => "Live radio schedule · read-only",
+            _ => "电台直播排期 · 不可手动切歌或排序"
+        };
+        HitsUpcomingEmptyLabel.Text = lang switch
+        {
+            "zh-TW" => "暫無後續電台節目",
+            "en-US" => "No upcoming radio tracks",
+            _ => "暂无后续电台节目"
+        };
+
+        var channel = radio?.ChannelName;
+        var date = radio?.TodayDateLabel;
+        HitsQueueSubtitle.Text = !string.IsNullOrWhiteSpace(channel) && !string.IsNullOrWhiteSpace(date)
+            ? $"{channel} · {date}"
+            : !string.IsNullOrWhiteSpace(channel)
+                ? channel
+                : lang == "en-US" ? "HITS Radio" : "HITS 电台";
+
+        HitsUpcomingEmptyState.IsVisible = radio is null || radio.UpcomingTracks.Count == 0;
     }
 
     private void MotionPreferences_Changed(object? sender, EventArgs e)
@@ -97,6 +283,11 @@ public partial class QueuePane : UserControl
 
     private void Remove_Click(object? sender, RoutedEventArgs e)
     {
+        if (IsHitsRadioMode)
+        {
+            return;
+        }
+
         if (sender is Control { Tag: PlaybackQueueItemViewModel item } &&
             DataContext is PlaybackViewModel viewModel)
         {
@@ -107,6 +298,11 @@ public partial class QueuePane : UserControl
     private void QueueList_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         ResetGesture(releaseCapture: false);
+        if (IsHitsRadioMode)
+        {
+            return;
+        }
+
         var point = e.GetCurrentPoint(QueueList);
         _isTouchPress = e.Pointer.Type == PointerType.Touch;
         if (!_isTouchPress && !point.Properties.IsLeftButtonPressed)
@@ -131,6 +327,12 @@ public partial class QueuePane : UserControl
 
     private void QueueList_PointerMoved(object? sender, PointerEventArgs e)
     {
+        if (IsHitsRadioMode)
+        {
+            FinishGesture(commit: false);
+            return;
+        }
+
         if (_activePointer is null || !ReferenceEquals(e.Pointer, _activePointer))
         {
             return;
@@ -170,6 +372,12 @@ public partial class QueuePane : UserControl
 
     private void QueueList_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (IsHitsRadioMode)
+        {
+            FinishGesture(commit: false);
+            return;
+        }
+
         if (_activePointer is null || !ReferenceEquals(e.Pointer, _activePointer))
         {
             return;
@@ -181,7 +389,7 @@ public partial class QueuePane : UserControl
         e.Handled = _isDragging;
         FinishGesture(commit: true);
 
-        if (clickItem is not null && DataContext is PlaybackViewModel viewModel)
+        if (clickItem is not null && DataContext is PlaybackViewModel viewModel && !viewModel.IsHitsSessionActive)
         {
             viewModel.PlayQueueItem(clickItem);
             QueueList.SelectedIndex = -1;
@@ -198,6 +406,11 @@ public partial class QueuePane : UserControl
 
     private void QueueList_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (IsHitsRadioMode)
+        {
+            return;
+        }
+
         if (e.Key == Key.Escape && _activePointer is not null)
         {
             FinishGesture(commit: false);
@@ -206,7 +419,7 @@ public partial class QueuePane : UserControl
         }
 
         if (e.Key is Key.Enter or Key.Space && QueueList.SelectedItem is PlaybackQueueItemViewModel item &&
-            DataContext is PlaybackViewModel viewModel)
+            DataContext is PlaybackViewModel viewModel && !viewModel.IsHitsSessionActive)
         {
             viewModel.PlayQueueItem(item);
             e.Handled = true;
@@ -216,7 +429,7 @@ public partial class QueuePane : UserControl
     private void LongPressTimer_Tick(object? sender, EventArgs e)
     {
         _longPressTimer.Stop();
-        if (_activePointer is null || _pressedItem is null)
+        if (IsHitsRadioMode || _activePointer is null || _pressedItem is null)
         {
             return;
         }
@@ -227,7 +440,7 @@ public partial class QueuePane : UserControl
 
     private void EdgeScrollTimer_Tick(object? sender, EventArgs e)
     {
-        if (!_isDragging || _activePointer is null)
+        if (IsHitsRadioMode || !_isDragging || _activePointer is null)
         {
             _edgeScrollTimer.Stop();
             return;
@@ -258,7 +471,7 @@ public partial class QueuePane : UserControl
 
     private void StartDrag()
     {
-        if (_isDragging || _pressedItem is null || DataContext is not PlaybackViewModel viewModel)
+        if (IsHitsRadioMode || _isDragging || _pressedItem is null || DataContext is not PlaybackViewModel viewModel)
         {
             return;
         }

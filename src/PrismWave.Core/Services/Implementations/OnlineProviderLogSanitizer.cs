@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PrismWave_WinUI.Models;
 
 namespace PrismWave_WinUI.Services.Implementations;
 
@@ -15,4 +16,6 @@ internal static class OnlineProviderLogSanitizer
         };
         return $"category={category},type={exception.GetType().Name}";
     }
+
+    public static string SanitizeUrl(string? url) => NavidromeTrackIdentity.SanitizeUrlForLog(url);
 }

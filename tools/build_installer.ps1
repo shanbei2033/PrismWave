@@ -1,20 +1,27 @@
-# Full builds publish the project. Patch builds only read two existing payloads.
+# Full builds publish the project. Patch builds only read existing release payloads.
 [CmdletBinding(DefaultParameterSetName='Full')]
 param(
     [Parameter(ParameterSetName='Full')]
     [Parameter(ParameterSetName='Patch', Mandatory)]
     [Parameter(ParameterSetName='Universal', Mandatory)]
+    [Parameter(ParameterSetName='Legacy', Mandatory)]
     [string]$Version,
     [Parameter(ParameterSetName='Universal', Mandatory)]
     [Alias('AllPatches')]
     [switch]$UniversalPatch,
+    [Parameter(ParameterSetName='Full')]
+    [Parameter(ParameterSetName='Legacy', Mandatory)]
+    [switch]$LegacyPatches,
+    [Parameter(ParameterSetName='Full')]
     [Parameter(ParameterSetName='Universal')]
+    [Parameter(ParameterSetName='Legacy')]
     [string]$BaseVersion = '2.5.0',
     [Parameter(ParameterSetName='Patch', Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$PatchFrom,
     [Parameter(ParameterSetName='Patch')]
     [Parameter(ParameterSetName='Universal')]
+    [Parameter(ParameterSetName='Legacy')]
     [string]$OutputDir,
     [string]$IsccPath
 )
@@ -58,6 +65,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Universal') {
     New-PrismWaveUniversalPatch -To $Version -BaseVersion $BaseVersion -Destination $OutputDir
     return
 }
+if ($PSCmdlet.ParameterSetName -eq 'Legacy') {
+    New-PrismWaveLegacyPatches -To $Version -BaseVersion $BaseVersion -Destination $OutputDir
+    return
+}
 if ($PSCmdlet.ParameterSetName -eq 'Patch') {
     New-PrismWavePatch -From $PatchFrom -To $Version -Destination $OutputDir
     return
@@ -77,7 +88,7 @@ if (-not $payloadDir.StartsWith($artifactsRoot + [IO.Path]::DirectorySeparatorCh
     throw 'Payload path is outside the release artifacts directory.'
 }
 if (Test-Path -LiteralPath $payloadDir) {
-    throw "Refusing to overwrite a release payload. Use -Version $Version -AllPatches to add missing patches."
+    throw "Refusing to overwrite a release payload. Use -Version $Version -UniversalPatch (or -LegacyPatches) to add missing patches."
 }
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
@@ -96,4 +107,4 @@ Write-Output 'Compiling the Windows x64 installer...'
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 $installerPath = Join-Path $releaseDir ('PrismWave-Setup-' + $Version + '.exe')
 Write-InstallerChecksum $installerPath
-New-PrismWavePatches -To $Version
+New-PrismWavePatches -To $Version -BaseVersion $BaseVersion -LegacyPatches:$LegacyPatches

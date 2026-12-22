@@ -17,6 +17,19 @@ begin
   SuppressibleMsgBox('PrismWave' + #13#10 + MessageText, mbError, MB_OK, IDOK);
 end;
 
+function HasSwitch(SwitchName: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), SwitchName) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 function ArgumentValue(Prefix: String): String;
 var
   I: Integer;
@@ -66,16 +79,32 @@ end;
 #include "patch.iss"
 #endif
 
+function ShouldCreateIcons: Boolean;
+begin
+  Result := not HasSwitch('/NOICONS');
+end;
+
+function ShouldLaunchAfterInstall: Boolean;
+begin
+  Result := (not IsUpdateMode) and (not UpdateFailed);
+end;
+
 function InitializeSetup: Boolean;
 var
   ResultCode: Integer;
 begin
   Result := True;
 #ifdef IsPatchBuild
-  if not IsUpdateMode or not WizardSilent then
+  if IsUpdateMode then
   begin
-    UpdateError('Start this patch through PrismWave with /UPDATE /SILENT /DIR=... /WAITPID=...');
-    Result := False;
+    if not WizardSilent then
+    begin
+      UpdateError('Start this patch through PrismWave with /UPDATE /SILENT /DIR=... /WAITPID=...');
+      Result := False;
+    end;
+  end else
+  begin
+    Result := InitializeManualPatch;
   end;
 #else
   if IsUpdateMode and not WizardSilent then
@@ -88,29 +117,54 @@ begin
 #endif
 end;
 
+#ifdef IsPatchBuild
+procedure InitializeWizard;
+begin
+  if (not IsUpdateMode) and (RequestedDir <> '') then
+    WizardForm.DirEdit.Text := RequestedDir;
+end;
+#endif
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   WaitPID: String;
 begin
   Result := '';
+#ifndef IsPatchBuild
   if not IsUpdateMode then Exit;
+#endif
   try
-    RequestedDir := RemoveBackslashUnlessRoot(ArgumentValue('/DIR='));
-    WaitPID := ArgumentValue('/WAITPID=');
+    if IsUpdateMode then
+    begin
+      RequestedDir := RemoveBackslashUnlessRoot(ArgumentValue('/DIR='));
+      WaitPID := ArgumentValue('/WAITPID=');
 #ifdef IsPatchBuild
-    if WaitPID = '' then RaiseException('Missing /WAITPID. Start the update from PrismWave.');
+      if WaitPID = '' then RaiseException('Missing /WAITPID. Start the update from PrismWave.');
 #endif
-    if (WaitPID <> '') and (RequestedDir = '') then RaiseException('Missing /DIR for PrismWave update.');
-    if (RequestedDir <> '') and (CompareText(RequestedDir, ExpandConstant('{app}')) <> 0) then
-      RaiseException('Installation directory differs from /DIR: ' + RequestedDir);
+      if (WaitPID <> '') and (RequestedDir = '') then RaiseException('Missing /DIR for PrismWave update.');
+      if (RequestedDir <> '') and (CompareText(RequestedDir, ExpandConstant('{app}')) <> 0) then
+        RaiseException('Installation directory differs from /DIR: ' + RequestedDir);
 #ifdef IsPatchBuild
-    CheckRegistration;
+      CheckRegistration;
 #endif
-    if WaitPID <> '' then WaitForClient(WaitPID);
+      if WaitPID <> '' then WaitForClient(WaitPID);
 #ifdef IsPatchBuild
-    CheckRegistration;
-    VerifyPatch(False);
+      CheckRegistration;
+      VerifyPatch(False);
 #endif
+    end else
+    begin
+#ifdef IsPatchBuild
+      if RequestedDir = '' then
+        RaiseException(FmtMessage(CustomMessage('PatchNotInstalled'), ['{#MyAppVersion}']));
+      if CompareText(RequestedDir, ExpandConstant('{app}')) <> 0 then
+        RaiseException(FmtMessage(CustomMessage('PatchDirMismatch'), [RequestedDir]));
+      CheckRegistration;
+      EnsureAppClosedForManualPatch;
+      CheckRegistration;
+      VerifyPatch(False);
+#endif
+    end;
   except
     Result := GetExceptionMessage;
     Log('PrismWave update rejected: ' + Result);
@@ -123,20 +177,40 @@ var
   ResultCode: Integer;
 begin
 #ifdef IsPatchBuild
-  if CurStep = ssInstall then RestoreOnAbort := True;
-  if CurStep = ssPostInstall then RestoreOnAbort := False;
-#endif
+  if CurStep = ssInstall then
+  begin
+    RestoreOnAbort := True;
+    DeleteObsoleteFiles;
+    Exit;
+  end;
+  if CurStep = ssPostInstall then
+  begin
+    try
+      if ObsoleteDeleteError <> '' then
+        RaiseException(ObsoleteDeleteError);
+      VerifyPatch(True);
+      RestoreOnAbort := False;
+      if IsUpdateMode then
+      begin
+        ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+        if not ExecAsOriginalUser(ExePath, '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
+          UpdateError('Update installed. Could not restart ' + ExePath + ': ' + SysErrorMessage(ResultCode));
+      end;
+    except
+      UpdateError(GetExceptionMessage);
+    end;
+    Exit;
+  end;
+#else
   if (CurStep <> ssPostInstall) or not IsUpdateMode then Exit;
   try
-#ifdef IsPatchBuild
-    VerifyPatch(True);
-#endif
     ExePath := ExpandConstant('{app}\{#MyAppExeName}');
     if not ExecAsOriginalUser(ExePath, '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
       UpdateError('Update installed. Could not restart ' + ExePath + ': ' + SysErrorMessage(ResultCode));
   except
     UpdateError(GetExceptionMessage);
   end;
+#endif
 end;
 
 function GetCustomSetupExitCode: Integer;

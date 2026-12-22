@@ -8,8 +8,10 @@ public partial class TrackPropertiesPage : UserControl
 {
     private readonly Action _back;
     public TrackPropertiesPage() : this(
-        new TrackPropertiesViewModel(App.Services.Shell.PropertiesTrack
-            ?? throw new InvalidOperationException("No song was selected for properties.")),
+        new TrackPropertiesViewModel(
+            App.Services.Shell.PropertiesTrack
+                ?? throw new InvalidOperationException("No song was selected for properties."),
+            App.Services.NavidromeService),
         () => App.Services.Shell.GoBackCommand.Execute(null)) { }
 
     public TrackPropertiesPage(TrackPropertiesViewModel model, Action back)

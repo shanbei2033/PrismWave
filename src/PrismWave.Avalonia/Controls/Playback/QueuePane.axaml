@@ -23,9 +23,16 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <StackPanel VerticalAlignment="Center" Spacing="2">
+        <StackPanel VerticalAlignment="Center" Spacing="2" IsVisible="{Binding !IsHitsSessionActive}">
           <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueue}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" />
           <TextBlock Text="{Binding QueueCountLabel}" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" />
+        </StackPanel>
+        <StackPanel x:Name="HitsQueueHeader" VerticalAlignment="Center" Spacing="3" IsVisible="{Binding IsHitsSessionActive}">
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+            <Ellipse Width="7" Height="7" Fill="#F4617E" VerticalAlignment="Center" />
+            <TextBlock x:Name="HitsQueueTitle" Text="接下来播出" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrismTextPrimaryBrush}" VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock x:Name="HitsQueueSubtitle" Text="HITS 电台" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
         </StackPanel>
         <Button
             x:Name="QueueCloseButton"
@@ -46,155 +53,262 @@
       </Grid>
 
       <Grid Grid.Row="1" x:Name="QueueListHost" ClipToBounds="True">
-        <ListBox
-            x:Name="QueueList"
-            ItemsSource="{Binding QueueItems}"
-            SelectionMode="Single"
-            Focusable="True"
-            Background="Transparent">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <Grid MinHeight="64" Background="Transparent" Tag="{Binding}">
-                <Border
-                    x:Name="CurrentItemIndicator"
-                    Margin="2"
-                    Background="{StaticResource PrismSelectionBrush}"
-                    CornerRadius="8"
-                    Opacity="1"
-                    IsVisible="{Binding IsCurrent}" />
-                <Grid Margin="8,6" ColumnSpacing="9">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="24" />
-                    <ColumnDefinition Width="48" />
-                    <ColumnDefinition Width="*" />
-                  </Grid.ColumnDefinitions>
-
-                  <Panel VerticalAlignment="Center">
-                    <TextBlock
-                        Text="{Binding PositionLabel}"
-                        HorizontalAlignment="Center"
-                        Foreground="{StaticResource PrismTextSecondaryBrush}"
-                        FontSize="12"
-                        IsVisible="{Binding !IsCurrent}" />
-                    <TextBlock
-                        Text="&#xE768;"
-                        FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                        FontSize="12"
-                        Foreground="{StaticResource PrismAccentSoftBrush}"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        IsVisible="{Binding IsCurrent}" />
-                  </Panel>
-
+        <!-- Standard Interactive Playback Queue -->
+        <Grid IsVisible="{Binding !IsHitsSessionActive}">
+          <ListBox
+              x:Name="QueueList"
+              ItemsSource="{Binding QueueItems}"
+              SelectionMode="Single"
+              Focusable="True"
+              Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid MinHeight="64" Background="Transparent" Tag="{Binding}">
                   <Border
-                      Grid.Column="1"
-                      Width="48"
-                      Height="48"
-                      Background="{StaticResource PrismSurfaceStrongBrush}"
-                      CornerRadius="7">
-                    <Panel>
+                      x:Name="CurrentItemIndicator"
+                      Margin="2"
+                      Background="{StaticResource PrismSelectionBrush}"
+                      CornerRadius="8"
+                      Opacity="1"
+                      IsVisible="{Binding IsCurrent}" />
+                  <Grid Margin="8,6" ColumnSpacing="9">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="24" />
+                      <ColumnDefinition Width="48" />
+                      <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Panel VerticalAlignment="Center">
                       <TextBlock
-                          Text="&#xE8D6;"
-                          FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-                          FontSize="16"
-                          Foreground="{StaticResource PrismTextSecondaryBrush}"
+                          Text="{Binding PositionLabel}"
                           HorizontalAlignment="Center"
-                          VerticalAlignment="Center" />
-                      <media:StableCoverImage
-                          Width="48"
-                          Height="48"
-                          SourcePath="{Binding CoverPath}"
-                          Stretch="UniformToFill"
-                          CornerRadius="7"
-                          DecodeMaxEdge="256" />
+                          Foreground="{StaticResource PrismTextSecondaryBrush}"
+                          FontSize="12"
+                          IsVisible="{Binding !IsCurrent}" />
+                      <TextBlock
+                          Text="&#xE768;"
+                          FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                          FontSize="12"
+                          Foreground="{StaticResource PrismAccentSoftBrush}"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          IsVisible="{Binding IsCurrent}" />
                     </Panel>
-                  </Border>
 
-                  <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock
-                        Text="{Binding Title}"
-                        FontWeight="SemiBold"
-                        MaxLines="1"
-                        TextTrimming="CharacterEllipsis"
-                        Foreground="{StaticResource PrismTextPrimaryBrush}" />
-                    <TextBlock
-                        Text="{Binding Artist}"
-                        MaxLines="1"
-                        FontSize="12"
-                        TextTrimming="CharacterEllipsis"
-                        Foreground="{StaticResource PrismTextSecondaryBrush}" />
-                  </StackPanel>
+                    <Border
+                        Grid.Column="1"
+                        Width="48"
+                        Height="48"
+                        Background="{StaticResource PrismSurfaceStrongBrush}"
+                        CornerRadius="7">
+                      <Panel>
+                        <TextBlock
+                            Text="&#xE8D6;"
+                            FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                            FontSize="16"
+                            Foreground="{StaticResource PrismTextSecondaryBrush}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+                        <media:StableCoverImage
+                            Width="48"
+                            Height="48"
+                            SourcePath="{Binding CoverPath}"
+                            Stretch="UniformToFill"
+                            CornerRadius="7"
+                            DecodeMaxEdge="256" />
+                      </Panel>
+                    </Border>
 
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                      <TextBlock
+                          Text="{Binding Title}"
+                          FontWeight="SemiBold"
+                          MaxLines="1"
+                          TextTrimming="CharacterEllipsis"
+                          Foreground="{StaticResource PrismTextPrimaryBrush}" />
+                      <TextBlock
+                          Text="{Binding Artist}"
+                          MaxLines="1"
+                          FontSize="12"
+                          TextTrimming="CharacterEllipsis"
+                          Foreground="{StaticResource PrismTextSecondaryBrush}" />
+                    </StackPanel>
+
+                  </Grid>
                 </Grid>
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <Border x:Name="QueueDropIndicator" Height="2" Margin="4,0" VerticalAlignment="Top"
-                Background="{StaticResource PrismAccentSoftBrush}" CornerRadius="1" IsVisible="False" IsHitTestVisible="False">
-          <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
-        </Border>
-        <Border x:Name="QueueDragGhost" Height="64" Margin="4,0" VerticalAlignment="Top"
-                Background="{StaticResource PrismSurfaceStrongBrush}" BorderBrush="{StaticResource PrismAccentSoftBrush}"
-                BorderThickness="1" CornerRadius="10" BoxShadow="0 8 22 0 #60000000" IsVisible="False" IsHitTestVisible="False">
-          <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
-          <Grid ColumnDefinitions="24,44,*" ColumnSpacing="9" Margin="8,6">
-            <TextBlock Text="&#xE700;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16"
-                       VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource PrismAccentSoftBrush}" />
-            <media:StableCoverImage x:Name="QueueGhostCover" Grid.Column="1" Width="44" Height="44" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="128" />
-            <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
-              <TextBlock x:Name="QueueGhostTitle" Foreground="{StaticResource PrismTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-              <TextBlock x:Name="QueueGhostArtist" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-          </Grid>
-        </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Border x:Name="QueueDropIndicator" Height="2" Margin="4,0" VerticalAlignment="Top"
+                  Background="{StaticResource PrismAccentSoftBrush}" CornerRadius="1" IsVisible="False" IsHitTestVisible="False">
+            <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+          </Border>
+          <Border x:Name="QueueDragGhost" Height="64" Margin="4,0" VerticalAlignment="Top"
+                  Background="{StaticResource PrismSurfaceStrongBrush}" BorderBrush="{StaticResource PrismAccentSoftBrush}"
+                  BorderThickness="1" CornerRadius="10" BoxShadow="0 8 22 0 #60000000" IsVisible="False" IsHitTestVisible="False">
+            <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+            <Grid ColumnDefinitions="24,44,*" ColumnSpacing="9" Margin="8,6">
+              <TextBlock Text="&#xE700;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="16"
+                         VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource PrismAccentSoftBrush}" />
+              <media:StableCoverImage x:Name="QueueGhostCover" Grid.Column="1" Width="44" Height="44" Stretch="UniformToFill" CornerRadius="6" DecodeMaxEdge="128" />
+              <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                <TextBlock x:Name="QueueGhostTitle" Foreground="{StaticResource PrismTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="QueueGhostArtist" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Grid>
+          </Border>
 
-        <StackPanel
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Spacing="8"
-            IsVisible="{Binding !HasQueue}">
-          <TextBlock
-              Text="&#xE8FD;"
-              FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-              FontSize="25"
-              Foreground="{StaticResource PrismTextSecondaryBrush}"
-              HorizontalAlignment="Center" />
-          <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueueEmpty}" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" HorizontalAlignment="Center" />
-        </StackPanel>
+          <StackPanel
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              Spacing="8"
+              IsVisible="{Binding !HasQueue}">
+            <TextBlock
+                Text="&#xE8FD;"
+                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                FontSize="25"
+                Foreground="{StaticResource PrismTextSecondaryBrush}"
+                HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.PlaybackQueueEmpty}" FontSize="12" Foreground="{StaticResource PrismTextSecondaryBrush}" HorizontalAlignment="Center" />
+          </StackPanel>
+        </Grid>
+
+        <!-- Read-Only HITS Live Radio Schedule -->
+        <Grid x:Name="HitsUpcomingContainer" IsVisible="{Binding IsHitsSessionActive}">
+          <ScrollViewer x:Name="HitsUpcomingScrollViewer"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled"
+                        Padding="0,0,4,0">
+            <ItemsControl x:Name="HitsUpcomingList">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderBrush="#262630"
+                          BorderThickness="0,0,0,1"
+                          Padding="4,9"
+                          Background="Transparent">
+                    <Grid ColumnDefinitions="42,40,*,Auto"
+                          ColumnSpacing="10"
+                          VerticalAlignment="Center">
+                      <TextBlock Text="{Binding AirTimeLabel}"
+                                 FontFamily="Cascadia Mono,Consolas,Segoe UI"
+                                 FontSize="11.5"
+                                 Foreground="{StaticResource PrismTextSecondaryBrush}"
+                                 VerticalAlignment="Center" />
+
+                      <media:RoundedSurface Grid.Column="1"
+                                            Width="40"
+                                            Height="40"
+                                            CornerRadius="6"
+                                            Background="{StaticResource PrismSurfaceStrongBrush}">
+                        <Panel>
+                          <TextBlock Text="&#xE8D6;"
+                                     FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                                     FontSize="14"
+                                     Foreground="{StaticResource PrismTextSecondaryBrush}"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" />
+                          <media:StableCoverImage Width="40"
+                                                  Height="40"
+                                                  SourcePath="{Binding CoverPath}"
+                                                  Stretch="UniformToFill"
+                                                  CornerRadius="6"
+                                                  DecodeMaxEdge="128" />
+                        </Panel>
+                      </media:RoundedSurface>
+
+                      <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{Binding Title}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource PrismTextPrimaryBrush}" />
+                        <TextBlock Text="{Binding Artist}"
+                                   FontSize="11.5"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource PrismTextSecondaryBrush}" />
+                      </StackPanel>
+
+                      <TextBlock Grid.Column="3"
+                                 Text="{Binding Duration}"
+                                 FontFamily="Cascadia Mono,Consolas,Segoe UI"
+                                 FontSize="11"
+                                 Foreground="{StaticResource PrismTextMutedBrush}"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <StackPanel x:Name="HitsUpcomingEmptyState"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Spacing="8"
+                      IsVisible="False">
+            <TextBlock Text="&#xE8D6;"
+                       FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                       FontSize="24"
+                       Foreground="{StaticResource PrismTextSecondaryBrush}"
+                       HorizontalAlignment="Center" />
+            <TextBlock x:Name="HitsUpcomingEmptyLabel"
+                       Text="暂无后续电台节目"
+                       FontSize="12"
+                       Foreground="{StaticResource PrismTextSecondaryBrush}"
+                       HorizontalAlignment="Center" />
+          </StackPanel>
+        </Grid>
       </Grid>
 
       <Grid Grid.Row="2" MinHeight="46" ColumnSpacing="8">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <TextBlock
-              Text="{Binding ModeGlyph}"
-              FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-              FontSize="14"
-              Foreground="{StaticResource PrismTextSecondaryBrush}"
-              VerticalAlignment="Center" />
-          <TextBlock
-              Text="{Binding ModeLabel}"
-              FontSize="12"
-              Foreground="{StaticResource PrismTextSecondaryBrush}"
-              VerticalAlignment="Center" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding !IsHitsSessionActive}">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock
+                Text="{Binding ModeGlyph}"
+                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                FontSize="14"
+                Foreground="{StaticResource PrismTextSecondaryBrush}"
+                VerticalAlignment="Center" />
+            <TextBlock
+                Text="{Binding ModeLabel}"
+                FontSize="12"
+                Foreground="{StaticResource PrismTextSecondaryBrush}"
+                VerticalAlignment="Center" />
+          </StackPanel>
+          <Button
+              Grid.Column="1"
+              Width="44"
+              Height="44"
+              Padding="0"
+              Command="{Binding ClearQueueCommand}">
+            <TextBlock
+                Text="&#xE74D;"
+                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                FontSize="14"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center" />
+          </Button>
+        </Grid>
+
+        <StackPanel x:Name="HitsQueueFooter"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center"
+                    IsVisible="{Binding IsHitsSessionActive}">
+          <TextBlock Text="&#xE8D6;"
+                     FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                     FontSize="13"
+                     Foreground="#F4617E"
+                     VerticalAlignment="Center" />
+          <TextBlock x:Name="HitsQueueFooterLabel"
+                     Text="电台直播排期 · 不可手动切歌或排序"
+                     FontSize="12"
+                     Foreground="{StaticResource PrismTextSecondaryBrush}"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
         </StackPanel>
-        <Button
-            Grid.Column="1"
-            Width="44"
-            Height="44"
-            Padding="0"
-            Command="{Binding ClearQueueCommand}">
-          <TextBlock
-              Text="&#xE74D;"
-              FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
-              FontSize="14"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Center" />
-        </Button>
       </Grid>
     </Grid>
   </media:RoundedSurface>

@@ -42,6 +42,7 @@ public interface IPlaybackService
     string? Error { get; }
     string ActiveAudioOutputModeLabel => string.Empty;
     string? AudioOutputFallbackReason => null;
+    AudioStreamQualityInfo? CurrentAudioQuality => null;
     event EventHandler? StateChanged;
     void Play(TrackModel track, IReadOnlyList<TrackModel>? queue = null);
     void Stop();

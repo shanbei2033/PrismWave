@@ -9,7 +9,10 @@ public sealed record OnlineProviderTrackModel(
     double DurationSeconds,
     string? CoverUrl = null,
     string? DirectAudioUrl = null,
-    string? Genre = null)
+    string? Genre = null,
+    IReadOnlyList<string>? TitleAliases = null,
+    IReadOnlyList<string>? ArtistAliases = null,
+    IReadOnlyList<string>? AlbumAliases = null)
 {
     public string Descriptor =>
         $"online://{Provider.ToLowerInvariant()}/{Uri.EscapeDataString(ProviderTrackId)}";

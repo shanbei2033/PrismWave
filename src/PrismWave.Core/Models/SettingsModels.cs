@@ -48,7 +48,9 @@ public sealed record SettingsSnapshot(
     bool QqLyricsEnabled = true,
     bool KugouLyricsEnabled = true,
     bool LrcLibLyricsEnabled = true,
-    bool GdStudioLyricsEnabled = true);
+    bool GdStudioLyricsEnabled = true,
+    IReadOnlyList<NavidromeServerConfig>? NavidromeServers = null,
+    string RadioChannelId = "curated-fm");
 
 public static class LyricsDisplayDefaults
 {

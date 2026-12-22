@@ -35,12 +35,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         return Encoding.GetEncoding("GB18030");
     });
-    private long _gdPlaybackDeferUntil;
-    private long _gdMetadataDeferUntil;
     private readonly Dictionary<string, DateTimeOffset> _unsupportedGdSources = new();
     private readonly Dictionary<string, string> _qqMediaMidBySongMid = new(StringComparer.OrdinalIgnoreCase);
     private readonly SourcePriority _priority;
-    private readonly SemaphoreSlim _compatibilitySlots = new(2, 2);
+    private readonly GdStudioCircuitGuard _gdStudioGuard;
 
     static OnlineProviderService()
     {
@@ -110,10 +108,15 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         IEnumerable<IOnlineMusicProviderAdapter>? adapters = null,
         OnlineProviderHealthTracker? healthTracker = null,
         IOnlineAccountService? accountService = null,
-        Func<OnlineQualityPreference>? qualityPreference = null)
+        Func<OnlineQualityPreference>? qualityPreference = null,
+        GdStudioCircuitGuard? gdStudioGuard = null)
     {
         _httpClient = httpClient ?? new HttpClient();
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _gdStudioGuard = gdStudioGuard
+            ?? (timeProvider is not null && !ReferenceEquals(timeProvider, TimeProvider.System)
+                ? new GdStudioCircuitGuard(timeProvider: timeProvider)
+                : GdStudioCircuitGuard.Shared);
         _priority = new SourcePriority(_timeProvider);
         _healthTracker = healthTracker ?? new OnlineProviderHealthTracker(_timeProvider);
         _accountService = accountService;
@@ -145,7 +148,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         IReadOnlyCollection<string> providers,
         CancellationToken cancellationToken = default)
     {
-        var trimmed = query.Trim();
+        var trimmed = NormalizeSearchQuery(query);
         if (trimmed.Length == 0)
         {
             return Array.Empty<OnlineProviderTrackModel>();
@@ -177,7 +180,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         string provider,
         CancellationToken cancellationToken = default)
     {
-        var trimmed = query.Trim();
+        var trimmed = NormalizeSearchQuery(query);
         if (trimmed.Length == 0)
         {
             return Array.Empty<OnlineProviderTrackModel>();
@@ -739,8 +742,14 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             return Array.Empty<OnlineProviderTrackModel>();
         }
 
+        var normalizedQuery = NormalizeSearchQuery(query);
+        if (normalizedQuery.Length == 0)
+        {
+            return Array.Empty<OnlineProviderTrackModel>();
+        }
+
         var route = "search:" + provider;
-        var cacheKey = $"{provider}:{query.Trim()}";
+        var cacheKey = $"{provider}:{normalizedQuery}";
         var enrich = adapter is BuiltInOnlineMusicProviderAdapter && provider is "kuwo" or "qq";
         var rawKey = enrich ? $"raw:{cacheKey}" : cacheKey;
         if (TryGetCachedSearch(cacheKey, out var cached)) return cached;
@@ -761,7 +770,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         {
             if (!enrich || !TryGetCachedSearch(rawKey, out var results))
             {
-                results = await adapter.SearchAsync(query, timeout.Token).WaitAsync(timeout.Token);
+                results = await adapter.SearchAsync(normalizedQuery, timeout.Token).WaitAsync(timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
                 StoreSearch(rawKey, results);
             }
@@ -2084,15 +2093,16 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         IReadOnlyDictionary<string, string> headers,
         CancellationToken cancellationToken)
     {
-        var compatibility = uri.Host == "music-api.gdstudio.xyz";
+        var compatibility = GdStudioCircuitGuard.IsGdStudioHost(uri);
         // A native endpoint can be down even when the adapter succeeds via GD.
         // Keep the circuit local to the endpoint, without the song/query parameters.
         var endpoint = "http:" + uri.Host + uri.AbsolutePath;
         if (!compatibility && !double.IsFinite(_priority.Rank(endpoint))) return null;
+        IDisposable? compatibilitySlot = null;
         if (compatibility)
         {
             if (GdDeferred(uri)) return null;
-            await _compatibilitySlots.WaitAsync(cancellationToken);
+            compatibilitySlot = await _gdStudioGuard.AcquireSlotAsync(cancellationToken);
         }
         try
         {
@@ -2113,14 +2123,11 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
                     _priority.Failed(endpoint);
                 if (compatibility && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
-                    var now = _timeProvider.GetUtcNow();
-                    var retry = response.Headers.RetryAfter;
-                    var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.FromSeconds(30));
-                    DeferCompatibility(uri, until);
+                    _gdStudioGuard.RecordRateLimit(uri, response.Headers.RetryAfter);
                 }
                 else if (compatibility && (int)response.StatusCode >= 500)
                 {
-                    DeferCompatibility(uri, _timeProvider.GetUtcNow().AddSeconds(5));
+                    _gdStudioGuard.RecordTransientFailure(uri);
                 }
                 else if (compatibility && response.StatusCode == HttpStatusCode.BadRequest
                     && await UnsupportedGdSourceAsync(response.Content, timeout.Token))
@@ -2167,7 +2174,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
-            if (compatibility) DeferCompatibility(uri, _timeProvider.GetUtcNow().AddSeconds(5));
+            if (compatibility) _gdStudioGuard.RecordTransientFailure(uri);
             else _priority.Failed(endpoint);
             StartupLog.Write(
                 $"online.providers.http.error: host={uri.Host}, path={uri.AbsolutePath}, {OnlineProviderLogSanitizer.Describe(exception)}");
@@ -2175,7 +2182,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
         finally
         {
-            if (compatibility) _compatibilitySlots.Release();
+            compatibilitySlot?.Dispose();
         }
     }
 
@@ -2456,20 +2463,6 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         }
     }
 
-    private static bool IsGdPlaybackRequest(Uri uri)
-    {
-        var query = uri.Query.TrimStart('?');
-        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part.Equals("types=url", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private static async Task<bool> UnsupportedGdSourceAsync(HttpContent content, CancellationToken token)
     {
         if (content.Headers.ContentLength is > 4096) return false;
@@ -2485,29 +2478,9 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
     private bool GdDeferred(Uri uri)
     {
+        if (_gdStudioGuard.IsDeferred(uri)) return true;
         var now = _timeProvider.GetUtcNow();
-        var deferUntil = IsGdPlaybackRequest(uri)
-            ? Interlocked.Read(ref _gdPlaybackDeferUntil)
-            : Interlocked.Read(ref _gdMetadataDeferUntil);
-        if (now.UtcTicks < deferUntil) return true;
         lock (_cacheGate) return _unsupportedGdSources.GetValueOrDefault(GdKey(uri)) > now;
-    }
-
-    private void DeferCompatibility(Uri uri, DateTimeOffset until)
-    {
-        var isPlayback = IsGdPlaybackRequest(uri);
-        lock (_cacheGate)
-        {
-            if (isPlayback)
-            {
-                if (until.UtcTicks > _gdPlaybackDeferUntil)
-                    Interlocked.Exchange(ref _gdPlaybackDeferUntil, until.UtcTicks);
-            }
-            else if (until.UtcTicks > _gdMetadataDeferUntil)
-            {
-                Interlocked.Exchange(ref _gdMetadataDeferUntil, until.UtcTicks);
-            }
-        }
     }
 
     private Uri CreateTaiheUri(string path, IReadOnlyDictionary<string, string> parameters)
@@ -2548,13 +2521,18 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
         var album = string.Empty;
         string? cover = null;
+        IReadOnlyList<string>? albumAliases = null;
         if ((item.TryGetProperty("al", out var albumElement)
                 || item.TryGetProperty("album", out albumElement))
             && albumElement.ValueKind == JsonValueKind.Object)
         {
             album = ReadString(albumElement, "name") ?? string.Empty;
             cover = NormalizeUrl(ReadString(albumElement, "picUrl"));
+            albumAliases = ReadAliases(albumElement, "tns", "alias");
         }
+
+        var titleAliases = ReadAliases(item, "tns", "alia");
+        var artistAliases = ReadArtistAliases(item);
 
         var durationMs = ReadDouble(item, "dt");
         if (durationMs <= 0)
@@ -2570,7 +2548,10 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
             CleanText(album),
             durationMs / 1000d,
             UpgradeCoverUrl(cover),
-            Genre: ReadString(item, "genre"));
+            Genre: ReadString(item, "genre"),
+            TitleAliases: titleAliases,
+            ArtistAliases: artistAliases,
+            AlbumAliases: albumAliases);
     }
 
     private static OnlineProviderTrackModel? ParseKuwoTrack(JsonElement item)
@@ -2990,9 +2971,105 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
         return NonAlphaNumericPattern.Replace(value, string.Empty);
     }
 
+    private static string NormalizeSearchQuery(string query)
+    {
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        return trimmed
+            .Replace('\u2019', '\'')
+            .Replace('\u2018', '\'')
+            .Replace('\u201C', '"')
+            .Replace('\u201D', '"');
+    }
+
     private static string CleanText(string value)
     {
         return WebUtility.HtmlDecode(value).Trim();
+    }
+
+    private static IReadOnlyList<string>? ReadAliases(JsonElement element, params string[] properties)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        List<string>? aliases = null;
+        HashSet<string>? seen = null;
+        foreach (var property in properties)
+        {
+            AppendStringArrayAliases(element, property, ref aliases, ref seen);
+        }
+
+        return aliases is { Count: > 0 } ? aliases : null;
+    }
+
+    private static IReadOnlyList<string>? ReadArtistAliases(JsonElement item)
+    {
+        List<string>? aliases = null;
+        HashSet<string>? seen = null;
+        foreach (var arrayProperty in new[] { "ar", "artists" })
+        {
+            if (!item.TryGetProperty(arrayProperty, out var artists) || artists.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var artist in artists.EnumerateArray())
+            {
+                if (artist.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                AppendStringArrayAliases(artist, "tns", ref aliases, ref seen);
+                AppendStringArrayAliases(artist, "alias", ref aliases, ref seen);
+            }
+
+            if (aliases is { Count: > 0 })
+            {
+                break;
+            }
+        }
+
+        return aliases is { Count: > 0 } ? aliases : null;
+    }
+
+    private static void AppendStringArrayAliases(
+        JsonElement obj,
+        string property,
+        ref List<string>? aliases,
+        ref HashSet<string>? seen)
+    {
+        if (!obj.TryGetProperty(property, out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var entry in array.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var text = CleanText(entry.GetString() ?? string.Empty);
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (seen.Add(text))
+            {
+                aliases ??= new List<string>();
+                aliases.Add(text);
+            }
+        }
     }
 
     private static string ReadArtistNames(JsonElement item, string property)
@@ -3284,7 +3361,7 @@ public sealed class OnlineProviderService : IOnlineProviderService, IRecommendat
 
     private void InvalidateSearchCacheForQuery(string query)
     {
-        var suffix = $":{query.Trim()}";
+        var suffix = $":{NormalizeSearchQuery(query)}";
         lock (_cacheGate)
         {
             foreach (var key in _searchCache.Keys

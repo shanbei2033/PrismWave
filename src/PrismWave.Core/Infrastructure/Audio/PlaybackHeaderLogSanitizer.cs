@@ -1,3 +1,5 @@
+using PrismWave_WinUI.Models;
+
 namespace PrismWave_WinUI.Infrastructure.Audio;
 
 internal static class PlaybackHeaderLogSanitizer
@@ -9,7 +11,9 @@ internal static class PlaybackHeaderLogSanitizer
         "api-key",
         "apikey",
         "token",
-        "secret"
+        "secret",
+        "password",
+        "salt"
     };
 
     public static string FormatHeaderNames(IReadOnlyDictionary<string, string> headers)
@@ -24,6 +28,8 @@ internal static class PlaybackHeaderLogSanitizer
             ',',
             headers.Keys.Select(name => IsSensitive(name) ? "<redacted>" : name));
     }
+
+    public static string SanitizeUrl(string? url) => NavidromeTrackIdentity.SanitizeUrlForLog(url);
 
     internal static bool IsSensitive(string name)
     {

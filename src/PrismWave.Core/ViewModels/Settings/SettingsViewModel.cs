@@ -54,7 +54,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         IMusicFolderPicker folderPicker,
         IOnlineAudioCache onlineAudioCache,
         IAudioOutputDeviceEnumerator? audioOutputDeviceEnumerator = null,
-        Func<Task>? clearRecommendations = null)
+        Func<Task>? clearRecommendations = null,
+        INavidromeService? navidromeService = null,
+        ILibraryService? libraryService = null)
     {
         _settingsService = settingsService;
         _developerLogService = developerLogService;
@@ -65,6 +67,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         _onlineAudioCache.CacheChanged += (_, _) => RefreshCacheStatus();
         LibraryFolders = libraryFolders;
         OnlineAccounts = new OnlineAccountSettingsViewModel(onlineAccountService);
+        Navidrome = new NavidromeSettingsViewModel(
+            navidromeService ?? libraryFolders.NavidromeService,
+            libraryService ?? libraryFolders.LibraryService,
+            settingsService);
         _developerLogService.LogsChanged += (_, _) => RefreshLogs();
         _playbackService.StateChanged += (_, _) => RefreshPlaybackStatus();
         var settings = settingsService.Current;
@@ -124,6 +130,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     ];
     public OnlineAccountSettingsViewModel OnlineAccounts { get; }
     public LibraryFolderManagerViewModel LibraryFolders { get; }
+    public NavidromeSettingsViewModel Navidrome { get; }
     public SettingsText Text => SettingsText.For(Language);
 
     public bool FloatingDockEnabled
@@ -234,6 +241,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(AppearanceStyleDescription));
                 OnPropertyChanged(nameof(AudioOutputModeDescription));
                 OnPropertyChanged(nameof(ThemeName));
+                Navidrome.RefreshLocalization();
                 RefreshLogs();
                 Save();
             }

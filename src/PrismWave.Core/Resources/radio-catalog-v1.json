@@ -1,0 +1,3125 @@
+{
+  "schema_version": 1,
+  "schedule_algorithm": "prism-radio-v1",
+  "timezone": "Asia/Shanghai",
+  "channels": [
+    {
+      "id": "curated-fm",
+      "name_zh_hans": "精选综合 FM",
+      "name_zh_hant": "精選綜合 FM",
+      "name_en": "Curated FM",
+      "tagline_zh_hans": "随北京时间变换早午晚与深夜氛围",
+      "tagline_zh_hant": "隨北京時間變換早午晚與深夜氛圍",
+      "tagline_en": "Daypart-curated vibes all day long",
+      "uses_dayparts": true
+    },
+    {
+      "id": "cpop-fm",
+      "name_zh_hans": "华语金曲 FM",
+      "name_zh_hant": "華語金曲 FM",
+      "name_en": "Mandopop & Cantopop FM",
+      "tagline_zh_hans": "高口碑耐听华语与港乐经典",
+      "tagline_zh_hant": "高口碑耐聽華語與港樂經典",
+      "tagline_en": "Timeless Mandopop & Cantopop classics",
+      "uses_dayparts": false
+    },
+    {
+      "id": "western-fm",
+      "name_zh_hans": "欧美流行 FM",
+      "name_zh_hant": "歐美流行 FM",
+      "name_en": "Global Pop & Classics FM",
+      "tagline_zh_hans": "高辨识度欧美流行与经典热单",
+      "tagline_zh_hant": "高辨識度歐美流行與經典熱單",
+      "tagline_en": "Iconic global pop & timeless hits",
+      "uses_dayparts": false
+    },
+    {
+      "id": "night-citypop-fm",
+      "name_zh_hans": "深夜微醺 FM",
+      "name_zh_hant": "深夜微醺 FM",
+      "name_en": "Late Night & CityPop FM",
+      "tagline_zh_hans": "CityPop、日系精选与深夜 R&B 氛围",
+      "tagline_zh_hant": "CityPop、日系精選與深夜 R&B 氛圍",
+      "tagline_en": "CityPop, J-Pop gems & late-night R&B",
+      "uses_dayparts": false
+    }
+  ],
+  "tracks": [
+    {
+      "id": "cpop-eason-kge",
+      "title": "K歌之王",
+      "artist": "陈奕迅",
+      "album": "打得火热",
+      "duration_ms": 224000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-eason-fushishanxia",
+      "title": "富士山下",
+      "artist": "陈奕迅",
+      "album": "What's Going On...?",
+      "duration_ms": 259000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-eason-fukua",
+      "title": "浮夸",
+      "artist": "陈奕迅",
+      "album": "U87",
+      "duration_ms": 284000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-eason-shinian",
+      "title": "十年",
+      "artist": "陈奕迅",
+      "album": "黑白灰",
+      "duration_ms": 205000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-eason-putao",
+      "title": "葡萄成熟时",
+      "artist": "陈奕迅",
+      "album": "U87",
+      "duration_ms": 279000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-eason-zuijiasunyou",
+      "title": "最佳损友",
+      "artist": "陈奕迅",
+      "album": "Life Continues...",
+      "duration_ms": 234000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-eason-tuofeilun",
+      "title": "陀飞轮",
+      "artist": "陈奕迅",
+      "album": "Time Flies",
+      "duration_ms": 276000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-eason-luohualiushui",
+      "title": "落花流水",
+      "artist": "陈奕迅",
+      "album": "Life Continues...",
+      "duration_ms": 242000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jay-qingtian",
+      "title": "晴天",
+      "artist": "周杰伦",
+      "album": "叶惠美",
+      "duration_ms": 269000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-jay-qilixiang",
+      "title": "七里香",
+      "artist": "周杰伦",
+      "album": "七里香",
+      "duration_ms": 299000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-jay-daoxiang",
+      "title": "稻香",
+      "artist": "周杰伦",
+      "album": "魔杰座",
+      "duration_ms": 223000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-jay-yequ",
+      "title": "夜曲",
+      "artist": "周杰伦",
+      "album": "十一月的萧邦",
+      "duration_ms": 226000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jay-geqian",
+      "title": "搁浅",
+      "artist": "周杰伦",
+      "album": "七里香",
+      "duration_ms": 240000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jay-feng",
+      "title": "枫",
+      "artist": "周杰伦",
+      "album": "十一月的萧邦",
+      "duration_ms": 275000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-jay-mimi",
+      "title": "不能说的秘密",
+      "artist": "周杰伦",
+      "album": "不能说的秘密 电影原声带",
+      "duration_ms": 296000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-faye-hongdou",
+      "title": "红豆",
+      "artist": "王菲",
+      "album": "唱游",
+      "duration_ms": 259000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-faye-congcongnanian",
+      "title": "匆匆那年",
+      "artist": "王菲",
+      "album": "匆匆那年",
+      "duration_ms": 241000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-faye-aimei",
+      "title": "暧昧",
+      "artist": "王菲",
+      "album": "Di-Dar",
+      "duration_ms": 280000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-faye-xuanmu",
+      "title": "旋木",
+      "artist": "王菲",
+      "album": "将爱",
+      "duration_ms": 253000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-davidtao-aihenjiandan",
+      "title": "爱很简单",
+      "artist": "陶喆",
+      "album": "David Tao",
+      "duration_ms": 270000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-davidtao-liusha",
+      "title": "流沙",
+      "artist": "陶喆",
+      "album": "David Tao",
+      "duration_ms": 242000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-davidtao-putongpengyou",
+      "title": "普通朋友",
+      "artist": "陶喆",
+      "album": "I'm OK",
+      "duration_ms": 255000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-davidtao-jiushiaini",
+      "title": "就是爱你",
+      "artist": "陶喆",
+      "album": "太平盛世",
+      "duration_ms": 262000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-khalil-aiaiai",
+      "title": "爱爱爱",
+      "artist": "方大同",
+      "album": "爱爱爱",
+      "duration_ms": 212000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-khalil-sanrenyou",
+      "title": "三人游",
+      "artist": "方大同",
+      "album": "橙月",
+      "duration_ms": 251000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-khalil-tebieren",
+      "title": "特别的人",
+      "artist": "方大同",
+      "album": "危险世界",
+      "duration_ms": 259000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jjlin-jiangnan",
+      "title": "江南",
+      "artist": "林俊杰",
+      "album": "第二天堂",
+      "duration_ms": 268000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-jjlin-xiulianaiqing",
+      "title": "修炼爱情",
+      "artist": "林俊杰",
+      "album": "因你而在",
+      "duration_ms": 287000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-jjlin-keximeiruguo",
+      "title": "可惜没如果",
+      "artist": "林俊杰",
+      "album": "新地球",
+      "duration_ms": 299000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jjlin-tashuo",
+      "title": "她说",
+      "artist": "林俊杰",
+      "album": "她说",
+      "duration_ms": 320000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-stefanie-yujian",
+      "title": "遇见",
+      "artist": "孙燕姿",
+      "album": "The Moment",
+      "duration_ms": 211000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-stefanie-wohuainiande",
+      "title": "我怀念的",
+      "artist": "孙燕姿",
+      "album": "逆光",
+      "duration_ms": 290000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-stefanie-tianheihei",
+      "title": "天黑黑",
+      "artist": "孙燕姿",
+      "album": "孙燕姿",
+      "duration_ms": 239000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-stefanie-lvguang",
+      "title": "绿光",
+      "artist": "孙燕姿",
+      "album": "风筝",
+      "duration_ms": 194000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-leoku-aiyucheng",
+      "title": "爱与诚",
+      "artist": "古巨基",
+      "album": "大雄",
+      "duration_ms": 224000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-leoku-bishaji",
+      "title": "必杀技",
+      "artist": "古巨基",
+      "album": "游戏 基",
+      "duration_ms": 230000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-leoku-aidetaichi",
+      "title": "爱得太迟",
+      "artist": "古巨基",
+      "album": "Human 我生",
+      "duration_ms": 233000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-hins-chunqiu",
+      "title": "春秋",
+      "artist": "张敬轩",
+      "album": "No. Eleven",
+      "duration_ms": 255000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-hins-yinghuashuxia",
+      "title": "樱花树下",
+      "artist": "张敬轩",
+      "album": "Urban Emotions",
+      "duration_ms": 250000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-hins-kuai",
+      "title": "酷爱",
+      "artist": "张敬轩",
+      "album": "酷爱",
+      "duration_ms": 233000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-hins-duandian",
+      "title": "断点",
+      "artist": "张敬轩",
+      "album": "My Way",
+      "duration_ms": 269000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-janice-dage",
+      "title": "大哥",
+      "artist": "卫兰",
+      "album": "My Love",
+      "duration_ms": 237000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-janice-tonghua",
+      "title": "就算世界无童话",
+      "artist": "卫兰",
+      "album": "Serving You",
+      "duration_ms": 254000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-pakho-gouzhong",
+      "title": "够钟",
+      "artist": "周柏豪",
+      "album": "Follow",
+      "duration_ms": 235000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-pakho-chuanwen",
+      "title": "传闻",
+      "artist": "周柏豪",
+      "album": "Keep Going",
+      "duration_ms": 247000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-yoga-shuohuang",
+      "title": "说谎",
+      "artist": "林宥嘉",
+      "album": "感官/世界",
+      "duration_ms": 273000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-yoga-cankuyueguang",
+      "title": "残酷月光",
+      "artist": "林宥嘉",
+      "album": "神秘嘉宾",
+      "duration_ms": 330000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-yoga-chengquan",
+      "title": "成全",
+      "artist": "林宥嘉",
+      "album": "成全",
+      "duration_ms": 280000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-gem-paomo",
+      "title": "泡沫",
+      "artist": "邓紫棋",
+      "album": "Xposed",
+      "duration_ms": 258000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-gem-guangnianzhiwai",
+      "title": "光年之外",
+      "artist": "邓紫棋",
+      "album": "光年之外",
+      "duration_ms": 235000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-mayday-turanhaoxiangni",
+      "title": "突然好想你",
+      "artist": "五月天",
+      "album": "后青春期的诗",
+      "duration_ms": 265000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-mayday-wenrou",
+      "title": "温柔",
+      "artist": "五月天",
+      "album": "爱情万岁",
+      "duration_ms": 269000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-mayday-jueqiang",
+      "title": "倔强",
+      "artist": "五月天",
+      "album": "神的孩子都在跳舞",
+      "duration_ms": 261000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-lironghao-libai",
+      "title": "李白",
+      "artist": "李荣浩",
+      "album": "模特",
+      "duration_ms": 273000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-lironghao-mote",
+      "title": "模特",
+      "artist": "李荣浩",
+      "album": "模特",
+      "duration_ms": 306000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-lironghao-nianshaoyouwei",
+      "title": "年少有为",
+      "artist": "李荣浩",
+      "album": "耳朵",
+      "duration_ms": 279000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-accusefive-airencuoguo",
+      "title": "爱人错过",
+      "artist": "告五人",
+      "album": "我肯定在几百年前就说过爱你",
+      "duration_ms": 292000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-accusefive-pixingdaiyue",
+      "title": "披星戴月的想你",
+      "artist": "告五人",
+      "album": "披星戴月的想你",
+      "duration_ms": 344000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-sunset-myjinji",
+      "title": "My Jinji",
+      "artist": "落日飞车",
+      "album": "Jinji Kikko",
+      "duration_ms": 388000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-sunset-vanilla",
+      "title": "Vanilla",
+      "artist": "落日飞车",
+      "album": "Bossa Nova",
+      "duration_ms": 267000,
+      "channels": [
+        "cpop-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-caodong-dafengchui",
+      "title": "大风吹",
+      "artist": "草东没有派对",
+      "album": "丑奴儿",
+      "duration_ms": 236000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-caodong-shanhai",
+      "title": "山海",
+      "artist": "草东没有派对",
+      "album": "丑奴儿",
+      "duration_ms": 251000,
+      "channels": [
+        "cpop-fm"
+      ],
+      "dayparts": [
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-maobuyi-xiaochou",
+      "title": "消愁",
+      "artist": "毛不易",
+      "album": "平凡的一天",
+      "duration_ms": 262000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-maobuyi-xiangwozheyang",
+      "title": "像我这样的人",
+      "artist": "毛不易",
+      "album": "平凡的一天",
+      "duration_ms": 208000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-jacky-wenbie",
+      "title": "吻别",
+      "artist": "张学友",
+      "album": "吻别",
+      "duration_ms": 306000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-jacky-yaoyuandeta",
+      "title": "遥远的她",
+      "artist": "张学友",
+      "album": "Amour 遥远的她",
+      "duration_ms": 258000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-leslie-fengjixuchui",
+      "title": "风继续吹",
+      "artist": "张国荣",
+      "album": "风继续吹",
+      "duration_ms": 314000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-leslie-zhui",
+      "title": "追",
+      "artist": "张国荣",
+      "album": "宠爱",
+      "duration_ms": 321000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-beyond-haikuotiankong",
+      "title": "海阔天空",
+      "artist": "Beyond",
+      "album": "乐与怒",
+      "duration_ms": 326000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-beyond-xihuanni",
+      "title": "喜欢你",
+      "artist": "Beyond",
+      "album": "秘密警察",
+      "duration_ms": 274000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "cpop-karen-manmanxihuanni",
+      "title": "慢慢喜欢你",
+      "artist": "莫文蔚",
+      "album": "我们在中场相遇",
+      "duration_ms": 220000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-karen-yintian",
+      "title": "阴天",
+      "artist": "莫文蔚",
+      "album": "You Can 你可以",
+      "duration_ms": 242000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-fish-yongqi",
+      "title": "勇气",
+      "artist": "梁静茹",
+      "album": "勇气",
+      "duration_ms": 241000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-fish-ningxia",
+      "title": "宁夏",
+      "artist": "梁静茹",
+      "album": "燕尾蝶 下定爱的决心",
+      "duration_ms": 210000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-tanya-gaogenxie",
+      "title": "红色高跟鞋",
+      "artist": "蔡健雅",
+      "album": "若你碰到他",
+      "duration_ms": 206000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "cpop-tanya-daerwen",
+      "title": "达尔文",
+      "artist": "蔡健雅",
+      "album": "Goodbye & Hello",
+      "duration_ms": 267000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-guoding-shuixingji",
+      "title": "水星记",
+      "artist": "郭顶",
+      "album": "飞行器的执行周期",
+      "duration_ms": 325000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "cpop-guoding-qimeidi",
+      "title": "凄美地",
+      "artist": "郭顶",
+      "album": "飞行器的执行周期",
+      "duration_ms": 250000,
+      "channels": [
+        "cpop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-weeknd-blinding-lights",
+      "title": "Blinding Lights",
+      "artist": "The Weeknd",
+      "album": "After Hours",
+      "duration_ms": 200000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-weeknd-save-your-tears",
+      "title": "Save Your Tears",
+      "artist": "The Weeknd",
+      "album": "After Hours",
+      "duration_ms": 215000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-weeknd-starboy",
+      "title": "Starboy",
+      "artist": "The Weeknd",
+      "album": "Starboy",
+      "duration_ms": 230000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-weeknd-die-for-you",
+      "title": "Die For You",
+      "artist": "The Weeknd",
+      "album": "Starboy",
+      "duration_ms": 260000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-daftpunk-get-lucky",
+      "title": "Get Lucky",
+      "artist": "Daft Punk",
+      "album": "Random Access Memories",
+      "duration_ms": 369000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-daftpunk-instant-crush",
+      "title": "Instant Crush",
+      "artist": "Daft Punk",
+      "album": "Random Access Memories",
+      "duration_ms": 337000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-daftpunk-one-more-time",
+      "title": "One More Time",
+      "artist": "Daft Punk",
+      "album": "Discovery",
+      "duration_ms": 320000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-daftpunk-something-about-us",
+      "title": "Something About Us",
+      "artist": "Daft Punk",
+      "album": "Discovery",
+      "duration_ms": 232000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-coldplay-viva-la-vida",
+      "title": "Viva La Vida",
+      "artist": "Coldplay",
+      "album": "Viva la Vida or Death and All His Friends",
+      "duration_ms": 242000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-coldplay-yellow",
+      "title": "Yellow",
+      "artist": "Coldplay",
+      "album": "Parachutes",
+      "duration_ms": 267000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-coldplay-fix-you",
+      "title": "Fix You",
+      "artist": "Coldplay",
+      "album": "X&Y",
+      "duration_ms": 295000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-coldplay-the-scientist",
+      "title": "The Scientist",
+      "artist": "Coldplay",
+      "album": "A Rush of Blood to the Head",
+      "duration_ms": 309000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-bruno-locked-out-of-heaven",
+      "title": "Locked Out of Heaven",
+      "artist": "Bruno Mars",
+      "album": "Unorthodox Jukebox",
+      "duration_ms": 233000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-bruno-just-the-way-you-are",
+      "title": "Just the Way You Are",
+      "artist": "Bruno Mars",
+      "album": "Doo-Wops & Hooligans",
+      "duration_ms": 220000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-bruno-leave-the-door-open",
+      "title": "Leave The Door Open",
+      "artist": "Bruno Mars",
+      "album": "An Evening With Silk Sonic",
+      "duration_ms": 242000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-markronson-uptown-funk",
+      "title": "Uptown Funk",
+      "artist": "Mark Ronson",
+      "album": "Uptown Special",
+      "duration_ms": 270000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-frankocean-pink-and-white",
+      "title": "Pink + White",
+      "artist": "Frank Ocean",
+      "album": "Blonde",
+      "duration_ms": 184000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-frankocean-nights",
+      "title": "Nights",
+      "artist": "Frank Ocean",
+      "album": "Blonde",
+      "duration_ms": 307000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-frankocean-thinkin-bout-you",
+      "title": "Thinkin Bout You",
+      "artist": "Frank Ocean",
+      "album": "channel ORANGE",
+      "duration_ms": 200000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-frankocean-lost",
+      "title": "Lost",
+      "artist": "Frank Ocean",
+      "album": "channel ORANGE",
+      "duration_ms": 234000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-taylor-cruel-summer",
+      "title": "Cruel Summer",
+      "artist": "Taylor Swift",
+      "album": "Lover",
+      "duration_ms": 178000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-taylor-style",
+      "title": "Style",
+      "artist": "Taylor Swift",
+      "album": "1989",
+      "duration_ms": 231000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-taylor-lover",
+      "title": "Lover",
+      "artist": "Taylor Swift",
+      "album": "Lover",
+      "duration_ms": 221000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-taylor-blank-space",
+      "title": "Blank Space",
+      "artist": "Taylor Swift",
+      "album": "1989",
+      "duration_ms": 231000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-adele-rolling-in-the-deep",
+      "title": "Rolling in the Deep",
+      "artist": "Adele",
+      "album": "21",
+      "duration_ms": 228000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-adele-someone-like-you",
+      "title": "Someone Like You",
+      "artist": "Adele",
+      "album": "21",
+      "duration_ms": 285000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-adele-easy-on-me",
+      "title": "Easy On Me",
+      "artist": "Adele",
+      "album": "30",
+      "duration_ms": 224000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-johnmayer-slow-dancing",
+      "title": "Slow Dancing in a Burning Room",
+      "artist": "John Mayer",
+      "album": "Continuum",
+      "duration_ms": 242000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-johnmayer-gravity",
+      "title": "Gravity",
+      "artist": "John Mayer",
+      "album": "Continuum",
+      "duration_ms": 245000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-johnmayer-new-light",
+      "title": "New Light",
+      "artist": "John Mayer",
+      "album": "Sob Rock",
+      "duration_ms": 217000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-lanadelrey-young-and-beautiful",
+      "title": "Young and Beautiful",
+      "artist": "Lana Del Rey",
+      "album": "The Great Gatsby",
+      "duration_ms": 236000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-lanadelrey-summertime-sadness",
+      "title": "Summertime Sadness",
+      "artist": "Lana Del Rey",
+      "album": "Born to Die",
+      "duration_ms": 265000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-lanadelrey-video-games",
+      "title": "Video Games",
+      "artist": "Lana Del Rey",
+      "album": "Born to Die",
+      "duration_ms": 282000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-queen-bohemian-rhapsody",
+      "title": "Bohemian Rhapsody",
+      "artist": "Queen",
+      "album": "A Night at the Opera",
+      "duration_ms": 354000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-queen-dont-stop-me-now",
+      "title": "Don't Stop Me Now",
+      "artist": "Queen",
+      "album": "Jazz",
+      "duration_ms": 209000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-mj-billie-jean",
+      "title": "Billie Jean",
+      "artist": "Michael Jackson",
+      "album": "Thriller",
+      "duration_ms": 294000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-mj-beat-it",
+      "title": "Beat It",
+      "artist": "Michael Jackson",
+      "album": "Thriller",
+      "duration_ms": 258000,
+      "channels": [
+        "western-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-mj-human-nature",
+      "title": "Human Nature",
+      "artist": "Michael Jackson",
+      "album": "Thriller",
+      "duration_ms": 246000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-wham-last-christmas",
+      "title": "Last Christmas",
+      "artist": "Wham!",
+      "album": "Music from the Edge of Heaven",
+      "duration_ms": 262000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-georgemichael-careless-whisper",
+      "title": "Careless Whisper",
+      "artist": "George Michael",
+      "album": "Make It Big",
+      "duration_ms": 300000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-billie-birds-of-a-feather",
+      "title": "BIRDS OF A FEATHER",
+      "artist": "Billie Eilish",
+      "album": "HIT ME HARD AND SOFT",
+      "duration_ms": 210000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-billie-bad-guy",
+      "title": "bad guy",
+      "artist": "Billie Eilish",
+      "album": "WHEN WE ALL FALL ASLEEP, WHERE DO WE GO?",
+      "duration_ms": 194000,
+      "channels": [
+        "western-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-billie-ocean-eyes",
+      "title": "ocean eyes",
+      "artist": "Billie Eilish",
+      "album": "dont smile at me",
+      "duration_ms": 200000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-dualipa-levitating",
+      "title": "Levitating",
+      "artist": "Dua Lipa",
+      "album": "Future Nostalgia",
+      "duration_ms": 203000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-dualipa-dont-start-now",
+      "title": "Don't Start Now",
+      "artist": "Dua Lipa",
+      "album": "Future Nostalgia",
+      "duration_ms": 183000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-harrystyles-watermelon-sugar",
+      "title": "Watermelon Sugar",
+      "artist": "Harry Styles",
+      "album": "Fine Line",
+      "duration_ms": 174000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-harrystyles-sign-of-the-times",
+      "title": "Sign of the Times",
+      "artist": "Harry Styles",
+      "album": "Harry Styles",
+      "duration_ms": 340000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening"
+      ]
+    },
+    {
+      "id": "west-maroon5-sugar",
+      "title": "Sugar",
+      "artist": "Maroon 5",
+      "album": "V",
+      "duration_ms": 235000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-maroon5-sunday-morning",
+      "title": "Sunday Morning",
+      "artist": "Maroon 5",
+      "album": "Songs About Jane",
+      "duration_ms": 244000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-oasis-wonderwall",
+      "title": "Wonderwall",
+      "artist": "Oasis",
+      "album": "(What's the Story) Morning Glory?",
+      "duration_ms": 258000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-oasis-dont-look-back-in-anger",
+      "title": "Don't Look Back in Anger",
+      "artist": "Oasis",
+      "album": "(What's the Story) Morning Glory?",
+      "duration_ms": 288000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-radiohead-creep",
+      "title": "Creep",
+      "artist": "Radiohead",
+      "album": "Pablo Honey",
+      "duration_ms": 238000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-radiohead-no-surprises",
+      "title": "No Surprises",
+      "artist": "Radiohead",
+      "album": "OK Computer",
+      "duration_ms": 229000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-fleetwoodmac-dreams",
+      "title": "Dreams",
+      "artist": "Fleetwood Mac",
+      "album": "Rumours",
+      "duration_ms": 257000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-tearsforfears-rule-the-world",
+      "title": "Everybody Wants To Rule The World",
+      "artist": "Tears For Fears",
+      "album": "Songs from the Big Chair",
+      "duration_ms": 251000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-sade-smooth-operator",
+      "title": "Smooth Operator",
+      "artist": "Sade",
+      "album": "The Best of Sade",
+      "duration_ms": 258000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-cas-apocalypse",
+      "title": "Apocalypse",
+      "artist": "Cigarettes After Sex",
+      "album": "Cigarettes After Sex",
+      "duration_ms": 290000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-cas-sunsetz",
+      "title": "Sunsetz",
+      "artist": "Cigarettes After Sex",
+      "album": "Cigarettes After Sex",
+      "duration_ms": 215000,
+      "channels": [
+        "western-fm",
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-arcticmonkeys-do-i-wanna-know",
+      "title": "Do I Wanna Know?",
+      "artist": "Arctic Monkeys",
+      "album": "AM",
+      "duration_ms": 272000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-arcticmonkeys-505",
+      "title": "505",
+      "artist": "Arctic Monkeys",
+      "album": "Favourite Worst Nightmare",
+      "duration_ms": 253000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "west-tameimpala-the-less-i-know",
+      "title": "The Less I Know The Better",
+      "artist": "Tame Impala",
+      "album": "Currents",
+      "duration_ms": 216000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-tameimpala-borderline",
+      "title": "Borderline",
+      "artist": "Tame Impala",
+      "album": "The Slow Rush",
+      "duration_ms": 237000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-avicii-wake-me-up",
+      "title": "Wake Me Up",
+      "artist": "Avicii",
+      "album": "True",
+      "duration_ms": 247000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-avicii-levels",
+      "title": "Levels",
+      "artist": "Avicii",
+      "album": "Levels",
+      "duration_ms": 199000,
+      "channels": [
+        "western-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "west-edsheeran-perfect",
+      "title": "Perfect",
+      "artist": "Ed Sheeran",
+      "album": "÷",
+      "duration_ms": 263000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "west-edsheeran-shape-of-you",
+      "title": "Shape of You",
+      "artist": "Ed Sheeran",
+      "album": "÷",
+      "duration_ms": 233000,
+      "channels": [
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-mariya-plastic-love",
+      "title": "Plastic Love",
+      "artist": "竹内まりや",
+      "album": "VARIETY",
+      "duration_ms": 293000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-mariya-september",
+      "title": "September",
+      "artist": "竹内まりや",
+      "album": "LOVE SONGS",
+      "duration_ms": 281000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-miki-stay-with-me",
+      "title": "真夜中のドア〜Stay With Me",
+      "artist": "松原みき",
+      "album": "POCKET PARK",
+      "duration_ms": 312000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-tatsuro-ride-on-time",
+      "title": "RIDE ON TIME",
+      "artist": "山下達郎",
+      "album": "RIDE ON TIME",
+      "duration_ms": 265000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-tatsuro-sparkle",
+      "title": "SPARKLE",
+      "artist": "山下達郎",
+      "album": "FOR YOU",
+      "duration_ms": 254000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-tatsuro-christmas-eve",
+      "title": "クリスマス・イブ",
+      "artist": "山下達郎",
+      "album": "MELODIES",
+      "duration_ms": 255000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-anri-remember-summer-days",
+      "title": "Remember Summer Days",
+      "artist": "杏里",
+      "album": "TIMELY!!",
+      "duration_ms": 295000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-anri-shyness-boy",
+      "title": "Shyness Boy",
+      "artist": "杏里",
+      "album": "TIMELY!!",
+      "duration_ms": 196000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-anri-cats-eye",
+      "title": "CAT'S EYE",
+      "artist": "杏里",
+      "album": "TIMELY!!",
+      "duration_ms": 189000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-taeko-4am",
+      "title": "4:00 A.M.",
+      "artist": "大貫妙子",
+      "album": "MIGNONNE",
+      "duration_ms": 335000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-momoko-night-cruising",
+      "title": "Night Cruising",
+      "artist": "菊池桃子",
+      "album": "ADVENTURE",
+      "duration_ms": 255000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-utada-first-love",
+      "title": "First Love",
+      "artist": "宇多田ヒカル",
+      "album": "First Love",
+      "duration_ms": 257000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-utada-automatic",
+      "title": "Automatic",
+      "artist": "宇多田ヒカル",
+      "album": "First Love",
+      "duration_ms": 312000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-utada-one-last-kiss",
+      "title": "One Last Kiss",
+      "artist": "宇多田ヒカル",
+      "album": "One Last Kiss",
+      "duration_ms": 250000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-utada-flavor-of-life",
+      "title": "Flavor Of Life",
+      "artist": "宇多田ヒカル",
+      "album": "HEART STATION",
+      "duration_ms": 286000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-fujiikaze-shinunoga-e-wa",
+      "title": "死ぬのがいいわ",
+      "artist": "藤井 風",
+      "album": "HELP EVER HURT NEVER",
+      "duration_ms": 185000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-fujiikaze-kirari",
+      "title": "きらり",
+      "artist": "藤井 風",
+      "album": "LOVE ALL SERVE ALL",
+      "duration_ms": 231000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-fujiikaze-michiteyuku",
+      "title": "満ちてゆく",
+      "artist": "藤井 風",
+      "album": "満ちてゆく",
+      "duration_ms": 312000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-fujiikaze-grace",
+      "title": "grace",
+      "artist": "藤井 風",
+      "album": "grace",
+      "duration_ms": 290000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-kenshi-lemon",
+      "title": "Lemon",
+      "artist": "米津玄師",
+      "album": "STRAY SHEEP",
+      "duration_ms": 255000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-kenshi-lady",
+      "title": "LADY",
+      "artist": "米津玄師",
+      "album": "LOST CORNER",
+      "duration_ms": 208000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-kenshi-kick-back",
+      "title": "KICK BACK",
+      "artist": "米津玄師",
+      "album": "LOST CORNER",
+      "duration_ms": 193000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-yoasobi-yoru-ni-kakeru",
+      "title": "夜に駆ける",
+      "artist": "YOASOBI",
+      "album": "THE BOOK",
+      "duration_ms": 261000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-yoasobi-idol",
+      "title": "アイドル",
+      "artist": "YOASOBI",
+      "album": "THE BOOK 3",
+      "duration_ms": 213000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-yoasobi-gunjou",
+      "title": "群青",
+      "artist": "YOASOBI",
+      "album": "THE BOOK",
+      "duration_ms": 248000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-sheena-marunouchi",
+      "title": "丸ノ内サディスティック",
+      "artist": "椎名林檎",
+      "album": "無罪モラトリアム",
+      "duration_ms": 236000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-sheena-gips",
+      "title": "ギブス",
+      "artist": "椎名林檎",
+      "album": "勝訴ストリップ",
+      "duration_ms": 338000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-sakamoto-merry-christmas",
+      "title": "Merry Christmas Mr. Lawrence",
+      "artist": "坂本龍一",
+      "album": "Playing the Piano",
+      "duration_ms": 284000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-nujabes-luvsic-pt3",
+      "title": "Luv(sic.) Pt. 3",
+      "artist": "Nujabes",
+      "album": "Modal Soul",
+      "duration_ms": 336000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-nujabes-aruarian-dance",
+      "title": "Aruarian Dance",
+      "artist": "Nujabes",
+      "album": "Samurai Champloo Music Record: Departure",
+      "duration_ms": 250000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-nujabes-feather",
+      "title": "Feather",
+      "artist": "Nujabes",
+      "album": "Modal Soul",
+      "duration_ms": 175000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-lamp-yume-utsutsu",
+      "title": "ゆめうつつ",
+      "artist": "Lamp",
+      "album": "ゆめ",
+      "duration_ms": 340000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-lamp-koibito-e",
+      "title": "恋人へ",
+      "artist": "Lamp",
+      "album": "恋人へ",
+      "duration_ms": 254000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-kinggnu-hakujitsu",
+      "title": "白日",
+      "artist": "King Gnu",
+      "album": "CEREMONY",
+      "duration_ms": 276000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-kinggnu-ichizu",
+      "title": "一途",
+      "artist": "King Gnu",
+      "album": "一途 / 逆夢",
+      "duration_ms": 190000,
+      "channels": [
+        "night-citypop-fm"
+      ],
+      "dayparts": [
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-higedan-pretender",
+      "title": "Pretender",
+      "artist": "Official髭男dism",
+      "album": "Traveler",
+      "duration_ms": 326000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "afternoon",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-higedan-subtitle",
+      "title": "Subtitle",
+      "artist": "Official髭男dism",
+      "album": "Rejoice",
+      "duration_ms": 307000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-vaundy-kaiju-no-hanauta",
+      "title": "怪獣の花唄",
+      "artist": "Vaundy",
+      "album": "strobo",
+      "duration_ms": 224000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-vaundy-odoriko",
+      "title": "踊り子",
+      "artist": "Vaundy",
+      "album": "replica",
+      "duration_ms": 230000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-aimyon-marigold",
+      "title": "マリーゴールド",
+      "artist": "あいみょん",
+      "album": "瞬間的シックスセンス",
+      "duration_ms": 306000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-radwimps-sparkle",
+      "title": "スパークル",
+      "artist": "RADWIMPS",
+      "album": "人間開花",
+      "duration_ms": 409000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-radwimps-zenzenzense",
+      "title": "前前前世",
+      "artist": "RADWIMPS",
+      "album": "君の名は。",
+      "duration_ms": 285000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-hisaishi-summer",
+      "title": "Summer",
+      "artist": "久石让",
+      "album": "Encore",
+      "duration_ms": 219000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-danielcaesar-best-part",
+      "title": "Best Part",
+      "artist": "Daniel Caesar",
+      "album": "Freudian",
+      "duration_ms": 209000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-danielcaesar-get-you",
+      "title": "Get You",
+      "artist": "Daniel Caesar",
+      "album": "Freudian",
+      "duration_ms": 278000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-sza-snooze",
+      "title": "Snooze",
+      "artist": "SZA",
+      "album": "SOS",
+      "duration_ms": 202000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-sza-good-days",
+      "title": "Good Days",
+      "artist": "SZA",
+      "album": "SOS",
+      "duration_ms": 279000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-her-focus",
+      "title": "Focus",
+      "artist": "H.E.R.",
+      "album": "H.E.R.",
+      "duration_ms": 200000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-khalid-location",
+      "title": "Location",
+      "artist": "Khalid",
+      "album": "American Teen",
+      "duration_ms": 219000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-joji-slow-dancing-dark",
+      "title": "Slow Dancing in the Dark",
+      "artist": "Joji",
+      "album": "BALLADS 1",
+      "duration_ms": 209000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-joji-glimpse-of-us",
+      "title": "Glimpse of Us",
+      "artist": "Joji",
+      "album": "SMITHEREENS",
+      "duration_ms": 233000,
+      "channels": [
+        "night-citypop-fm",
+        "western-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-kaliuchis-moonlight",
+      "title": "Moonlight",
+      "artist": "Kali Uchis",
+      "album": "Red Moon in Venus",
+      "duration_ms": 188000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-macayres-easy",
+      "title": "Easy",
+      "artist": "Mac Ayres",
+      "album": "Drive Slow",
+      "duration_ms": 314000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-tommisch-it-runs-through-me",
+      "title": "It Runs Through Me",
+      "artist": "Tom Misch",
+      "album": "Geography",
+      "duration_ms": 262000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-fkj-tadow",
+      "title": "Tadow",
+      "artist": "FKJ",
+      "album": "Tadow",
+      "duration_ms": 301000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-honne-day-1",
+      "title": "Day 1",
+      "artist": "HONNE",
+      "album": "Love Me / Love Me Not",
+      "duration_ms": 234000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "afternoon"
+      ]
+    },
+    {
+      "id": "night-menitrust-show-me-how",
+      "title": "Show Me How",
+      "artist": "Men I Trust",
+      "album": "Oncle Jazz",
+      "duration_ms": 215000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-laufey-falling-behind",
+      "title": "Falling Behind",
+      "artist": "Laufey",
+      "album": "Everything I Know About Love",
+      "duration_ms": 173000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "evening"
+      ]
+    },
+    {
+      "id": "night-laufey-promise",
+      "title": "Promise",
+      "artist": "Laufey",
+      "album": "Bewitched",
+      "duration_ms": 234000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "evening",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-norahjones-dont-know-why",
+      "title": "Don't Know Why",
+      "artist": "Norah Jones",
+      "album": "Come Away with Me",
+      "duration_ms": 186000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "morning",
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-chetbaker-fall-in-love",
+      "title": "I Fall in Love Too Easily",
+      "artist": "Chet Baker",
+      "album": "Chet Baker Sings",
+      "duration_ms": 200000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    },
+    {
+      "id": "night-billevans-peace-piece",
+      "title": "Peace Piece",
+      "artist": "Bill Evans",
+      "album": "Everybody Digs Bill Evans",
+      "duration_ms": 402000,
+      "channels": [
+        "night-citypop-fm",
+        "curated-fm"
+      ],
+      "dayparts": [
+        "latenight"
+      ]
+    }
+  ]
+}

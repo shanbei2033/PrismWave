@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 using PrismWave_WinUI.Services.Contracts;
@@ -14,21 +15,65 @@ public sealed partial class UpdateService
     private string? FindInstallationScope()
     {
         if (!OperatingSystem.IsWindows()) return null;
+        return FindWindowsInstallationScope();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private string? FindWindowsInstallationScope()
+    {
         const string uninstall = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F1D9A42-3C5B-4E7A-9D2F-6A8B0C1D2E3F}_is1";
         try
         {
-            foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
-            {
-                using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
-                using var key = root.OpenSubKey(uninstall);
-                if (key?.GetValue("DisplayVersion") as string == CurrentVersion &&
-                    key.GetValue("InstallLocation") is string dir &&
-                    string.Equals(Path.TrimEndingDirectorySeparator(dir), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase))
-                    return hive == RegistryHive.CurrentUser ? "/CURRENTUSER" : "/ALLUSERS";
-            }
+            return MatchInstallationScope(ReadUninstallEntry, CurrentVersion, AppContext.BaseDirectory);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         return null;
+
+        [SupportedOSPlatform("windows")]
+        static (string? DisplayVersion, string? InstallLocation)? ReadUninstallEntry(RegistryHive hive)
+        {
+            using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+            using var key = root.OpenSubKey(uninstall);
+            if (key is null) return null;
+            return (key.GetValue("DisplayVersion") as string, key.GetValue("InstallLocation") as string);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static string? MatchInstallationScope(
+        Func<RegistryHive, (string? DisplayVersion, string? InstallLocation)?> readScope,
+        string currentVersion,
+        string baseDirectory)
+    {
+        var normalizedBase = NormalizeInstallPath(baseDirectory);
+        if (normalizedBase is null) return null;
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        {
+            var entry = readScope(hive);
+            if (entry is null) continue;
+            var (displayVersion, installLocation) = entry.Value;
+            var normalizedInstall = NormalizeInstallPath(installLocation);
+            if (AreSameVersion(displayVersion, currentVersion) &&
+                normalizedInstall is not null &&
+                string.Equals(normalizedInstall, normalizedBase, StringComparison.OrdinalIgnoreCase))
+                return hive == RegistryHive.CurrentUser ? "/CURRENTUSER" : "/ALLUSERS";
+        }
+        return null;
+    }
+
+    private static string? NormalizeInstallPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim().Trim('"').Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
     private readonly string _patchDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrismWave", "updates");

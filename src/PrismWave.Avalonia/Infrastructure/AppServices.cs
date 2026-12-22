@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text;
 using Avalonia.Controls;
+using PrismWave.Avalonia.Controls.Media;
 using PrismWave.Avalonia.Infrastructure.Platform;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Infrastructure.Audio;
 using PrismWave_WinUI.Infrastructure.Persistence;
+using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
 using PrismWave_WinUI.Services.Implementations;
 using PrismWave_WinUI.ViewModels.Hits;
@@ -35,6 +37,7 @@ public sealed class AppServices
     public required ListeningHistoryService ListeningHistory { get; init; }
 
     public required ISettingsService SettingsService { get; init; }
+    public required INavidromeService NavidromeService { get; init; }
     public required ILibraryService LibraryService { get; init; }
     public required IPlaybackService PlaybackService { get; init; }
     public required MusicSources MusicSources { get; init; }
@@ -90,6 +93,23 @@ public sealed class AppServices
         var migration = new FlutterPreferencesMigrationService();
         var developerLogService = new DeveloperLogService(uiDispatcher);
         var settingsService = new SettingsService(migration);
+        var credentialStore = new JsonFileCredentialStore();
+        var navidromeService = new NavidromeService(
+            settingsService,
+            credentialStore,
+            new HttpClient(sharedHttpHandler, disposeHandler: false));
+        RemoteCoverStore.Shared.RegisterUriResolver(
+            NavidromeTrackIdentity.CoverScheme,
+            (logicalUri, _) =>
+            {
+                if (NavidromeTrackIdentity.TryParseCoverUri(logicalUri.OriginalString, out var serverId, out var coverArtId)
+                    || NavidromeTrackIdentity.TryParseCoverUri(logicalUri.AbsoluteUri, out serverId, out coverArtId))
+                {
+                    return navidromeService.BuildCoverArtUriAsync(serverId, coverArtId, maxEdge: null);
+                }
+
+                return Task.FromResult<Uri?>(null);
+            });
         var itunesCatalogService = new ItunesCatalogService(
             new HttpClient(sharedHttpHandler, disposeHandler: false),
             canQuery: () => settingsService.Current.OnlineModeEnabled,
@@ -100,19 +120,20 @@ public sealed class AppServices
             itunesCatalog: itunesCatalogService);
         var localMusicScanner = new LocalMusicScanner();
         var musicFolderPicker = new AvaloniaMusicFolderPicker(topLevelProvider);
-        var libraryService = new LibraryService(settingsService, coverService, localMusicScanner, uiDispatcher);
-        var onlineAccountService = new OnlineAccountService(new JsonFileCredentialStore());
+        var libraryService = new LibraryService(settingsService, coverService, localMusicScanner, uiDispatcher, navidromeService);
+        var onlineAccountService = new OnlineAccountService(credentialStore);
         var musicSources = new MusicSources(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PrismWave", "music-sources.json")) { Quality = () => settingsService.Current.OnlineQualityPreference };
         var onlineProviderService = new OnlineProviderService(
             httpClient: new HttpClient(sharedHttpHandler, disposeHandler: false),
             accountService: onlineAccountService,
             qualityPreference: () => settingsService.Current.OnlineQualityPreference) { BackupSources = musicSources };
-        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks);
+        var onlinePlaybackResolver = new OnlinePlaybackResolver(onlineProviderService, () => libraryService.Tracks, navidromeService);
         var onlineAudioCache = new OnlineAudioCache(
             settingsService,
             new HttpClient(sharedHttpHandler, disposeHandler: false),
-            accountService: onlineAccountService);
+            accountService: onlineAccountService,
+            navidromeService: navidromeService);
         var playlists = new UserPlaylistStore();
         var history = new ListeningHistoryService();
         var recommendations = new MusicRecommendationService(history, new MusicPreferenceService(), onlineProviderService);
@@ -122,14 +143,14 @@ public sealed class AppServices
             new MpvPlaybackEngineFactory(equalizer), history);
         IHitsPlaybackSession hitsPlaybackSession = playbackService;
         var onlineHomeService = new OnlineHomeService(uiDispatcher);
-        var onlineSearchService = new OnlineSearchService(libraryService, onlineProviderService);
-        var hitsService = new HitsService();
+        var onlineSearchService = new OnlineSearchService(libraryService, onlineProviderService, navidromeService);
+        var hitsService = new HitsService(settingsService);
         var communityTtmlLyricsClient = new CommunityTtmlLyricsClient(
             new HttpClient(noRedirectHttpHandler, disposeHandler: false),
             canQuery: () => settingsService.Current is { OnlineModeEnabled: true, ExperimentalFeaturesEnabled: true },
             itunesCatalog: itunesCatalogService,
             cooldown: sharedCooldown);
-        var lyricsService = new LyricsService(settingsService, itunesCatalogService, communityTtmlLyricsClient);
+        var lyricsService = new LyricsService(settingsService, itunesCatalogService, communityTtmlLyricsClient, navidromeService);
         var themeService = new ThemeService(settingsService);
 
         var playback = new PlaybackViewModel(
@@ -138,7 +159,9 @@ public sealed class AppServices
             coverService,
             libraryService,
             settingsService,
-            uiDispatcher);
+            uiDispatcher,
+            hitsPlaybackSession,
+            navidromeService);
         var shell = new ShellViewModel(settingsService, libraryService, playback);
         var home = new HomeViewModel(onlineHomeService, playbackService, coverService, recommendations,
             () => libraryService.Favorites, () => playlists.Playlists.SelectMany(p => p.Tracks).ToArray(), settingsService);
@@ -148,19 +171,25 @@ public sealed class AppServices
             settingsService,
             onlineAccountService,
             libraryService);
-        var libraryFolders = new LibraryFolderManagerViewModel(libraryService, musicFolderPicker, settingsService);
-        var library = new LibraryViewModel(libraryService, playbackService, libraryFolders);
+        var libraryFolders = new LibraryFolderManagerViewModel(libraryService, musicFolderPicker, settingsService, navidromeService);
+        var library = new LibraryViewModel(libraryService, playbackService, libraryFolders, navidromeService);
         var albums = new AlbumsViewModel(libraryService, playbackService);
         var artists = new ArtistsViewModel(libraryService, playbackService);
         var favorites = new FavoritesViewModel(libraryService, playbackService);
         var settings = new SettingsViewModel(settingsService, libraryFolders, playbackService, themeService, developerLogService, onlineAccountService, musicFolderPicker, onlineAudioCache,
-            clearRecommendations: home.ClearRecommendationsAsync);
+            clearRecommendations: home.ClearRecommendationsAsync,
+            navidromeService: navidromeService,
+            libraryService: libraryService);
         var hits = new HitsStatusViewModel(
             hitsService,
             hitsPlaybackSession,
             onlineProviderService,
             onlineAudioCache,
-            sharedCooldown);
+            sharedCooldown,
+            coverService: coverService,
+            libraryService: libraryService,
+            settingsService: settingsService,
+            uiDispatcher: uiDispatcher);
         var about = new AboutSettingsViewModel(settingsService, new UpdateService(), uiDispatcher,
             shutdown: () => topLevelProvider()?.Close());
 
@@ -170,6 +199,7 @@ public sealed class AppServices
             Equalizer = equalizer,
             ListeningHistory = history,
             SettingsService = settingsService,
+            NavidromeService = navidromeService,
             LibraryService = libraryService,
             PlaybackService = playbackService,
             OnlineProviderService = onlineProviderService,

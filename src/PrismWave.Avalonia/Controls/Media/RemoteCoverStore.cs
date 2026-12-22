@@ -24,6 +24,7 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     private readonly ConcurrentDictionary<string, Lazy<Task<LoadResult>>> _requests = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task>> _hdUpgrades = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _bestAvailableConfirmed = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<Uri, int, Task<Uri?>>> _uriResolvers = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _downloads = new(6);
     private const int MaxImageBytes = 16 * 1024 * 1024;
     private const int AntiThumbnailThresholdPixels = 600;
@@ -38,14 +39,37 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     // No backoff between nodes. At most 2 + 4.5 + 4.5 seconds of network time per slot.
     private static readonly TimeSpan[] CandidateTimeouts =
         [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(4.5)];
+    private static readonly TimeSpan DefaultDownloadTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan OverseasSlowHostTimeout = TimeSpan.FromMilliseconds(2500);
+
+    private static bool IsOverseasSlowHost(Uri uri) =>
+        PrismWave_WinUI.Services.Implementations.CoverService.IsOverseasSlowCoverUrl(uri.AbsoluteUri);
 
     internal static Uri Normalize(Uri source) => ArtworkUrlNormalizer.UpgradeToHd(source);
+
+    /// <summary>
+    /// Registers an asynchronous HTTP(S) download URI resolver for a logical custom scheme
+    /// (for example, <c>subsonic-cover</c>). Cache keys remain anchored to the logical URI so
+    /// dynamic authentication tokens are never persisted in filenames or written to logs.
+    /// </summary>
+    internal void RegisterUriResolver(string scheme, Func<Uri, int, Task<Uri?>> resolver)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
+        ArgumentNullException.ThrowIfNull(resolver);
+        _uriResolvers[scheme.Trim()] = resolver;
+    }
+
+    internal void UnregisterUriResolver(string scheme)
+    {
+        if (string.IsNullOrWhiteSpace(scheme)) return;
+        _uriResolvers.TryRemove(scheme.Trim(), out _);
+    }
 
     internal async Task<byte[]> GetAsync(Uri source, int requestedPixels = 0)
     {
         var uri = Normalize(source);
         var key = uri.AbsoluteUri;
-        var request = _requests.GetOrAdd(key, _ => new Lazy<Task<LoadResult>>(() => LoadAsync(uri)));
+        var request = _requests.GetOrAdd(key, _ => new Lazy<Task<LoadResult>>(() => LoadAsync(uri, requestedPixels)));
         try
         {
             var result = await request.Value.ConfigureAwait(false);
@@ -78,7 +102,7 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
     private string CachePath(Uri uri) => Path.Combine(cacheDirectory,
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri))) + ".img");
 
-    private async Task<LoadResult> LoadAsync(Uri uri)
+    private async Task<LoadResult> LoadAsync(Uri uri, int requestedPixels)
     {
         var cachePath = CachePath(uri);
         try
@@ -98,10 +122,22 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         await _downloads.WaitAsync().ConfigureAwait(false);
         try
         {
-            var candidates = AudiusArtwork.GetCandidates(uri);
-            var data = candidates.Count > 1
-                ? await DownloadFromNodesAsync(candidates).ConfigureAwait(false)
-                : await DownloadWithRetriesAsync(uri).ConfigureAwait(false);
+            byte[] data;
+            if (_uriResolvers.ContainsKey(uri.Scheme))
+            {
+                data = await DownloadWithRetriesAsync(uri, requestedPixels).ConfigureAwait(false);
+            }
+            else if (uri.Scheme is not ("http" or "https"))
+            {
+                throw new NotSupportedException($"Unsupported artwork URI scheme '{uri.Scheme}'.");
+            }
+            else
+            {
+                var candidates = AudiusArtwork.GetCandidates(uri);
+                data = candidates.Count > 1
+                    ? await DownloadFromNodesAsync(candidates).ConfigureAwait(false)
+                    : await DownloadWithRetriesAsync(uri, requestedPixels).ConfigureAwait(false);
+            }
             await SaveAsync(cachePath, data).ConfigureAwait(false);
             return new LoadResult(data, FromDiskCache: false);
         }
@@ -129,7 +165,7 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
             {
                 try
                 {
-                    await RunBackgroundHdUpgradeAsync(uri, key, cachePath, oldMaxDim).ConfigureAwait(false);
+                    await RunBackgroundHdUpgradeAsync(uri, key, cachePath, oldMaxDim, requestedPixels).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -142,21 +178,35 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         _ = active.Value;
     }
 
-    private async Task RunBackgroundHdUpgradeAsync(Uri uri, string key, string cachePath, int oldMaxDim)
+    private async Task RunBackgroundHdUpgradeAsync(Uri uri, string key, string cachePath, int oldMaxDim, int requestedPixels)
     {
         await _downloads.WaitAsync().ConfigureAwait(false);
         try
         {
-            var candidates = AudiusArtwork.GetCandidates(uri);
             byte[] fresh;
-            if (candidates.Count > 1)
+            if (_uriResolvers.ContainsKey(uri.Scheme))
             {
-                fresh = await DownloadFromNodesAsync(candidates).ConfigureAwait(false);
+                var (resolved, _) = await ResolveDownloadUriAsync(uri, requestedPixels).ConfigureAwait(false);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15), clock ?? TimeProvider.System);
+                fresh = await DownloadAsync(resolved, timeout.Token, validateImage: true, sanitizeErrors: true, rejectNoStorePlaceholder: true).ConfigureAwait(false);
+            }
+            else if (uri.Scheme is not ("http" or "https"))
+            {
+                return;
             }
             else
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15), clock ?? TimeProvider.System);
-                fresh = await DownloadAsync(uri, timeout.Token, validateImage: true).ConfigureAwait(false);
+                var candidates = AudiusArtwork.GetCandidates(uri);
+                if (candidates.Count > 1)
+                {
+                    fresh = await DownloadFromNodesAsync(candidates).ConfigureAwait(false);
+                }
+                else
+                {
+                    var timeoutDuration = IsOverseasSlowHost(uri) ? OverseasSlowHostTimeout : DefaultDownloadTimeout;
+                    using var timeout = new CancellationTokenSource(timeoutDuration, clock ?? TimeProvider.System);
+                    fresh = await DownloadAsync(uri, timeout.Token, validateImage: true, sanitizeErrors: false).ConfigureAwait(false);
+                }
             }
 
             var newMaxDim = TryReadMaxDimension(fresh);
@@ -184,6 +234,27 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         {
             _downloads.Release();
         }
+    }
+
+    private async Task<(Uri Target, bool Resolved)> ResolveDownloadUriAsync(Uri uri, int requestedPixels)
+    {
+        if (_uriResolvers.TryGetValue(uri.Scheme, out var resolver))
+        {
+            var resolved = await resolver(uri, requestedPixels).ConfigureAwait(false);
+            if (resolved is null || !resolved.IsAbsoluteUri || resolved.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidOperationException($"Artwork URI resolver returned no valid HTTP(S) target for scheme '{uri.Scheme}'.");
+            }
+
+            return (resolved, true);
+        }
+
+        if (uri.Scheme is not ("http" or "https"))
+        {
+            throw new NotSupportedException($"Unsupported artwork URI scheme '{uri.Scheme}'.");
+        }
+
+        return (uri, false);
     }
 
     private void MarkBestAvailable(string key)
@@ -215,16 +286,20 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         }
     }
 
-    private async Task<byte[]> DownloadWithRetriesAsync(Uri uri)
+    private async Task<byte[]> DownloadWithRetriesAsync(Uri uri, int requestedPixels)
     {
         for (var attempt = 0; ; attempt++)
         {
+            var isSlowOverseas = false;
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                return await DownloadAsync(uri, timeout.Token, validateImage: false).ConfigureAwait(false);
+                var (target, resolved) = await ResolveDownloadUriAsync(uri, requestedPixels).ConfigureAwait(false);
+                isSlowOverseas = !resolved && IsOverseasSlowHost(target);
+                var timeoutDuration = isSlowOverseas ? OverseasSlowHostTimeout : DefaultDownloadTimeout;
+                using var timeout = new CancellationTokenSource(timeoutDuration, clock ?? TimeProvider.System);
+                return await DownloadAsync(target, timeout.Token, validateImage: resolved, sanitizeErrors: resolved, rejectNoStorePlaceholder: resolved).ConfigureAwait(false);
             }
-            catch (Exception error) when (attempt < 2 && IsTransient(error))
+            catch (Exception error) when (!isSlowOverseas && attempt < 2 && IsTransient(error))
             {
                 await Task.Delay(attempt == 0 ? 350 : 1000).ConfigureAwait(false);
             }
@@ -243,7 +318,7 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
             using var timeout = new CancellationTokenSource(CandidateTimeouts[index], clock ?? TimeProvider.System);
             try
             {
-                return await DownloadAsync(target, timeout.Token, validateImage: true).ConfigureAwait(false);
+                return await DownloadAsync(target, timeout.Token, validateImage: true, sanitizeErrors: false).ConfigureAwait(false);
             }
             catch (Exception error) when (index + 1 < count && error is HttpRequestException
                 or OperationCanceledException or TimeoutException or IOException or InvalidDataException)
@@ -258,26 +333,84 @@ internal sealed class RemoteCoverStore(HttpClient client, string cacheDirectory,
         }
     }
 
-    private async Task<byte[]> DownloadAsync(Uri uri, CancellationToken token, bool validateImage)
+    private async Task<byte[]> DownloadAsync(
+        Uri uri,
+        CancellationToken token,
+        bool validateImage,
+        bool sanitizeErrors,
+        bool rejectNoStorePlaceholder = false)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.UserAgent.ParseAdd("PrismWave/1.0");
         request.Headers.Accept.ParseAdd("image/*");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var headers = response.Content.Headers;
-        if (headers.ContentLength is > MaxImageBytes)
-            throw new InvalidDataException("Artwork exceeds the download limit.");
-        if (validateImage && headers.ContentType?.MediaType is { } type
-            && !type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-            && !type.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Artwork node returned a non-image response.");
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        }
+        catch (HttpRequestException error) when (sanitizeErrors)
+        {
+            throw new HttpRequestException("Remote artwork request failed.", null, error.StatusCode);
+        }
 
-        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        var data = await ReadImageBytesAsync(input, headers.ContentLength, token).ConfigureAwait(false);
-        if (data.Length == 0) throw new InvalidDataException("Empty artwork response.");
-        if (validateImage) ValidateImage(data);
-        return data;
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                if (sanitizeErrors)
+                {
+                    throw new HttpRequestException(
+                        $"Remote artwork request failed with HTTP {(int)response.StatusCode}.",
+                        null,
+                        response.StatusCode);
+                }
+
+                response.EnsureSuccessStatusCode();
+            }
+
+            if (rejectNoStorePlaceholder && HasNoStoreCacheControl(response))
+            {
+                throw new InvalidDataException("Artwork response indicates a non-cacheable placeholder (Cache-Control: no-store).");
+            }
+
+            var headers = response.Content.Headers;
+            if (headers.ContentLength is > MaxImageBytes)
+                throw new InvalidDataException("Artwork exceeds the download limit.");
+            if (validateImage && headers.ContentType?.MediaType is { } type
+                && !type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                && !type.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Artwork node returned a non-image response.");
+
+            await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            var data = await ReadImageBytesAsync(input, headers.ContentLength, token).ConfigureAwait(false);
+            if (data.Length == 0) throw new InvalidDataException("Empty artwork response.");
+            if (validateImage) ValidateImage(data);
+            return data;
+        }
+    }
+
+    private static bool HasNoStoreCacheControl(HttpResponseMessage response)
+    {
+        if (response.Headers.CacheControl?.NoStore == true)
+        {
+            return true;
+        }
+
+        if (response.Headers.TryGetValues("Cache-Control", out var values))
+        {
+            foreach (var raw in values)
+            {
+                foreach (var directive in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (directive.Equals("no-store", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private static void ValidateImage(byte[] data)

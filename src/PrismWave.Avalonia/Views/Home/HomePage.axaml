@@ -27,7 +27,9 @@
       </StackPanel>
     </Grid>
 
-    <ScrollViewer Grid.Row="1" Padding="0,0,0,6">
+    <ScrollViewer x:Name="HomeScrollViewer" Grid.Row="1" Padding="0,0,0,6"
+                  VerticalScrollBarVisibility="Hidden"
+                  HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="11">
         <home:TrendingBanner
             Title="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.TodayTrending}"
@@ -38,13 +40,13 @@
             OpenRequested="TrendingBanner_OpenRequested" />
 
         <home:TrendingSongList
-            Margin="0,20,16,16"
+            Margin="0,20,0,16"
             ItemsSource="{Binding RecommendedTracks}"
             CurrentTrack="{Binding Source={x:Static app:App.Services}, Path=Playback.CurrentTrack}"
             PlayCommand="{Binding PlayRecommendationCommand}" />
 
         <home:EditorialFeature
-            Margin="0,10,16,18"
+            Margin="0,10,0,18"
             IsVisible="{Binding HasDailyAlbum}"
             OpenRequested="DailyAlbum_OpenRequested" />
 

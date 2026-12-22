@@ -49,6 +49,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     public string? AudioOutputFallbackReason => IsHitsSessionActive
         ? _primaryAudioOutputFallbackReasonDuringHits
         : _mpvHost.FallbackReason;
+    public AudioStreamQualityInfo? CurrentAudioQuality { get; private set; }
     public event EventHandler? StateChanged;
 
     public PlaybackService(
@@ -118,6 +119,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         StartupLog.Write($"playback.play: title=\"{track.Title}\", provider={track.Provider}, remote={track.IsRemote}");
         SelectForHistory(track, manual: true);
         CurrentTrack = track;
+        CurrentAudioQuality = null;
         _remoteRecoveryPolicy.BeginTrack(track.Id);
         Error = null;
         IsLoading = true;
@@ -147,6 +149,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         CancelPendingLoad();
         _mpvHost.EngineIfCreated?.Stop();
         CurrentTrack = null;
+        CurrentAudioQuality = null;
         if (_queue.Count > 0)
         {
             _queue.Clear();
@@ -244,14 +247,13 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
     public void SetVolume(double volume)
     {
-        if (IsHitsSessionActive)
-        {
-            return;
-        }
-
         Volume = Math.Clamp(volume, 0, 1);
         _mpvHost.EngineIfCreated?.SetVolume(Volume);
         Notify();
+        if (IsHitsSessionActive)
+        {
+            NotifyHits(_hitsRevision);
+        }
     }
 
     public void Seek(double seconds)
@@ -294,6 +296,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         var queuedTrack = _queue[index];
         SelectForHistory(queuedTrack, manual: true);
         CurrentTrack = queuedTrack;
+        CurrentAudioQuality = null;
         _remoteRecoveryPolicy.BeginTrack(queuedTrack.Id);
         StartupLog.Write($"queue.select: index={index}, title=\"{queuedTrack.Title}\"");
         Error = null;
@@ -407,6 +410,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             if (CurrentTrack is null)
             {
                 _mpvHost.EngineIfCreated?.Stop();
+                CurrentAudioQuality = null;
                 IsPlaying = false;
                 IsLoading = false;
                 Status = PlaybackStatus.Idle;
@@ -441,6 +445,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         }
         _history?.Select(null, manual: false);
         CurrentTrack = null;
+        CurrentAudioQuality = null;
         CancelPendingLoad();
         _mpvHost.EngineIfCreated?.Stop();
         IsPlaying = false;
@@ -504,6 +509,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         if (manual || index != next) SelectForHistory(_queue[next], manual);
         else _history?.Select(null, manual: false);
         CurrentTrack = _queue[next];
+        CurrentAudioQuality = null;
         _remoteRecoveryPolicy.BeginTrack(CurrentTrack.Id);
         StartupLog.Write($"queue.move: index={next}, title=\"{CurrentTrack.Title}\", mode={Mode}");
         Error = null;
@@ -522,6 +528,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
         var recoverySeek = preserveRecoverySeek ? _pendingRecoverySeekSeconds : null;
         CancelPendingLoad();
+        CurrentAudioQuality = null;
         _loadAutoplay = autoplay;
         if (preserveRecoverySeek)
         {
@@ -540,9 +547,14 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
                 ReplaceQueuedTrack(cachedTrack);
                 CurrentTrack = cachedTrack;
             }
-            else if (CurrentTrack.OnlineCandidateKey?.StartsWith("cache:", StringComparison.Ordinal) == true)
+            else if (CurrentTrack.OnlineCandidateKey?.StartsWith("cache:", StringComparison.Ordinal) == true
+                || (NavidromeTrackIdentity.IsNavidromeTrack(CurrentTrack)
+                    && (!string.IsNullOrWhiteSpace(CurrentTrack.PlaybackUrl)
+                        || !string.IsNullOrWhiteSpace(CurrentTrack.OnlineCandidateKey))))
             {
-                // A queued file URL can outlive the cache or its quality setting.
+                // A queued file URL can outlive the cache or its quality setting, and Navidrome
+                // stream URLs carry transient per-request salt/token credentials that must be
+                // freshly signed on every non-cached load.
                 var descriptor = CurrentTrack with { PlaybackUrl = null, PlaybackHeaders = null, OnlineCandidateKey = null };
                 ReplaceQueuedTrack(descriptor);
                 CurrentTrack = descriptor;
@@ -641,12 +653,14 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
                 if (resolved is null)
                 {
-                    Error = _settingsService.Current.Language switch
-                    {
-                        "en-US" => "No playable source. Check your connection or account access.",
-                        "zh-TW" => "無可用音源，請檢查網路或帳號播放權限",
-                        _ => "无可用音源，请检查网络或账号播放权限"
-                    };
+                    Error = NavidromeTrackIdentity.IsNavidromeTrack(track)
+                        ? GetNavidromeUnavailableError()
+                        : _settingsService.Current.Language switch
+                        {
+                            "en-US" => "No playable source. Check your connection or account access.",
+                            "zh-TW" => "無可用音源，請檢查網路或帳號播放權限",
+                            _ => "无可用音源，请检查网络或账号播放权限"
+                        };
                     StartupLog.Write($"online.resolve.failed: provider={track.Provider}, title=\"{track.Title}\"");
                     IsLoading = false;
                     IsPlaying = false;
@@ -697,7 +711,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
                 StartupLog.Write(
                     $"online.resolve.error: provider={track.Provider}, revision={revision}, errorType={exception.GetType().Name}");
-                SetPlaybackFailed(exception.Message);
+                SetPlaybackFailed(NavidromeTrackIdentity.IsNavidromeTrack(track)
+                    ? GetNavidromeUnavailableError()
+                    : NavidromeTrackIdentity.SanitizeUrlForLog(exception.Message));
             });
         }
     }
@@ -821,6 +837,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         IsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         Error = null;
         Status = IsPlaying ? PlaybackStatus.Playing : PlaybackStatus.Paused;
+        CurrentAudioQuality = _mpvHost.ReadAudioQuality();
         _remoteRecoveryPolicy.MarkOpened(CurrentTrack.Id);
         // Avoid competing with mpv's initial stream request. Only the accepted
         // load may start a download, and leaving this load cancels it.
@@ -915,6 +932,38 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             return;
         }
 
+        if (NavidromeTrackIdentity.IsNavidromeTrack(failedTrack))
+        {
+            var navCandidateKey = OnlinePlaybackCandidateKey.Create(failedTrack);
+            var isCachedFile = failedTrack.OnlineCandidateKey?.StartsWith("cache:", StringComparison.Ordinal) == true;
+            StartupLog.Write(
+                $"playback.navidrome.failure: kind={failureKind}, candidate={navCandidateKey}, cached={isCachedFile}, source={DescribeSource(failedTrack.PlaybackSource)}");
+            if (isCachedFile)
+            {
+                _onlineAudioCache.Invalidate(failedTrack);
+                var cacheRecoveryAction = _remoteRecoveryPolicy.DecideFailure(
+                    failedTrack.Id,
+                    failedTrack.IsRemote,
+                    failureKind);
+                if (cacheRecoveryAction is RemotePlaybackRecoveryAction.ResolveNextSource
+                    or RemotePlaybackRecoveryAction.ResolveNextSourceAndResume)
+                {
+                    var navResume = _pendingRecoverySeekSeconds ?? Math.Max(PositionSeconds, _mpvHost.EngineIfCreated?.PositionSeconds ?? 0);
+                    BeginRemoteSourceRecovery(
+                        failedTrack,
+                        cacheRecoveryAction == RemotePlaybackRecoveryAction.ResolveNextSourceAndResume
+                            ? navResume
+                            : null,
+                        loadContext.Autoplay);
+                    return;
+                }
+            }
+
+            _pendingRecoverySeekSeconds = null;
+            SetPlaybackFailed(GetNavidromeUnavailableError());
+            return;
+        }
+
         if (failedTrack.IsRemote && failureKind == OnlinePlaybackFailureKind.Source)
             _onlinePlaybackResolver.ReportPlaybackFailure(failedTrack);
         var recoveryAction = _remoteRecoveryPolicy.DecideFailure(
@@ -1004,7 +1053,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
                 if (resolved is null)
                 {
-                    SetPlaybackFailed("No additional online source is available.");
+                    SetPlaybackFailed(NavidromeTrackIdentity.IsNavidromeTrack(track)
+                        ? GetNavidromeUnavailableError()
+                        : "No additional online source is available.");
                     return;
                 }
 
@@ -1051,7 +1102,9 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
 
                 StartupLog.Write(
                     $"playback.remote.resolve-next-error: revision={revision}, attempt={attempt}, errorType={exception.GetType().Name}");
-                SetPlaybackFailed(exception.Message);
+                SetPlaybackFailed(NavidromeTrackIdentity.IsNavidromeTrack(track)
+                    ? GetNavidromeUnavailableError()
+                    : NavidromeTrackIdentity.SanitizeUrlForLog(exception.Message));
             });
         }
     }
@@ -1226,6 +1279,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
     {
         CancelLocalStartupWatchdog();
         _pendingRecoverySeekSeconds = null;
+        CurrentAudioQuality = null;
         IsLoading = false;
         IsPlaying = false;
         Error = message;
@@ -1303,6 +1357,7 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         {
             _positionResetPending = false;
             PositionSeconds = 0;
+            RefreshAudioQuality();
             Notify();
             return;
         }
@@ -1328,12 +1383,26 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
             PositionSeconds = 0;
         }
 
+        var qualityChanged = RefreshAudioQuality();
         _history?.Sample(PositionSeconds, DurationSeconds, IsPlaying && Status == PlaybackStatus.Playing);
         if (Math.Abs(PositionSeconds - previousPosition) > 1e-4
-            || Math.Abs(DurationSeconds - previousDuration) > 1e-4)
+            || Math.Abs(DurationSeconds - previousDuration) > 1e-4
+            || qualityChanged)
         {
             Notify();
         }
+    }
+
+    private bool RefreshAudioQuality()
+    {
+        var latest = _mpvHost.ReadAudioQuality();
+        if (latest is null || Equals(CurrentAudioQuality, latest))
+        {
+            return false;
+        }
+
+        CurrentAudioQuality = latest;
+        return true;
     }
 
     private void CancelPendingLoad()
@@ -1541,20 +1610,28 @@ public sealed partial class PlaybackService : IPlaybackService, IHitsPlaybackSes
         _mpvHost.Dispose();
     }
 
+    private string GetNavidromeUnavailableError() => _settingsService.Current.Language switch
+    {
+        "en-US" => "Cannot connect to the Navidrome server. Please check your network or server settings.",
+        "zh-TW" => "無法連線至 Navidrome 伺服器，請檢查網路或伺服器設定",
+        _ => "无法连接 Navidrome 服务器，请检查网络或服务器配置"
+    };
+
     private static string DescribeSource(string source)
     {
-        if (Uri.TryCreate(source, UriKind.Absolute, out var uri)
+        var sanitized = NavidromeTrackIdentity.SanitizeUrlForLog(source);
+        if (Uri.TryCreate(sanitized, UriKind.Absolute, out var uri)
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
             return $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}";
         }
 
-        if (Uri.TryCreate(source, UriKind.Absolute, out uri))
+        if (Uri.TryCreate(sanitized, UriKind.Absolute, out uri))
         {
             return $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}";
         }
 
-        return Path.GetFileName(source);
+        return Path.GetFileName(sanitized);
     }
 
     private void Notify()

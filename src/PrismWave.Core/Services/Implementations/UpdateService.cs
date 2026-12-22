@@ -134,9 +134,10 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
                 downloadUrl ??= portableUrl;
             }
             var patch = universalPatch ?? legacyPatch;
-            return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
+            var isNewer = IsNewerVersion(version, CurrentVersion);
+            return new UpdateCheckResult(isNewer ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
                 CurrentVersion, version, downloadUrl, releaseUrl,
-                Patch: patch != null && (_installation == null || _installation.Value != null) ? patch : null);
+                Patch: isNewer && patch != null && (_installation == null || _installation.Value != null) ? patch : null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Failed("Request timed out"); }
         catch (HttpRequestException exception) { return Failed(exception.Message); }
@@ -145,12 +146,29 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
     }
 
     private UpdateCheckResult Failed(string error) => new(UpdateCheckStatus.Failed, CurrentVersion, Error: error);
-    public static string NormalizeVersion(string value) => value.Trim().TrimStart('v', 'V').Split('+')[0];
+    public static string NormalizeVersion(string value) => value.Trim().TrimStart('v', 'V').Split('+')[0].Trim();
     public static bool IsNewerVersion(string candidate, string current)
     {
-        if (!Version.TryParse(NormalizeVersion(candidate), out var newer) || !Version.TryParse(NormalizeVersion(current), out var installed)) return false;
-        var a = new Version(newer.Major, newer.Minor, Math.Max(0, newer.Build), Math.Max(0, newer.Revision));
-        var b = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build), Math.Max(0, installed.Revision));
-        return a > b;
+        if (!TryNormalizeComparableVersion(candidate, out var newer) || !TryNormalizeComparableVersion(current, out var installed)) return false;
+        return newer > installed;
+    }
+
+    internal static bool AreSameVersion(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        if (TryNormalizeComparableVersion(left, out var a) && TryNormalizeComparableVersion(right, out var b))
+            return a == b;
+        return string.Equals(NormalizeVersion(left), NormalizeVersion(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryNormalizeComparableVersion(string value, out Version normalized)
+    {
+        if (!Version.TryParse(NormalizeVersion(value), out var parsed))
+        {
+            normalized = default!;
+            return false;
+        }
+        normalized = new Version(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build), Math.Max(0, parsed.Revision));
+        return true;
     }
 }

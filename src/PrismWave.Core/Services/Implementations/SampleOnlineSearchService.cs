@@ -10,13 +10,16 @@ public sealed class OnlineSearchService : IOnlineSearchService
     private const int ResultLimit = 80;
     private readonly ILibraryService _libraryService;
     private readonly IOnlineProviderService _providerService;
+    private readonly INavidromeService? _navidromeService;
 
     public OnlineSearchService(
         ILibraryService libraryService,
-        IOnlineProviderService providerService)
+        IOnlineProviderService providerService,
+        INavidromeService? navidromeService = null)
     {
         _libraryService = libraryService;
         _providerService = providerService;
+        _navidromeService = navidromeService;
     }
 
     public async Task<IReadOnlyList<SearchResultModel>> SearchAsync(
@@ -114,7 +117,8 @@ public sealed class OnlineSearchService : IOnlineSearchService
             item => $"{item.Result.ProviderKey}:{item.Result.ProviderTrackId}",
             StringComparer.OrdinalIgnoreCase);
         var results = (local ?? []).Concat(unique)
-            .OrderByDescending(item => item.Result.IsLocal)
+            .OrderByDescending(item => item.IsFromLibrary || item.Result.IsLocal)
+            .ThenByDescending(item => item.Result.IsLocal)
             .ThenBy(item => string.Equals(item.Result.ProviderKey, "audius", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(item => item.Score)
             .ThenBy(item => item.Result.Title, StringComparer.CurrentCultureIgnoreCase)
@@ -195,21 +199,53 @@ public sealed class OnlineSearchService : IOnlineSearchService
             .Where(item => item.Score > 0)
             .OrderByDescending(item => item.Score)
             .Take(ResultLimit)
-            .Select(item => new RankedResult(
-                new SearchResultModel(
-                    item.Track.Title,
-                    item.Track.Artist,
-                    item.Track.Album,
-                    "Local",
-                    item.Track.Duration,
-                    true,
-                    item.Track.Path,
-                    item.Track.CoverPath,
-                    "local",
-                    IsFavorite: item.Track.IsFavorite,
-                    Genre: item.Track.Genre),
-                item.Score))
+            .Select(item => new RankedResult(MapLibraryTrack(item.Track), item.Score, IsFromLibrary: true))
             .ToList();
+    }
+
+    private SearchResultModel MapLibraryTrack(TrackModel track)
+    {
+        if (NavidromeTrackIdentity.IsNavidromeTrack(track))
+        {
+            string? serverName = null;
+            var providerTrackId = track.OnlineProviderTrackId;
+            if (NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var serverId, out var songId))
+            {
+                serverName = _navidromeService?.GetServerDisplayName(serverId);
+                if (string.IsNullOrWhiteSpace(providerTrackId))
+                {
+                    providerTrackId = $"{serverId}:{songId}";
+                }
+            }
+
+            return new SearchResultModel(
+                track.Title,
+                track.Artist,
+                track.Album,
+                string.IsNullOrWhiteSpace(serverName) ? "Navidrome" : serverName,
+                track.Duration,
+                IsLocal: false,
+                Source: track.Path,
+                CoverPath: track.CoverPath,
+                ProviderKey: NavidromeTrackIdentity.ProviderKey,
+                ProviderTrackId: providerTrackId,
+                PlaybackUrl: null,
+                IsFavorite: track.IsFavorite,
+                Genre: track.Genre);
+        }
+
+        return new SearchResultModel(
+            track.Title,
+            track.Artist,
+            track.Album,
+            "Local",
+            track.Duration,
+            true,
+            track.Path,
+            track.CoverPath,
+            "local",
+            IsFavorite: track.IsFavorite,
+            Genre: track.Genre);
     }
 
     private static SearchResultModel MapOnline(OnlineProviderTrackModel track) => new(
@@ -275,5 +311,5 @@ public sealed class OnlineSearchService : IOnlineSearchService
             : $"{duration.Minutes:00}:{duration.Seconds:00}";
     }
 
-    private sealed record RankedResult(SearchResultModel Result, double Score);
+    private sealed record RankedResult(SearchResultModel Result, double Score, bool IsFromLibrary = false);
 }

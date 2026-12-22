@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using PrismWave_WinUI.Models;
@@ -242,6 +244,258 @@ public sealed class CoverServiceTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(_tempDirectory, "cache"), "*", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData("https://api.deezer.com/album/12345/image", true)]
+    [InlineData("https://e-cdns-images.dzcdn.net/images/cover/abc/500x500.jpg", true)]
+    [InlineData("https://dzcdn.net/images/cover/xyz.jpg", true)]
+    [InlineData("https://coverartarchive.org/release/1/front", true)]
+    [InlineData("https://ia800.coverartarchive.org/items/front.jpg", true)]
+    [InlineData("//api.deezer.com/album/12345/image", true)]
+    [InlineData("https://is1-ssl.mzstatic.com/image/thumb/Music/1200x1200bb.jpg", false)]
+    [InlineData("https://p1.music.126.net/abc/123.jpg?param=1000y1000", false)]
+    [InlineData("https://y.gtimg.cn/music/photo_new/T002R800x800M000abc.jpg", false)]
+    [InlineData(@"C:\Music\cover.jpg", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsOverseasSlowCoverUrl_ClassifiesSlowOverseasAndChinaFastHostsAccurately(string? url, bool expected)
+    {
+        Assert.Equal(expected, CoverService.IsOverseasSlowCoverUrl(url));
+    }
+
+    [Fact]
+    public async Task TryResolveAutomaticCoverUrlAsync_RacesChinaFastProvidersAndNeverBlocksOnOverseasSources()
+    {
+        var requestedHosts = new ConcurrentBag<string>();
+        var handler = new AsyncStubHttpMessageHandler(async (request, token) =>
+        {
+            var host = request.RequestUri!.Host;
+            requestedHosts.Add(host);
+            if (host == "music.163.com")
+            {
+                await Task.Delay(20, token);
+                return JsonResponse("""
+                    {
+                      "result": {
+                        "songs": [
+                          {
+                            "id": 4242,
+                            "name": "Song",
+                            "ar": [{ "name": "Artist" }],
+                            "al": { "name": "Album", "picUrl": "https://p1.music.126.net/fast/cover42.jpg" }
+                          }
+                        ]
+                      }
+                    }
+                    """);
+            }
+
+            if (host is "itunes.apple.com" or "u.y.qq.com" or "c.y.qq.com")
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                return JsonResponse("{}");
+            }
+
+            throw new InvalidOperationException($"Unexpected overseas host queried: {host}");
+        });
+
+        var service = CreateService(handler);
+        var watch = Stopwatch.StartNew();
+        var coverUrl = await service.TryResolveAutomaticCoverUrlAsync(CreateTrack());
+        watch.Stop();
+
+        Assert.Equal("https://p1.music.126.net/fast/cover42.jpg?param=1000y1000", coverUrl);
+        Assert.True(watch.ElapsedMilliseconds < 1500, $"Expected fast NetEase win, took {watch.ElapsedMilliseconds}ms");
+        Assert.Contains("music.163.com", requestedHosts);
+        Assert.DoesNotContain("api.deezer.com", requestedHosts);
+        Assert.DoesNotContain("musicbrainz.org", requestedHosts);
+    }
+
+    [Fact]
+    public async Task TryRescueCoverUrlAsync_ReplacesOverseasUrlWithChinaFastQqAndPreservesCustomLocalCover()
+    {
+        var requestedHosts = new ConcurrentBag<string>();
+        var handler = new AsyncStubHttpMessageHandler((request, _) =>
+        {
+            var host = request.RequestUri!.Host;
+            requestedHosts.Add(host);
+            if (host == "u.y.qq.com")
+            {
+                return Task.FromResult(JsonResponse("""
+                    {
+                      "req": {
+                        "data": {
+                          "body": {
+                            "song": {
+                              "list": [
+                                {
+                                  "mid": "QQSONG99",
+                                  "title": "Song",
+                                  "singer": [{ "name": "Artist" }],
+                                  "album": { "mid": "QQALBUM888", "name": "Album" }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                    """));
+            }
+
+            if (host is "itunes.apple.com" or "music.163.com")
+            {
+                return Task.FromResult(JsonResponse("{}"));
+            }
+
+            throw new InvalidOperationException($"Unexpected overseas host queried: {host}");
+        });
+
+        var settings = new FakeSettingsService(CreateSettings());
+        var service = new CoverService(settings, new HttpClient(handler), Path.Combine(_tempDirectory, "rescue-cache"));
+        var overseasTrack = CreateTrack() with { CoverPath = "https://api.deezer.com/album/777/image" };
+
+        var rescued = await service.TryRescueCoverUrlAsync(overseasTrack);
+
+        Assert.Equal("https://y.gtimg.cn/music/photo_new/T002R800x800M000QQALBUM888.jpg", rescued);
+        Assert.DoesNotContain("api.deezer.com", requestedHosts);
+        Assert.DoesNotContain("musicbrainz.org", requestedHosts);
+
+        // User-chosen local custom cover must be preserved with zero network calls.
+        var customCoverFile = Path.Combine(_tempDirectory, "custom-user.png");
+        await File.WriteAllBytesAsync(customCoverFile, [0x89, 0x50, 0x4E, 0x47]);
+        var key = TrackCoverIdentity.CreateKey(overseasTrack.Title, overseasTrack.Artist);
+        await settings.SaveAsync(settings.Current with
+        {
+            CustomCoverPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [key] = customCoverFile
+            }
+        });
+
+        var offlineService = new CoverService(
+            settings,
+            new HttpClient(new StubHttpMessageHandler(_ => throw new InvalidOperationException("Must not call network when custom cover exists."))),
+            Path.Combine(_tempDirectory, "rescue-cache-custom"));
+
+        var preserved = await offlineService.TryRescueCoverUrlAsync(overseasTrack);
+        Assert.Equal(customCoverFile, preserved);
+    }
+
+    [Fact]
+    public async Task TryResolveAutomaticCoverUrlAsync_NeteaseCrossLanguageAlbumFallbackResolvesHdCoverAndRejectsPianoCover()
+    {
+        var neteaseQueries = new ConcurrentQueue<string>();
+        var handler = new AsyncStubHttpMessageHandler((request, _) =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.Host == "music.163.com")
+            {
+                var queryText = ExtractQueryParam(uri, "s");
+                neteaseQueries.Enqueue(queryText);
+
+                if (queryText.Contains("What a Wonderful Life", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(JsonResponse("""
+                        {
+                          "result": {
+                            "songs": [
+                              {
+                                "id": 1001,
+                                "name": "I'm gonna TOESA (Piano Version)",
+                                "ar": [{ "name": "Shin Giwon Piano" }],
+                                "al": {
+                                  "name": "What a Wonderful Life (Piano)",
+                                  "picUrl": "http://p1.music.126.net/piano-wrong.jpg"
+                                }
+                              },
+                              {
+                                "id": 2002,
+                                "name": "끝내주는 인생",
+                                "tns": ["I'm gonna TOESA"],
+                                "ar": [{ "name": "田小娟", "tns": ["전소연(SOYEON)"] }],
+                                "al": {
+                                  "name": "끝내주는 인생",
+                                  "tns": ["What a Wonderful Life"],
+                                  "picUrl": "http://p1.music.126.net/K7G6aTPZtp6dJ0aAeISX1g==/109951174017472748.jpg"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                        """));
+                }
+
+                // Primary title+artist query returns only a piano cover that must be rejected.
+                return Task.FromResult(JsonResponse("""
+                    {
+                      "result": {
+                        "songs": [
+                          {
+                            "id": 1000,
+                            "name": "I'm gonna TOESA (Piano Ver.)",
+                            "ar": [{ "name": "Shin Giwon Piano" }],
+                            "al": {
+                              "name": "What a Wonderful Life",
+                              "picUrl": "http://p1.music.126.net/piano-wrong.jpg"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                    """));
+            }
+
+            if (uri.Host is "itunes.apple.com" or "u.y.qq.com")
+            {
+                return Task.FromResult(JsonResponse("{}"));
+            }
+
+            throw new InvalidOperationException($"Unexpected host queried: {uri.Host}");
+        });
+
+        var service = CreateService(handler);
+        var track = new TrackModel(
+            "curated-fm:live-soyeon-toesa",
+            "online://radio/curated-fm/live-soyeon-toesa",
+            "I\u2019m gonna TOESA (feat. Kian84)",
+            "SOYEON",
+            "What a Wonderful Life",
+            "03:30",
+            null,
+            IsRemote: true,
+            Provider: PrismRadioCatalogEngine.ProviderId,
+            DurationSeconds: 210);
+
+        var coverUrl = await service.TryResolveAutomaticCoverUrlAsync(track);
+
+        Assert.Equal(
+            "https://p1.music.126.net/K7G6aTPZtp6dJ0aAeISX1g==/109951174017472748.jpg?param=1000y1000",
+            coverUrl);
+        var queries = neteaseQueries.ToArray();
+        Assert.NotEmpty(queries);
+        Assert.All(queries, q =>
+        {
+            Assert.DoesNotContain("\u2019", q, StringComparison.Ordinal);
+            Assert.DoesNotContain("feat.", q, StringComparison.OrdinalIgnoreCase);
+        });
+        Assert.Contains(queries, q => q.Contains("What a Wonderful Life", StringComparison.OrdinalIgnoreCase)
+            && q.Contains("SOYEON", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ExtractQueryParam(Uri uri, string name)
+    {
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = pair.Split('=', 2);
+            if (parts.Length == 2 && parts[0].Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(parts[1].Replace('+', ' '));
+            }
+        }
+
+        return string.Empty;
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))
@@ -330,5 +584,14 @@ public sealed class CoverServiceTests : IDisposable
             RequestCount++;
             return Task.FromResult(respond(request));
         }
+    }
+
+    private sealed class AsyncStubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => respond(request, cancellationToken);
     }
 }

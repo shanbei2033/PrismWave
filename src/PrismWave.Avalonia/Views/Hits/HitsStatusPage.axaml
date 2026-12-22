@@ -1,65 +1,907 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:fa="using:FluentAvalonia.UI.Controls"
+             xmlns:controls="using:PrismWave.Avalonia.Controls"
+             xmlns:hits="using:PrismWave.Avalonia.Views.Hits"
+             xmlns:infra="using:PrismWave.Avalonia.Infrastructure"
+             xmlns:lyrics="using:PrismWave.Avalonia.Controls.Lyrics"
              xmlns:media="using:PrismWave.Avalonia.Controls.Media"
-             x:Class="PrismWave.Avalonia.Views.Hits.HitsStatusPage">
-  <Grid Background="{StaticResource PrismSurfaceElevatedBrush}" ClipToBounds="True">
-    <media:FullPlayBackdrop x:Name="RadioBackdrop" SourcePath="{Binding CurrentCoverPath}" WaterFlow="False"
-                            IsHitTestVisible="False" RenderTransformOrigin="50%,50%" Opacity="0.82" />
+             xmlns:playback="using:PrismWave.Avalonia.Controls.Playback"
+             xmlns:primitives="using:Avalonia.Controls.Primitives"
+             x:Class="PrismWave.Avalonia.Views.Hits.HitsStatusPage"
+             x:Name="HitsRoot">
+  <UserControl.Styles>
+    <!-- Mirror FullPlayPage translucent transport & slider visual language over the flowing backdrop. -->
+    <Style Selector="Slider.filledProgress">
+      <Setter Property="Background" Value="#40FFFFFF" />
+    </Style>
+    <Style Selector="Button.flat /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#18FFFFFF" />
+    </Style>
+    <Style Selector="Button.flat:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#28FFFFFF" />
+    </Style>
+    <Style Selector="Button.flat:focus-visible /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
 
-    <Grid RowDefinitions="68,*" Margin="0,46,0,0">
-      <!-- 顶栏：返回 + HITS 标题 -->
-      <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center" Spacing="16">
-        <Button ToolTip.Tip="返回" AutomationProperties.Name="返回"
-            x:Name="BackButton"
-            Width="46" Height="46"
-            Padding="0"
-            CornerRadius="23"
-            Background="{StaticResource PrismControlBrush}"
-            Click="BackButton_Click">
-          <TextBlock Text="&#xE72B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="20" />
-        </Button>
-        <TextBlock Text="HITS" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+    <Style Selector="Button.fullPlayBack /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pointerover TextBlock.fullPlayBackIcon">
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:pressed TextBlock.fullPlayBackIcon">
+      <Setter Property="Opacity" Value="0.6" />
+    </Style>
+    <Style Selector="Button.fullPlayBack:focus-visible /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <Style Selector="Button.transportPlay /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#E6FFFFFF" />
+    </Style>
+    <Style Selector="Button.transportPlay:pointerover /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#F2FFFFFF" />
+    </Style>
+    <Style Selector="Button.transportPlay:pressed /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="Background" Value="#CCD8D8E1" />
+    </Style>
+    <Style Selector="Button.transportPlay:focus-visible /template/ media|RoundedSurface#TransportPlaySurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <Style Selector="Button.radioCover">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.radioCover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.radioCover:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.radioCover:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.radioCover:disabled">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <Style Selector="Button.favorited">
+      <Setter Property="Foreground" Value="#F4617E" />
+    </Style>
+
+    <Style Selector="Button.radioActionActive /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioActionActive:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#32FFFFFF" />
+    </Style>
+
+    <!-- Subtle floating channel pill in top-left chrome. -->
+    <Style Selector="Button.channelPill">
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Background" Value="#1FFFFFFF" />
+      <Setter Property="BorderBrush" Value="#22FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#F0FFFFFF" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.channelPill /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#1FFFFFFF" />
+      <Setter Property="BorderBrush" Value="#22FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.channelPill:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#30FFFFFF" />
+    </Style>
+    <Style Selector="Button.channelPill:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#3DFFFFFF" />
+    </Style>
+    <Style Selector="Button.channelPill.lyricsLocked">
+      <Setter Property="Cursor" Value="Arrow" />
+      <Setter Property="Opacity" Value="0.76" />
+    </Style>
+    <Style Selector="Button.channelPill.lyricsLocked:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#1FFFFFFF" />
+    </Style>
+
+    <!-- Borderless rounded-capsule edge arrows (< and >) for the Schedule Drawer. -->
+    <Style Selector="Button.drawerEdgeArrow">
+      <Setter Property="Width" Value="38" />
+      <Setter Property="Height" Value="64" />
+      <Setter Property="MinHeight" Value="64" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="19" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="19" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#1AFFFFFF" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="19" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#2AFFFFFF" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="19" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:focus-visible /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="BorderBrush" Value="#8AB9FF" />
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="CornerRadius" Value="19" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow TextBlock.drawerArrowGlyph">
+      <Setter Property="Opacity" Value="0.65" />
+      <Setter Property="RenderTransform" Value="translate(0px, 0px)" />
+    </Style>
+    <Style Selector="hits|HitsStatusPage.motion Button.drawerEdgeArrow TextBlock.drawerArrowGlyph">
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pointerover TextBlock.drawerArrowGlyph.left">
+      <Setter Property="Opacity" Value="1.0" />
+      <Setter Property="RenderTransform" Value="translate(-3px, 0px)" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pointerover TextBlock.drawerArrowGlyph.right">
+      <Setter Property="Opacity" Value="1.0" />
+      <Setter Property="RenderTransform" Value="translate(3px, 0px)" />
+    </Style>
+    <Style Selector="Button.drawerEdgeArrow:pressed TextBlock.drawerArrowGlyph">
+      <Setter Property="Opacity" Value="0.82" />
+    </Style>
+
+    <!-- 4-channel segmented translucent pill tabs inside the floating schedule. -->
+    <Style Selector="Button.radioChannel">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="15" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Foreground" Value="#CCFFFFFF" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.radioChannel /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.radioChannel:pointerover">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioChannel:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#14FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioChannel:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#20FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioChannel.selected">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.radioChannel.selected /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#32FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioChannel.selected:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#3AFFFFFF" />
+    </Style>
+
+    <!-- Line-free airy upcoming schedule rows with subtle hover wash. -->
+    <Style Selector="Border.upcomingRow">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8,9" />
+    </Style>
+    <Style Selector="Border.upcomingRow:pointerover">
+      <Setter Property="Background" Value="#14FFFFFF" />
+    </Style>
+
+    <!-- Compact translucent retry button for unplayable live slots. -->
+    <Style Selector="Button.radioRetry">
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Background" Value="#24FFFFFF" />
+      <Setter Property="BorderBrush" Value="#28FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#F5F5F7" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.radioRetry /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#24FFFFFF" />
+      <Setter Property="BorderBrush" Value="#28FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.radioRetry:pointerover /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#38FFFFFF" />
+    </Style>
+    <Style Selector="Button.radioRetry:pressed /template/ media|RoundedSurface#ButtonSurface">
+      <Setter Property="Background" Value="#1EFFFFFF" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid x:Name="HitsStageRoot" Background="{StaticResource PrismSurfaceElevatedBrush}" ClipToBounds="True">
+    <!-- Classic FullPlay Flowing Color-Field Backdrop -->
+    <media:FullPlayBackdrop x:Name="HitsBackdrop" SourcePath="{Binding CurrentCoverPath}" />
+
+    <!-- Main Player Column Stage: smoothly translates across State 1 (Centered), State 2 (Left of Drawer), and State 3 (FullPlay Left 42*) -->
+    <Grid x:Name="NowPlayingStageHost" Margin="0,108,0,30" ClipToBounds="False">
+      <Grid x:Name="NowPlayingColumn"
+            Width="460"
+            MaxWidth="460"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            RowDefinitions="*,Auto,Auto,Auto,Auto"
+            RowSpacing="12">
+        <!-- Cover Artwork (FullPlay CoverTiltPresenter + 0.93 <-> 1.0 pause/play scale + state scale) -->
+        <Viewbox x:Name="CoverViewbox"
+                 Grid.Row="0"
+                 MaxWidth="380"
+                 MaxHeight="380"
+                 Margin="0,0,0,4"
+                 Stretch="Uniform"
+                 HorizontalAlignment="Center"
+                 RenderTransformOrigin="50%,50%"
+                 ClipToBounds="False">
+          <Button x:Name="CoverButton"
+                  Classes="flat radioCover"
+                  RenderTransformOrigin="50%,50%"
+                  Command="{Binding ToggleLivePlaybackCommand}"
+                  AutomationProperties.Name="{Binding CoverAutomationName}">
+            <Border x:Name="CoverSurface"
+                    Width="380"
+                    Height="380"
+                    CornerRadius="16"
+                    Background="#1F000000">
+              <media:CoverTiltPresenter ShadowOnHover="False">
+                <media:CoverTiltPresenter.Artwork>
+                  <Panel>
+                    <TextBlock x:Name="CoverPlaceholderGlyph"
+                               Text="&#xE8D6;"
+                               FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                               FontSize="84"
+                               Foreground="{StaticResource PrismTextMutedBrush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding !#RadioArtwork.HasArtwork}" />
+                    <media:StableCoverImage x:Name="RadioArtwork"
+                                            SourcePath="{Binding CurrentCoverPath}"
+                                            Stretch="UniformToFill"
+                                            CornerRadius="16"
+                                            DecodeMaxEdge="512" />
+                  </Panel>
+                </media:CoverTiltPresenter.Artwork>
+              </media:CoverTiltPresenter>
+            </Border>
+          </Button>
+        </Viewbox>
+
+        <!-- Track Title + Artist + Live Audio Quality Badge (NO tagline!) -->
+        <StackPanel x:Name="TrackMetadataPanel"
+                    Grid.Row="1"
+                    Spacing="3"
+                    HorizontalAlignment="Stretch">
+          <TextBlock x:Name="TrackTitleText"
+                     Text="{Binding DisplayTitle}"
+                     FontSize="28"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource PrismTextPrimaryBrush}"
+                     TextAlignment="Center"
+                     HorizontalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     TextWrapping="NoWrap" />
+          <TextBlock x:Name="TrackArtistText"
+                     Text="{Binding DisplayArtist}"
+                     FontSize="15"
+                     Foreground="{StaticResource PrismTextSecondaryBrush}"
+                     TextAlignment="Center"
+                     HorizontalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     TextWrapping="NoWrap" />
+          <playback:AudioQualityBadge x:Name="RadioAudioQualityBadge"
+                                      Margin="0,7,0,0"
+                                      HorizontalAlignment="Center"
+                                      IsVisible="{Binding HasAudioQualityBadge}"
+                                      BadgeText="{Binding AudioQualityBadgeLabel}"
+                                      DetailText="{Binding AudioQualityDetailText}"
+                                      IconKind="{Binding AudioQualityIconKind}"
+                                      TrackIdentity="{Binding CurrentTrack}" />
+        </StackPanel>
+
+        <!-- Symmetric FullPlay Transport Row: Favorite | Play/Pause (56x56 Dead Center) | Volume + Lyrics -->
+        <Grid x:Name="RadioTransportGrid"
+              Grid.Row="2"
+              HorizontalAlignment="Stretch"
+              ColumnDefinitions="*,Auto,*"
+              ColumnSpacing="14">
+          <StackPanel Grid.Column="0"
+                      Orientation="Horizontal"
+                      Spacing="7"
+                      HorizontalAlignment="Right"
+                      VerticalAlignment="Center">
+            <Button x:Name="RadioFavoriteButton"
+                    Classes="flat"
+                    Classes.favorited="{Binding IsCurrentTrackFavorite}"
+                    Width="42"
+                    Height="42"
+                    Padding="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="8"
+                    Command="{Binding ToggleCurrentFavoriteCommand}"
+                    IsEnabled="{Binding CanFavoriteCurrentTrack}"
+                    AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.FavoriteCurrentTrack}">
+              <TextBlock Text="{Binding CurrentFavoriteGlyph}"
+                         FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                         FontSize="17"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Button>
+          </StackPanel>
+
+          <Button x:Name="RadioPlayPauseButton"
+                  Grid.Column="1"
+                  Classes="transportPlay"
+                  Width="56"
+                  Height="56"
+                  CornerRadius="28"
+                  Command="{Binding ToggleLivePlaybackCommand}"
+                  AutomationProperties.Name="{Binding CoverAutomationName}">
+            <playback:PlaybackButtonIcon x:Name="RadioPlayPauseIcon"
+                                         Width="26"
+                                         Height="26"
+                                         Foreground="#202027"
+                                         IsLoading="{Binding ShowConnectingIndicator}"
+                                         IsPlaying="{Binding IsLivePlaying}" />
+          </Button>
+
+          <StackPanel Grid.Column="2"
+                      Orientation="Horizontal"
+                      Spacing="7"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center">
+            <Button x:Name="RadioVolumeButton"
+                    Classes="flat"
+                    Width="42"
+                    Height="42"
+                    Padding="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="8"
+                    Click="VolumeButton_Click"
+                    PointerWheelChanged="Volume_PointerWheelChanged"
+                    AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}">
+              <TextBlock x:Name="RadioVolumeGlyph"
+                         Text="{Binding VolumeGlyph}"
+                         FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                         FontSize="17"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Button>
+
+            <Button x:Name="RadioLyricsButton"
+                    Classes="flat"
+                    Width="42"
+                    Height="42"
+                    Padding="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="8"
+                    Click="LyricsButton_Click"
+                    AutomationProperties.Name="歌词">
+              <TextBlock Text="&#xE8D4;"
+                         FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                         FontSize="17"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Button>
+          </StackPanel>
+        </Grid>
+
+        <!-- Read-Only Live Progress Bar (FullPlay ColumnDefinitions="48,*,48") -->
+        <Grid x:Name="LiveProgressGrid"
+              Grid.Row="3"
+              ColumnDefinitions="48,*,48"
+              ColumnSpacing="10">
+          <TextBlock x:Name="ElapsedTimeText"
+                     Text="{Binding ElapsedLabel}"
+                     Classes="caption"
+                     HorizontalAlignment="Right"
+                     VerticalAlignment="Center" />
+          <ProgressBar x:Name="LiveProgressBar"
+                       Grid.Column="1"
+                       Minimum="0"
+                       Maximum="1"
+                       Value="{Binding LiveProgressRatio, Mode=OneWay}"
+                       Height="6"
+                       MinHeight="6"
+                       MinWidth="0"
+                       VerticalAlignment="Center"
+                       Background="#40FFFFFF"
+                       Foreground="#E6FFFFFF"
+                       CornerRadius="3"
+                       IsHitTestVisible="False"
+                       Focusable="False">
+            <ProgressBar.Template>
+              <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        ClipToBounds="True">
+                  <Border x:Name="PART_Indicator"
+                          HorizontalAlignment="Left"
+                          Background="{TemplateBinding Foreground}"
+                          CornerRadius="{TemplateBinding CornerRadius}" />
+                </Border>
+              </ControlTemplate>
+            </ProgressBar.Template>
+          </ProgressBar>
+          <TextBlock x:Name="TotalDurationText"
+                     Grid.Column="2"
+                     Text="{Binding TotalDurationLabel}"
+                     Classes="caption"
+                     VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Unplayable-Slot Banner (visible only when HasSessionError) -->
+        <StackPanel x:Name="SessionErrorBanner"
+                    Grid.Row="4"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="10"
+                    IsVisible="{Binding HasSessionError}">
+          <TextBlock x:Name="SessionErrorText"
+                     Text="{Binding SessionError}"
+                     FontSize="12.5"
+                     Foreground="{StaticResource PrismDangerBrush}"
+                     VerticalAlignment="Center"
+                     MaxWidth="320"
+                     TextTrimming="CharacterEllipsis" />
+          <Button x:Name="RetryCurrentTrackButton"
+                  Classes="radioRetry"
+                  Content="重试"
+                  Command="{Binding RetryCurrentTrackCommand}"
+                  IsEnabled="{Binding CanRetryCurrentTrack}" />
+        </StackPanel>
+      </Grid>
+    </Grid>
+
+    <!-- State 3: In-Place Radio Fullscreen Lyrics Stage (Right 58* FullPlay Column, Read-Only) -->
+    <Grid x:Name="RadioLyricsContainer"
+          IsVisible="False"
+          IsHitTestVisible="False"
+          Opacity="0"
+          ZIndex="10">
+      <lyrics:LyricsStage x:Name="RadioLyricsStageHost"
+                          InactiveLineBlurEnabled="True"
+                          SoftEdges="True"
+                          SingleLine="True"
+                          LyricFontSize="48"
+                          ActiveLineVerticalOffset="56"
+                          LyricInvoked="RadioLyricsStage_LyricInvoked"
+                          ManualBrowseChanged="RadioLyricsStage_ManualBrowseChanged" />
+      <StackPanel x:Name="RadioLyricsEmptyPanel"
+                  MaxWidth="320"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Spacing="14"
+                  IsVisible="False">
+        <TextBlock Text="&#xE8D6;"
+                   FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                   FontSize="34"
+                   Foreground="{StaticResource PrismTextMutedBrush}"
+                   HorizontalAlignment="Center" />
+        <TextBlock x:Name="RadioLyricsEmptyText"
+                   Text="暂未找到歌词"
+                   Foreground="{StaticResource PrismTextSecondaryBrush}"
+                   TextAlignment="Center"
+                   TextWrapping="Wrap" />
+      </StackPanel>
+      <fa:ProgressRing x:Name="RadioLyricsLoadingRing"
+                       Width="22"
+                       Height="22"
+                       Margin="0,18,18,0"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Top"
+                       IsActive="False"
+                       IsVisible="False" />
+    </Grid>
+
+    <!-- Minimal Borderless Floating Top-Left Chrome (matching FullPlayBackButton) -->
+    <StackPanel x:Name="HitsTopChrome"
+                Orientation="Horizontal"
+                Spacing="12"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Margin="24,56,0,0"
+                ZIndex="20">
+      <Button x:Name="BackButton"
+              Classes="flat fullPlayBack"
+              Width="40"
+              Height="40"
+              Padding="0"
+              Background="Transparent"
+              BorderThickness="0"
+              BorderBrush="Transparent"
+              CornerRadius="8"
+              Click="BackButton_Click"
+              AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Back}">
+        <TextBlock Classes="fullPlayBackIcon"
+                   Text="&#xE72B;"
+                   FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                   FontSize="16"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center" />
+      </Button>
+
+      <TextBlock Text="HITS"
+                 FontFamily="Segoe UI Variable Display,Segoe UI"
+                 FontSize="18"
+                 FontWeight="Bold"
+                 LetterSpacing="1.6"
+                 Foreground="{StaticResource PrismTextPrimaryBrush}"
+                 VerticalAlignment="Center" />
+
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Ellipse x:Name="LiveDot"
+                 Width="7"
+                 Height="7"
+                 Fill="#F4617E"
+                 VerticalAlignment="Center"
+                 IsVisible="{Binding ShowLiveDot}" />
+        <TextBlock x:Name="BroadcastStateText"
+                   Text="{Binding BroadcastStateLabel}"
+                   FontSize="11"
+                   FontWeight="SemiBold"
+                   LetterSpacing="1.1"
+                   Foreground="#D8FFFFFF"
+                   VerticalAlignment="Center" />
+        <fa:ProgressRing Width="13"
+                         Height="13"
+                         Foreground="#F4617E"
+                         VerticalAlignment="Center"
+                         IsActive="{Binding ShowConnectingIndicator}"
+                         IsVisible="{Binding ShowConnectingIndicator}" />
       </StackPanel>
 
-      <!-- 居中内容：封面（点击播放/暂停）+ 状态 + 曲目信息 -->
-      <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="22" MaxWidth="1000">
-        <Button Classes="flat"
-            x:Name="CoverButton"
-            RenderTransformOrigin="50%,50%"
-            Command="{Binding ToggleLivePlaybackCommand}"
-            HorizontalAlignment="Center"
+      <Button x:Name="ChannelPillButton"
+              Classes="flat channelPill"
+              Click="ChannelPillButton_Click"
+              VerticalAlignment="Center"
+              AutomationProperties.Name="{Binding ChannelName}">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock x:Name="ChannelPillText"
+                     Text="{Binding ChannelName}"
+                     FontSize="12"
+                     FontWeight="Medium"
+                     Foreground="#F2FFFFFF"
+                     VerticalAlignment="Center" />
+          <TextBlock x:Name="ChannelPillDaypartDot"
+                     Text="·"
+                     FontSize="12"
+                     Foreground="#80FFFFFF"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding HasDaypart}" />
+          <TextBlock x:Name="ChannelPillDaypartText"
+                     Text="{Binding DaypartLabel}"
+                     FontSize="11.5"
+                     Foreground="#C0FFFFFF"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding HasDaypart}" />
+        </StackPanel>
+      </Button>
+    </StackPanel>
+
+    <!-- State 1 Right-Edge Borderless Rounded-Capsule '<' Toggle Arrow -->
+    <Button x:Name="ScheduleDrawerToggleButton"
+            Classes="drawerEdgeArrow"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Center"
+            Width="38"
+            Height="64"
+            CornerRadius="19"
+            Margin="0,0,10,0"
             Padding="0"
             Background="Transparent"
-            BorderThickness="0">
-          <Border Width="300" Height="300" CornerRadius="16" Background="{StaticResource PrismControlBrush}" ClipToBounds="True">
-            <Panel Width="300" Height="300">
-              <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="96"
-                         Opacity="0.42" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <media:StableCoverImage SourcePath="{Binding CurrentCoverPath}" Stretch="UniformToFill" CornerRadius="8" DecodeMaxEdge="512" />
-            </Panel>
+            BorderThickness="0"
+            Click="ScheduleDrawerToggleButton_Click"
+            AutomationProperties.Name="展开节目单"
+            ZIndex="25">
+      <TextBlock x:Name="ScheduleDrawerToggleGlyph"
+                 Classes="drawerArrowGlyph left"
+                 Text="&#xE76B;"
+                 FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                 FontSize="18"
+                 Foreground="#F5F5F7"
+                 HorizontalAlignment="Center"
+                 VerticalAlignment="Center" />
+    </Button>
+
+    <!-- State 2 Borderless Floating Schedule Over Unbroken Flowing Backdrop (Option A) -->
+    <Border x:Name="ScheduleDrawerHost"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Stretch"
+            Width="504"
+            BorderThickness="0"
+            IsVisible="False"
+            IsHitTestVisible="False"
+            Opacity="0"
+            ZIndex="30">
+      <Border.Background>
+        <!-- Invisible-edge horizontal vignette: zero dark wall, zero seam, crisp text legibility. -->
+        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+          <GradientStop Color="#00000000" Offset="0.0" />
+          <GradientStop Color="#12080A10" Offset="0.28" />
+          <GradientStop Color="#26080A10" Offset="1.0" />
+        </LinearGradientBrush>
+      </Border.Background>
+      <Grid>
+        <!-- Floating Schedule Content: generous top clearance under caption controls & 56px right margin for '>' -->
+        <Grid RowDefinitions="Auto,Auto,*" Margin="12,72,56,16">
+          <!-- Compact 4-Channel Segmented Translucent Pill Switcher -->
+          <Border x:Name="ChannelSwitcherPill"
+                  Grid.Row="0"
+                  Background="#1CFFFFFF"
+                  BorderBrush="#1AFFFFFF"
+                  BorderThickness="1"
+                  CornerRadius="19"
+                  Padding="4"
+                  HorizontalAlignment="Stretch">
+            <ItemsControl x:Name="ChannelTabBar"
+                          ItemsSource="{Binding Channels}"
+                          HorizontalAlignment="Stretch">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <primitives:UniformGrid Rows="1" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Classes="flat radioChannel"
+                          Classes.selected="{Binding IsSelected}"
+                          Tag="{Binding Id}"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Center"
+                          Command="{Binding #HitsRoot.DataContext.SelectChannelCommand}"
+                          CommandParameter="{Binding Id}"
+                          AutomationProperties.Name="{Binding Name}">
+                    <TextBlock Text="{Binding Name, Converter={x:Static hits:HitsStatusPage.ChannelShortNameConverter}}"
+                               FontSize="13"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Center" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </Border>
+
+          <!-- Schedule Header: 接下来播出 + Beijing TodayDateLabel -->
+          <Grid Grid.Row="1"
+                ColumnDefinitions="*,Auto"
+                Margin="8,24,8,12">
+            <TextBlock x:Name="UpcomingHeaderText"
+                       Text="接下来播出"
+                       FontSize="15.5"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource PrismTextPrimaryBrush}"
+                       VerticalAlignment="Center" />
+            <TextBlock x:Name="TodayDateText"
+                       Grid.Column="1"
+                       Text="{Binding TodayDateLabel}"
+                       FontSize="12.5"
+                       Foreground="#A8FFFFFF"
+                       VerticalAlignment="Center" />
+          </Grid>
+
+          <!-- Line-Free Airy Upcoming List with Hidden Scrollbar & Top/Bottom Soft-Edge OpacityMask -->
+          <Grid Grid.Row="2">
+            <ScrollViewer x:Name="UpcomingScrollViewer"
+                          VerticalScrollBarVisibility="Hidden"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,6,0,48">
+              <ScrollViewer.OpacityMask>
+                <LinearGradientBrush StartPoint="50%,0%" EndPoint="50%,100%">
+                  <GradientStop Color="#00FFFFFF" Offset="0.0" />
+                  <GradientStop Color="#FFFFFFFF" Offset="0.04" />
+                  <GradientStop Color="#FFFFFFFF" Offset="0.84" />
+                  <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                </LinearGradientBrush>
+              </ScrollViewer.OpacityMask>
+              <ItemsControl x:Name="UpcomingList" ItemsSource="{Binding UpcomingTracks}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="upcomingRow">
+                      <Grid ColumnDefinitions="42,46,*,Auto"
+                            ColumnSpacing="14"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding AirTimeLabel}"
+                                   FontFamily="Cascadia Mono,Consolas,Segoe UI"
+                                   FontSize="12.5"
+                                   Foreground="#C8FFFFFF"
+                                   VerticalAlignment="Center" />
+
+                        <media:RoundedSurface Grid.Column="1"
+                                              Width="46"
+                                              Height="46"
+                                              CornerRadius="8"
+                                              Background="#1FFFFFFF">
+                          <Panel>
+                            <TextBlock Text="&#xE8D6;"
+                                       FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                                       FontSize="15"
+                                       Foreground="#66FFFFFF"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       IsVisible="{Binding !#UpcomingItemArtwork.HasArtwork}" />
+                            <media:StableCoverImage x:Name="UpcomingItemArtwork"
+                                                    SourcePath="{Binding CoverPath}"
+                                                    Stretch="UniformToFill"
+                                                    CornerRadius="8"
+                                                    DecodeMaxEdge="128" />
+                          </Panel>
+                        </media:RoundedSurface>
+
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                          <TextBlock Text="{Binding Title}"
+                                     FontSize="14"
+                                     FontWeight="SemiBold"
+                                     Foreground="#F5F5F7"
+                                     MaxLines="1"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Artist}"
+                                     FontSize="12"
+                                     Foreground="#A8FFFFFF"
+                                     MaxLines="1"
+                                     TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="3"
+                                   Text="{Binding Duration}"
+                                   FontFamily="Cascadia Mono,Consolas,Segoe UI"
+                                   FontSize="12"
+                                   Foreground="#99FFFFFF"
+                                   VerticalAlignment="Center"
+                                   Margin="8,0,0,0" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <TextBlock x:Name="UpcomingEmptyText"
+                       Text="正在编排今日节目单…"
+                       FontSize="12.5"
+                       Foreground="#80FFFFFF"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding !HasUpcomingTracks}" />
+          </Grid>
+        </Grid>
+
+        <!-- Far-Right Edge Vertical-Center Borderless Rounded-Capsule '>' Collapse Arrow -->
+        <Button x:Name="ScheduleDrawerCloseButton"
+                Classes="drawerEdgeArrow"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Width="38"
+                Height="64"
+                CornerRadius="19"
+                Margin="0,0,10,0"
+                Padding="0"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="ScheduleDrawerCloseButton_Click"
+                AutomationProperties.Name="收起节目单">
+          <TextBlock Classes="drawerArrowGlyph right"
+                     Text="&#xE76C;"
+                     FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                     FontSize="18"
+                     Foreground="#F5F5F7"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center" />
         </Button>
+      </Grid>
+    </Border>
 
-        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-          <Ellipse Width="8" Height="8" Fill="#FFFF4D4D" VerticalAlignment="Center" IsVisible="{Binding ShowLiveDot}" />
-          <TextBlock Text="{Binding BroadcastStateLabel}" FontSize="13" FontWeight="SemiBold"
-                     Foreground="{StaticResource PrismTextSecondaryBrush}" VerticalAlignment="Center" />
-          <fa:ProgressRing Width="16" Height="16" IsActive="{Binding ShowConnectingIndicator}" IsVisible="{Binding ShowConnectingIndicator}" />
-        </StackPanel>
+    <!-- Exact FullPlay Translucent Volume Popover (AnimatedReveal) -->
+    <Canvas x:Name="RadioVolumeOverlay" Background="{x:Null}" ZIndex="45">
+      <media:AnimatedReveal x:Name="RadioVolumeReveal"
+                            ClosedOffsetY="8"
+                            EnterDuration="0:0:0.18"
+                            ExitDuration="0:0:0.15">
+        <Border x:Name="RadioVolumePopover"
+                CornerRadius="12"
+                Padding="12,8"
+                Background="#CC1E1E26"
+                BorderBrush="#22FFFFFF"
+                BorderThickness="1"
+                PointerWheelChanged="Volume_PointerWheelChanged">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Text="{Binding VolumeGlyph}"
+                       FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                       FontSize="15"
+                       Foreground="{StaticResource PrismTextPrimaryBrush}"
+                       VerticalAlignment="Center" />
+            <Slider x:Name="RadioVolumeSlider"
+                    Classes="filledProgress volume"
+                    Width="112"
+                    Minimum="0"
+                    Maximum="1"
+                    SmallChange="0.01"
+                    AutomationProperties.Name="{Binding Source={x:Static infra:UiText.Instance}, Path=Text.Volume}"
+                    Value="{Binding Volume, Mode=OneWay}"
+                    ValueChanged="VolumeSlider_ValueChanged" />
+          </StackPanel>
+        </Border>
+      </media:AnimatedReveal>
+    </Canvas>
 
-        <StackPanel Spacing="8" HorizontalAlignment="Center" MaxWidth="920">
-          <TextBlock Text="{Binding DisplayTitle}" FontSize="40" FontWeight="SemiBold"
-                     TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" />
-          <TextBlock Text="{Binding DisplayArtist}" FontSize="22" Foreground="{StaticResource PrismTextSecondaryBrush}"
-                     TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-          <TextBlock Text="{Binding DisplayAlbum}" FontSize="16" Foreground="{StaticResource PrismTextSecondaryBrush}"
-                     TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-          <TextBlock Text="{Binding SessionError}" FontSize="13" Foreground="{StaticResource PrismDangerBrush}"
-                     TextAlignment="Center" TextWrapping="Wrap" MaxLines="2"
-                     IsVisible="{Binding HasSessionError}" Margin="0,6,0,0" />
-        </StackPanel>
-      </StackPanel>
-    </Grid>
+    <!-- Topmost Matte HITS Entrance Curtain -->
+    <controls:HitsIntro x:Name="HitsIntroOverlay"
+                        IsVisible="False"
+                        IsHitTestVisible="False"
+                        ZIndex="100" />
   </Grid>
 </UserControl>

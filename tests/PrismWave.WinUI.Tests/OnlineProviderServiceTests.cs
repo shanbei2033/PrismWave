@@ -107,6 +107,86 @@ public sealed class OnlineProviderServiceTests
         var score = Assert.IsType<int>(method.Invoke(null, new object[] { requested, candidate }));
         Assert.True(score >= 44, $"Equivalent remaster candidate was rejected with score {score}.");
     }
+
+    [Fact]
+    public async Task SearchProviderAsync_NeteaseExtractsCrossLanguageAliasesAndNormalizesCurlyQuotes()
+    {
+        Uri? capturedUri = null;
+        var handler = new InlineStubHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.Host == "music.163.com" && uri.AbsolutePath == "/api/cloudsearch/pc")
+            {
+                capturedUri = uri;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {
+                          "result": {
+                            "songs": [
+                              {
+                                "id": 9001,
+                                "name": "끝내주는 인생",
+                                "tns": ["I'm gonna TOESA"],
+                                "alia": ["What a Life OST"],
+                                "dt": 172000,
+                                "ar": [
+                                  {
+                                    "name": "田小娟",
+                                    "tns": ["전소연(SOYEON)"],
+                                    "alias": ["SOYEON"]
+                                  }
+                                ],
+                                "al": {
+                                  "name": "끝내주는 인생",
+                                  "tns": ["What a Wonderful Life"],
+                                  "alias": ["Wonderful Life EP"],
+                                  "picUrl": "http://p1.music.126.net/K7G6aTPZtp6dJ0aAeISX1g==/109951174017472748.jpg"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                        """, Encoding.UTF8, "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var service = new OnlineProviderService(new HttpClient(handler));
+        var results = await service.SearchProviderAsync(
+            "I\u2019m gonna TOESA \u201CSOYEON\u201D",
+            "netease");
+
+        Assert.NotNull(capturedUri);
+        var decodedQuery = Uri.UnescapeDataString(capturedUri!.Query.Replace('+', ' '));
+        Assert.Contains("s=I'm gonna TOESA \"SOYEON\"", decodedQuery, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2019", decodedQuery, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u201C", decodedQuery, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u201D", decodedQuery, StringComparison.Ordinal);
+
+        var track = Assert.Single(results);
+        Assert.Equal("끝내주는 인생", track.Title);
+        Assert.Equal("田小娟", track.Artist);
+        Assert.Equal("끝내주는 인생", track.Album);
+        Assert.NotNull(track.TitleAliases);
+        Assert.Contains("I'm gonna TOESA", track.TitleAliases!);
+        Assert.Contains("What a Life OST", track.TitleAliases!);
+        Assert.NotNull(track.ArtistAliases);
+        Assert.Contains("전소연(SOYEON)", track.ArtistAliases!);
+        Assert.Contains("SOYEON", track.ArtistAliases!);
+        Assert.NotNull(track.AlbumAliases);
+        Assert.Contains("What a Wonderful Life", track.AlbumAliases!);
+        Assert.Contains("Wonderful Life EP", track.AlbumAliases!);
+    }
+
+    private sealed class InlineStubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
     [Fact]
     public async Task SearchAsync_MergesSevenMusicProvidersWithoutVideoSources()
     {

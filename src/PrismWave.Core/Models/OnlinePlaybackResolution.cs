@@ -43,6 +43,11 @@ public static class OnlinePlaybackCandidateKey
             return Create(track.Provider, track.OnlineProviderTrackId, track.PlaybackSource);
         }
 
+        if (NavidromeTrackIdentity.TryParseTrackPath(track.Path, out var navServerId, out var navSongId))
+        {
+            return NavidromeTrackIdentity.CreateTrackId(navServerId, navSongId);
+        }
+
         if (Uri.TryCreate(track.Path, UriKind.Absolute, out var descriptor)
             && (descriptor.Scheme.Equals("online", StringComparison.OrdinalIgnoreCase)
                 || descriptor.Scheme.Equals("hits", StringComparison.OrdinalIgnoreCase)))
@@ -162,9 +167,10 @@ public static class OnlinePlaybackTrack
     public static TrackModel ForStorage(TrackModel track)
     {
         var sensitive = track.PlaybackHeaders?.Keys.Any(PlaybackHeaderLogSanitizer.IsSensitive) == true;
+        var isNavidrome = NavidromeTrackIdentity.IsNavidromeTrack(track);
         var resolved = track.IsRemote && !string.IsNullOrWhiteSpace(track.OnlineCandidateKey)
             && track.Path?.StartsWith("online://", StringComparison.OrdinalIgnoreCase) == true;
-        if (!sensitive && !resolved) return track;
+        if (!sensitive && !resolved && !isNavidrome) return track;
 
         return track with
         {

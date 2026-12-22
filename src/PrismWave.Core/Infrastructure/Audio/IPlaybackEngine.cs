@@ -41,4 +41,5 @@ public interface IPlaybackEngine : IDisposable
     void Stop();
     void Seek(double seconds);
     void SetVolume(double volume);
+    AudioStreamQualityInfo? ReadAudioQuality() => null;
 }

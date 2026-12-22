@@ -12,6 +12,7 @@ public sealed partial class LibraryFolderManagerViewModel : ObservableObject
     private readonly ILibraryService _libraryService;
     private readonly IMusicFolderPicker _folderPicker;
     private readonly ISettingsService? _settingsService;
+    private readonly INavidromeService? _navidromeService;
     private bool _isScanning;
     private LibraryScanProgress _scanProgress = LibraryScanProgress.Idle;
     private string? _error;
@@ -20,19 +21,30 @@ public sealed partial class LibraryFolderManagerViewModel : ObservableObject
     public LibraryFolderManagerViewModel(
         ILibraryService libraryService,
         IMusicFolderPicker folderPicker,
-        ISettingsService? settingsService = null)
+        ISettingsService? settingsService = null,
+        INavidromeService? navidromeService = null)
     {
         _libraryService = libraryService;
         _folderPicker = folderPicker;
         _settingsService = settingsService;
+        _navidromeService = navidromeService;
         _libraryService.LibraryChanged += LibraryService_LibraryChanged;
         if (_settingsService is not null)
         {
             _settingsService.SettingsChanged += SettingsService_SettingsChanged;
         }
+        if (_navidromeService is not null)
+        {
+            _navidromeService.ServersChanged += NavidromeService_ServersChanged;
+        }
 
         Refresh();
     }
+
+    internal ILibraryService LibraryService => _libraryService;
+    internal INavidromeService? NavidromeService => _navidromeService;
+    internal string Language => _settingsService?.Current.Language ?? "zh-CN";
+    public int ServerCount => _navidromeService?.Servers.Count(server => server.Enabled) ?? 0;
 
     public ObservableCollection<LibraryFolderStatus> Folders { get; } = new();
     public ObservableCollection<LibraryFolderEntryViewModel> FolderEntries { get; } = new();
@@ -78,7 +90,7 @@ public sealed partial class LibraryFolderManagerViewModel : ObservableObject
             $"{ScanProgress.ProcessedFiles} 首歌曲已就绪",
             $"{ScanProgress.ProcessedFiles} 首歌曲已就緒"),
         LibraryScanPhase.Failed => Localize("Scan failed", "扫描失败", "掃描失敗"),
-        _ => Folders.Count == 0
+        _ => Folders.Count == 0 && ServerCount == 0
             ? Localize("No music folders added", "尚未添加音乐文件夹", "尚未新增音樂資料夾")
             : Localize("Ready", "就绪", "就緒")
     };
@@ -124,6 +136,8 @@ public sealed partial class LibraryFolderManagerViewModel : ObservableObject
 
     private void SettingsService_SettingsChanged(object? sender, EventArgs e) => Refresh();
 
+    private void NavidromeService_ServersChanged(object? sender, EventArgs e) => Refresh();
+
     private void Refresh()
     {
         Folders.Clear();
@@ -144,6 +158,7 @@ public sealed partial class LibraryFolderManagerViewModel : ObservableObject
         IsScanning = _libraryService.IsScanning;
         ScanProgress = _libraryService.ScanProgress;
         Error = _interactionError ?? _libraryService.Error;
+        OnPropertyChanged(nameof(ServerCount));
         OnPropertyChanged(nameof(StatusText));
     }
 

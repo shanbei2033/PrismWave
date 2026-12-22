@@ -32,6 +32,11 @@ public sealed class ArtistPhotoService
 
     public string? Find(string name)
     {
+        if (IsNonArtistPlaceholder(name))
+        {
+            return null;
+        }
+
         var folder = Folder(name);
         lock (_gate)
         {
@@ -68,8 +73,9 @@ public sealed class ArtistPhotoService
 
     public async Task<string?> ResolveAsync(string name, Func<string, CancellationToken, Task<byte[]>> download, CancellationToken token)
     {
+        if (IsNonArtistPlaceholder(name)) return null;
         if (Find(name) is { } saved) return saved;
-        if (!Online || string.IsNullOrWhiteSpace(name) || name is "Unknown Artist" or "未知艺术家" or "群星" or "Various Artists") return null;
+        if (!Online) return null;
         await _requests.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -97,12 +103,16 @@ public sealed class ArtistPhotoService
 
     public async Task<ArtistPhoto[]> SearchAsync(string query, CancellationToken token)
     {
-        if (!Online || string.IsNullOrWhiteSpace(query)) return [];
+        if (!Online || IsNonArtistPlaceholder(query)) return [];
         var results = await Task.WhenAll(QueryAsync(query, "网易云音乐", token), QueryAsync(query, "Deezer", token)).ConfigureAwait(false);
         var candidates = results.SelectMany(p => p).DistinctBy(p => p.Url).ToArray();
         var exact = candidates.Where(p => ArtistCredits.Normalize(p.Name).Equals(ArtistCredits.Normalize(query), StringComparison.OrdinalIgnoreCase)).ToArray();
         return exact.Length > 0 ? exact : candidates.Take(12).ToArray();
     }
+
+    private static bool IsNonArtistPlaceholder(string? name) =>
+        ItunesCatalogService.IsPlaceholderMetadata(name)
+        || string.Equals(name?.Trim(), "Various Artists", StringComparison.OrdinalIgnoreCase);
 
     private async Task<List<ArtistPhoto>> QueryAsync(string query, string source, CancellationToken token)
     {

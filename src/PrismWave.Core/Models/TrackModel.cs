@@ -22,7 +22,8 @@ public sealed record TrackModel(
     string? OnlineCandidateKey = null,
     string? OnlineProviderTrackId = null,
     string? Genre = null,
-    string? AlbumArtist = null)
+    string? AlbumArtist = null,
+    int BitsPerSample = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? BackupSourceName { get; internal init; }

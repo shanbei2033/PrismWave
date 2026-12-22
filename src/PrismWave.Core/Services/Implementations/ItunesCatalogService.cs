@@ -135,6 +135,43 @@ public sealed partial class ItunesCatalogService(
             new(http200, transportError, retryAfter, new Dictionary<string, double>(StringComparer.Ordinal), 0.0, null, null, null, null, 0.0, null);
     }
 
+    private static readonly HashSet<string> PlaceholderMetadataValues = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "unknown artist",
+        "unknown album",
+        "未知艺术家",
+        "未知藝術家",
+        "未知专辑",
+        "未知專輯",
+        "群星"
+    };
+
+    internal static bool IsPlaceholderMetadata(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']')
+        {
+            trimmed = trimmed[1..^1].Trim();
+        }
+
+        return trimmed.Length == 0 || PlaceholderMetadataValues.Contains(trimmed);
+    }
+
+    internal static string CleanMetadata(string? value)
+    {
+        if (IsPlaceholderMetadata(value))
+        {
+            return string.Empty;
+        }
+
+        return value!.Trim();
+    }
+
     public void ClearCache()
     {
         lock (_cacheSync)
@@ -190,8 +227,8 @@ public sealed partial class ItunesCatalogService(
             return null;
         }
 
-        var trimmedArtist = artist?.Trim() ?? string.Empty;
-        var trimmedAlbum = album?.Trim() ?? string.Empty;
+        var trimmedArtist = CleanMetadata(artist);
+        var trimmedAlbum = CleanMetadata(album);
         var normArtist = LyricsTextMatcher.NormalizeFull(trimmedArtist);
         var duration = durationSeconds is > 0 && double.IsFinite(durationSeconds.Value) ? durationSeconds.Value : 0.0;
         var durBucket = duration > 0 ? (int)(duration / 2.0) : 0;
@@ -230,7 +267,7 @@ public sealed partial class ItunesCatalogService(
             return null;
         }
 
-        var cleanArtist = artist?.Trim() ?? string.Empty;
+        var cleanArtist = CleanMetadata(artist);
         if (cleanArtist.Length == 0)
         {
             return null;
@@ -454,7 +491,9 @@ public sealed partial class ItunesCatalogService(
             var needsLocalization = orderedIds.Length > 0
                 && localizedTitle is null
                 && (!ChineseScriptNormalizer.ContainsCjk(bestOutcome?.BestTitle)
-                    || (!string.IsNullOrWhiteSpace(artist) && !ChineseScriptNormalizer.ContainsCjk(bestOutcome?.BestArtist)));
+                    || ((isCjk || !string.IsNullOrWhiteSpace(artist))
+                        && !string.IsNullOrWhiteSpace(bestOutcome?.BestArtist)
+                        && !ChineseScriptNormalizer.ContainsCjk(bestOutcome?.BestArtist)));
 
             if (needsLocalization)
             {

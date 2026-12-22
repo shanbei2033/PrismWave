@@ -42,6 +42,7 @@ public sealed class MpvPlaybackEngineHost : IDisposable
 
     // Inspecting or stopping an idle player must not initialize native decoders.
     public IPlaybackEngine? EngineIfCreated => _engine;
+    public AudioStreamQualityInfo? ReadAudioQuality() => _disposed ? null : EngineIfCreated?.ReadAudioQuality();
     public long Generation { get; private set; }
     public AudioOutputRoute ActiveRoute => _failover.ActiveRoute;
     public string ActiveRouteLabel => AudioOutputPolicy.GetRouteDisplayName(ActiveRoute);

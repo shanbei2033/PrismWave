@@ -86,6 +86,7 @@ public sealed partial class PlaybackService
         _hitsTrack = null;
         _hitsIsLoading = false;
         _hitsIsPlaying = false;
+        CurrentAudioQuality = null;
         _mpvHost.EngineIfCreated?.Stop();
 
         _hitsTrack = track;
@@ -141,6 +142,14 @@ public sealed partial class PlaybackService
         _mpvHost.EngineIfCreated?.Play();
         _hitsIsPlaying = (_mpvHost.EngineIfCreated?.IsPlaying ?? false);
         _hitsError = _mpvHost.EngineIfCreated?.Error;
+        if (!string.IsNullOrWhiteSpace(_hitsError))
+        {
+            CurrentAudioQuality = null;
+        }
+        else if (!_hitsIsLoading && _hitsIsPlaying)
+        {
+            RefreshAudioQuality();
+        }
         NotifyHits(revision);
     }
 
@@ -182,6 +191,7 @@ public sealed partial class PlaybackService
         _hitsPositionSeconds = 0;
         _hitsDurationSeconds = clearTrack ? 0 : _hitsDurationSeconds;
         _hitsError = null;
+        CurrentAudioQuality = null;
         _mpvHost.EngineIfCreated?.Stop();
         NotifyHits(revision);
     }
@@ -239,6 +249,7 @@ public sealed partial class PlaybackService
         PositionSeconds = Math.Max(0, snapshot.PositionSeconds);
         DurationSeconds = Math.Max(0, snapshot.DurationSeconds);
         Error = null;
+        CurrentAudioQuality = null;
 
         if (CurrentTrack is null)
         {
@@ -293,6 +304,7 @@ public sealed partial class PlaybackService
             _hitsDurationSeconds = (_mpvHost.EngineIfCreated?.DurationSeconds ?? 0);
         }
 
+        RefreshAudioQuality();
         NotifyHits(revision);
         return true;
     }
@@ -340,6 +352,7 @@ public sealed partial class PlaybackService
         _hitsPositionSeconds = _hitsDurationSeconds > 0
             ? _hitsDurationSeconds
             : Math.Max(0, (_mpvHost.EngineIfCreated?.PositionSeconds ?? 0));
+        CurrentAudioQuality = null;
         NotifyHits(revision);
         return true;
     }
@@ -367,6 +380,11 @@ public sealed partial class PlaybackService
             _hitsIsLoading = false;
             _hitsIsPlaying = false;
             _hitsError = _mpvHost.EngineIfCreated?.Error;
+            CurrentAudioQuality = null;
+        }
+        else if (!_hitsIsLoading && _hitsIsPlaying && string.IsNullOrWhiteSpace(_hitsError))
+        {
+            RefreshAudioQuality();
         }
 
         NotifyHits(revision);
@@ -383,6 +401,7 @@ public sealed partial class PlaybackService
         _hitsIsLoading = false;
         _hitsIsPlaying = false;
         _hitsError = message;
+        CurrentAudioQuality = null;
         NotifyHits(revision);
     }
 
@@ -394,6 +413,7 @@ public sealed partial class PlaybackService
         _hitsPositionSeconds = 0;
         _hitsDurationSeconds = 0;
         _hitsError = null;
+        CurrentAudioQuality = null;
     }
 
     private void NotifyHits(long revision)

@@ -65,6 +65,16 @@ public sealed class PlaybackPolishTests
         try
         {
             Render(window);
+            if (fullPlay)
+            {
+                using var noMotion = new SettingsMotionTests.IsolatedMotionPreference();
+                MotionPreferences.AnimationsEnabled = false;
+                var volumeBtn = player.FindControl<Button>("FullPlayVolumeButton")!;
+                Click(window, Position(volumeBtn, window, .5));
+                Render(window);
+                Dispatcher.UIThread.RunJobs();
+                Render(window);
+            }
             var slider = player.FindControl<Slider>("VolumeSlider")!;
             Assert.Contains("filledProgress", slider.Classes);
             var fill = slider.GetVisualDescendants().OfType<Border>().Single(v => v.Name == "ProgressFill");

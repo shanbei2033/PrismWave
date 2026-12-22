@@ -274,7 +274,7 @@ public sealed class PhaseEWinUiSettingsTests
             Assert.Contains("itunesCatalog: itunesCatalogService", di, StringComparison.Ordinal);
             Assert.Contains("AllowAutoRedirect = false", di, StringComparison.Ordinal);
             Assert.Contains("new CommunityTtmlLyricsClient(", di, StringComparison.Ordinal);
-            Assert.Contains("new LyricsService(settingsService, itunesCatalogService, communityTtmlLyricsClient)", di, StringComparison.Ordinal);
+            Assert.Contains("new LyricsService(settingsService, itunesCatalogService, communityTtmlLyricsClient", di, StringComparison.Ordinal);
             Assert.Contains("accountService: onlineAccountService", di, StringComparison.Ordinal);
             Assert.Contains("onlineAudioCache", di, StringComparison.Ordinal);
             Assert.Contains("new HitsStatusViewModel(", di, StringComparison.Ordinal);

@@ -48,6 +48,7 @@ public sealed partial class FullPlayPage : UserControl
     private bool _isCoverSearchDialogOpen;
     private global::FluentAvalonia.UI.Controls.ContentDialog? _lyricsSearchDialog;
     private bool _isFullPlayQueueOpen;
+    private bool _isVolumePopoverOpen;
     private Flyout? LyricsOffsetFlyout => LyricsOffsetToolButton.Flyout as Flyout;
     private readonly PlaybackViewModel _viewModel;
     private PlaybackViewModel ViewModel => _viewModel;
@@ -83,12 +84,28 @@ public sealed partial class FullPlayPage : UserControl
         };
         Loaded += FullPlayPage_Loaded;
         Unloaded += FullPlayPage_Unloaded;
+        SizeChanged += (_, _) =>
+        {
+            if (_isVolumePopoverOpen) UpdateVolumePopoverPosition();
+        };
+        FullPlayVolumePopover.SizeChanged += (_, _) =>
+        {
+            if (_isVolumePopoverOpen) UpdateVolumePopoverPosition();
+        };
         AddHandler(KeyDownEvent, FullPlay_KeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (LyricsToolActions.IsExpanded && e.Source is Visual target &&
+            if (e.Source is not Visual target) return;
+            if (LyricsToolActions.IsExpanded &&
                 target != LyricsTools && !LyricsTools.IsVisualAncestorOf(target))
                 CloseLyricsTools();
+            if (_isVolumePopoverOpen &&
+                target != FullPlayVolumePopover && !FullPlayVolumePopover.IsVisualAncestorOf(target) &&
+                target != FullPlayVolumeButton && !FullPlayVolumeButton.IsVisualAncestorOf(target))
+                SetVolumePopoverOpen(false);
+            if (AudioQualityBadge.IsExpanded &&
+                target != AudioQualityBadge && !AudioQualityBadge.IsVisualAncestorOf(target))
+                AudioQualityBadge.IsExpanded = false;
         }, RoutingStrategies.Tunnel);
     }
 
@@ -221,6 +238,8 @@ public sealed partial class FullPlayPage : UserControl
     {
         _lyricsSearchDialog?.Hide();
         CloseLyricsTools();
+        SetVolumePopoverOpen(false);
+        AudioQualityBadge.IsExpanded = false;
         SetFullPlayQueueOpen(false);
         _deferredLyricsTimer?.Stop();
         _deferredLyricsTimer = null;
@@ -406,6 +425,54 @@ public sealed partial class FullPlayPage : UserControl
         App.Services.Shell.GoBackCommand.Execute(null);
     }
 
+    private void FullPlayVolumeButton_Click(object? sender, RoutedEventArgs e)
+    {
+        SetVolumePopoverOpen(!_isVolumePopoverOpen);
+    }
+
+    private void FullPlayVolume_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (Math.Abs(e.Delta.Y) < 0.001) return;
+        var next = Math.Clamp(ViewModel.Volume + Math.Sign(e.Delta.Y) * 0.05, 0, 1);
+        ViewModel.SetVolume(next);
+        e.Handled = true;
+    }
+
+    private void SetVolumePopoverOpen(bool isOpen)
+    {
+        if (_isVolumePopoverOpen == isOpen) return;
+        _isVolumePopoverOpen = isOpen;
+        FullPlayVolumeReveal.IsExpanded = isOpen;
+        if (isOpen)
+        {
+            UpdateVolumePopoverPosition();
+            Dispatcher.UIThread.Post(UpdateVolumePopoverPosition, DispatcherPriority.Render);
+        }
+    }
+
+    private void UpdateVolumePopoverPosition()
+    {
+        if (FullPlayVolumeButton.TranslatePoint(default, this) is not { } origin || Bounds.Width <= 0 || Bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var popoverWidth = FullPlayVolumePopover.Bounds.Width;
+        var popoverHeight = FullPlayVolumePopover.Bounds.Height;
+        if (popoverWidth <= 0 || popoverHeight <= 0)
+        {
+            FullPlayVolumePopover.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            popoverWidth = FullPlayVolumePopover.DesiredSize.Width;
+            popoverHeight = FullPlayVolumePopover.DesiredSize.Height;
+        }
+
+        var buttonCenterX = origin.X + FullPlayVolumeButton.Bounds.Width / 2;
+        var left = Math.Clamp(buttonCenterX - popoverWidth / 2, 16, Math.Max(16, Bounds.Width - popoverWidth - 16));
+        var top = Math.Max(16, origin.Y - popoverHeight - 10);
+        Canvas.SetLeft(FullPlayVolumeReveal, left);
+        Canvas.SetTop(FullPlayVolumeReveal, top);
+    }
+
     private void VolumeSlider_ValueChanged(object? sender, RoutedEventArgs e)
     {
         if (sender is Slider slider)
@@ -442,6 +509,15 @@ public sealed partial class FullPlayPage : UserControl
     {
         if (e.Key != Key.Escape) return;
         if (_isFullPlayQueueOpen) SetFullPlayQueueOpen(false);
+        else if (_isVolumePopoverOpen)
+        {
+            SetVolumePopoverOpen(false);
+            FullPlayVolumeButton.Focus(NavigationMethod.Tab);
+        }
+        else if (AudioQualityBadge.IsExpanded)
+        {
+            AudioQualityBadge.IsExpanded = false;
+        }
         else if (LyricsToolActions.IsExpanded && LyricsOffsetFlyout?.IsOpen != true)
         {
             CloseLyricsTools();
@@ -455,6 +531,7 @@ public sealed partial class FullPlayPage : UserControl
     {
         if (_isFullPlayQueueOpen == isOpen) return;
         _isFullPlayQueueOpen = isOpen;
+        if (isOpen) SetVolumePopoverOpen(false);
         if (!isOpen) FullPlayQueuePane.CancelPendingInteraction();
         FullPlayQueueOverlay.IsExpanded = isOpen;
         FullPlayQueueReveal.IsExpanded = isOpen;

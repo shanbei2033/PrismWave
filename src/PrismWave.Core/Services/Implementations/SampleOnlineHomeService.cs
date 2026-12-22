@@ -12,11 +12,16 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
         Timeout = TimeSpan.FromSeconds(7)
     };
 
-    private static readonly Uri[] RemoteHomeUris =
+    private static readonly Uri[] CdnHomeUris =
     {
-        new("https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/home/latest_home.json"),
-        new("https://cdn.jsdelivr.net/gh/shanbei2033/prismwave-hits@main/home/latest_home.json")
+        new("https://cdn.jsdelivr.net/gh/shanbei2033/prismwave-hits@main/home/latest_home.json"),
+        new("https://fastly.jsdelivr.net/gh/shanbei2033/prismwave-hits@main/home/latest_home.json")
     };
+
+    private static readonly Uri OriginHomeUri =
+        new("https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/home/latest_home.json");
+
+    private static readonly TimeSpan OriginStaggerDelay = TimeSpan.FromMilliseconds(300);
 
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly IUiDispatcher _uiDispatcher;
@@ -108,34 +113,93 @@ public sealed partial class OnlineHomeService : IOnlineHomeService, IDailyAlbumS
         }
     }
 
-    // Both transports have the same overall deadline. A stale CDN response must
-    // leave the origin a chance to deliver today's edition, even on a forced refresh.
+    // Race both jsDelivr CDNs at 0ms and stagger the GitHub raw origin by 300ms.
+    // A fresher today edition from either CDN wins immediately and cancels the origin before it starts;
+    // a stale CDN or same-day forced refresh preserves the origin check for newer revisions.
     private async Task<Response?> FetchHomeAsync(DateOnly today, CancellationToken cancellationToken)
     {
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         race.CancelAfter(TimeSpan.FromSeconds(7));
-        var pending = RemoteHomeUris.Select(uri => ReadRemoteAsync(uri, today, race.Token)).ToList();
+        using var originStagger = CancellationTokenSource.CreateLinkedTokenSource(race.Token);
+
+        var originTask = ReadOriginAfterDelayAsync(today, originStagger.Token, race.Token);
+        var pending = new List<Task<Response?>>(CdnHomeUris.Length + 1);
+        foreach (var uri in CdnHomeUris)
+        {
+            pending.Add(ReadRemoteAsync(uri, today, race.Token));
+        }
+
+        pending.Add(originTask);
+
         Response? best = null;
+        var sameDayGraceArmed = false;
+        var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             while (pending.Count > 0)
             {
                 var completed = await Task.WhenAny(pending).WaitAsync(race.Token).ConfigureAwait(false);
                 pending.Remove(completed);
-                if (await completed.ConfigureAwait(false) is not { } response) continue;
-                var data = response.Snapshot;
-                if (best is null || (data.Edition, data.Generated).CompareTo((best.Snapshot.Edition, best.Snapshot.Generated)) > 0)
-                    best = response;
-                if (data.Edition == today && (_edition != today || data.Generated > GeneratedAt)) break;
-                // A CDN hit matching the displayed edition gives the origin a short
-                // opportunity to return a same-day revision on manual refresh.
-                if (data.Edition == today && data.Generated == GeneratedAt && pending.Count != 0)
-                    race.CancelAfter(TimeSpan.FromMilliseconds(500));
+                if (await completed.ConfigureAwait(false) is { } response)
+                {
+                    var data = response.Snapshot;
+                    if (best is null || (data.Edition, data.Generated).CompareTo((best.Snapshot.Edition, best.Snapshot.Generated)) > 0)
+                        best = response;
+                    if (data.Edition == today && (_edition != today || data.Generated > GeneratedAt)) break;
+                    // A CDN hit matching the displayed edition gives the origin a short
+                    // opportunity to return a same-day revision on manual refresh.
+                    if (data.Edition == today && data.Generated == GeneratedAt && pending.Count != 0 && !sameDayGraceArmed)
+                    {
+                        sameDayGraceArmed = true;
+                        var remainingStagger = pending.Contains(originTask) && pending.Count > 1
+                            ? OriginStaggerDelay - System.Diagnostics.Stopwatch.GetElapsedTime(startedAt)
+                            : TimeSpan.Zero;
+                        if (remainingStagger < TimeSpan.Zero) remainingStagger = TimeSpan.Zero;
+                        race.CancelAfter(remainingStagger + TimeSpan.FromMilliseconds(500));
+                    }
+                }
+
+                // If both CDNs finished without delivering a fresher today edition, wake the origin immediately.
+                if (pending.Count == 1 && ReferenceEquals(pending[0], originTask) && !originStagger.IsCancellationRequested)
+                {
+                    var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt);
+                    originStagger.Cancel();
+                    if (sameDayGraceArmed && elapsed < OriginStaggerDelay)
+                    {
+                        race.CancelAfter(TimeSpan.FromMilliseconds(500));
+                    }
+                }
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
         finally { race.Cancel(); }
         return best;
+    }
+
+    private async Task<Response?> ReadOriginAfterDelayAsync(
+        DateOnly today,
+        CancellationToken staggerToken,
+        CancellationToken raceToken)
+    {
+        try
+        {
+            await Task.Delay(OriginStaggerDelay, staggerToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!raceToken.IsCancellationRequested)
+        {
+            // Both CDNs completed early without a fresher today edition; proceed straight to origin.
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (raceToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        return await ReadRemoteAsync(OriginHomeUri, today, raceToken).ConfigureAwait(false);
     }
 
     private const int MaxHomeBytes = 4 * 1024 * 1024;

@@ -1,5 +1,6 @@
-using System.Globalization;
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using PrismWave_WinUI.Infrastructure;
@@ -14,40 +15,213 @@ public sealed class HitsService : IHitsService
         "https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/latest.json");
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ReuseInterval = TimeSpan.FromMinutes(15);
-    private readonly HttpClient _httpClient;
-    private readonly Uri _latestManifestUri;
-    private readonly string _cacheDirectory;
+
+    private static readonly (Uri Uri, TimeSpan Stagger)[] DefaultCloudCatalogMirrors =
+    [
+        (new Uri("https://cdn.jsdelivr.net/gh/shanbei2033/prismwave-hits@main/radio/radio-catalog-v1.json"), TimeSpan.Zero),
+        (new Uri("https://fastly.jsdelivr.net/gh/shanbei2033/prismwave-hits@main/radio/radio-catalog-v1.json"), TimeSpan.Zero),
+        (new Uri("https://raw.githubusercontent.com/shanbei2033/prismwave-hits/main/radio/radio-catalog-v1.json"), TimeSpan.FromMilliseconds(250))
+    ];
+
+    private static readonly HashSet<string> DefaultAllowedCloudHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cdn.jsdelivr.net",
+        "fastly.jsdelivr.net",
+        "raw.githubusercontent.com"
+    };
+
+    private static readonly TimeSpan CloudCatalogTtl = TimeSpan.FromHours(6);
+    private static readonly TimeSpan CloudCatalogTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ClockSkewTolerance = TimeSpan.FromMinutes(5);
+    private const int MaxCloudCatalogBytes = 2 * 1024 * 1024;
+    private const int MinCloudChannelCount = 4;
+    private const int MinCloudTrackCount = 50;
+
+    internal static string DefaultCloudCatalogCachePath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PrismWave",
+        "radio",
+        "radio-catalog-v1.json");
+
+    private static readonly HttpClient DefaultCloudHttpClient = CreateDefaultCloudHttpClient();
+
+    private readonly SemaphoreSlim _cloudSyncGate = new(1, 1);
+    private readonly ISettingsService? _settingsService;
+    private readonly bool _useLegacyRemoteManifest;
+    private readonly bool _autoCloudSyncOnRefresh;
+    private readonly bool _hasCustomUtcNow;
+    private readonly string _cloudCachePath;
+    private readonly HttpClient _cloudHttpClient;
+    private readonly (Uri Uri, TimeSpan Stagger)[] _cloudCatalogMirrors;
+    private readonly HashSet<string> _allowedCloudHosts;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly HttpClient? _httpClient;
+    private readonly Uri? _latestManifestUri;
+    private readonly string? _cacheDirectory;
+    private PrismRadioCatalogEngine _catalogEngine;
+    private HitsStateSnapshot _current = HitsStateSnapshot.Idle;
+    private string _currentChannelId;
+    private long _lastCloudSyncUtcTicks;
     private HitsScheduleData? _schedule;
     private DateTime _lastFetched;
 
     public HitsService()
-        : this(
-            new HttpClient(),
-            DefaultLatestManifestUri,
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PrismWave",
-                "hits_manifest_cache"))
+        : this(settingsService: null, catalogEngine: null)
     {
+    }
+
+    public HitsService(
+        ISettingsService? settingsService = null,
+        PrismRadioCatalogEngine? catalogEngine = null)
+        : this(
+            settingsService: settingsService,
+            catalogEngine: catalogEngine,
+            cloudCachePath: DefaultCloudCatalogCachePath,
+            cloudHttpClient: null,
+            cloudCatalogUrls: null,
+            utcNow: null,
+            enableAutoCloudSyncOnRefresh: catalogEngine is null)
+    {
+    }
+
+    internal HitsService(
+        ISettingsService? settingsService,
+        PrismRadioCatalogEngine? catalogEngine,
+        string? cloudCachePath,
+        HttpClient? cloudHttpClient,
+        IReadOnlyList<string>? cloudCatalogUrls = null,
+        Func<DateTimeOffset>? utcNow = null)
+        : this(
+            settingsService: settingsService,
+            catalogEngine: catalogEngine,
+            cloudCachePath: cloudCachePath,
+            cloudHttpClient: cloudHttpClient,
+            cloudCatalogUrls: cloudCatalogUrls,
+            utcNow: utcNow,
+            enableAutoCloudSyncOnRefresh: true)
+    {
+    }
+
+    private HitsService(
+        ISettingsService? settingsService,
+        PrismRadioCatalogEngine? catalogEngine,
+        string? cloudCachePath,
+        HttpClient? cloudHttpClient,
+        IReadOnlyList<string>? cloudCatalogUrls,
+        Func<DateTimeOffset>? utcNow,
+        bool enableAutoCloudSyncOnRefresh)
+    {
+        _settingsService = settingsService;
+        _useLegacyRemoteManifest = false;
+        _autoCloudSyncOnRefresh = enableAutoCloudSyncOnRefresh;
+        _hasCustomUtcNow = utcNow is not null;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _cloudCachePath = cloudCachePath ?? DefaultCloudCatalogCachePath;
+        _cloudHttpClient = cloudHttpClient ?? DefaultCloudHttpClient;
+
+        if (cloudCatalogUrls is null)
+        {
+            _cloudCatalogMirrors = DefaultCloudCatalogMirrors;
+            _allowedCloudHosts = DefaultAllowedCloudHosts;
+        }
+        else
+        {
+            var mirrors = new List<(Uri Uri, TimeSpan Stagger)>(cloudCatalogUrls.Count);
+            var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < cloudCatalogUrls.Count; i++)
+            {
+                var rawUrl = cloudCatalogUrls[i];
+                if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedUri)
+                    && string.Equals(parsedUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(parsedUri.Host))
+                {
+                    var stagger = i >= 2 ? TimeSpan.FromMilliseconds(250) : TimeSpan.Zero;
+                    mirrors.Add((parsedUri, stagger));
+                    hosts.Add(parsedUri.Host);
+                }
+            }
+
+            _cloudCatalogMirrors = mirrors.ToArray();
+            _allowedCloudHosts = hosts;
+        }
+
+        if (catalogEngine is not null)
+        {
+            _catalogEngine = catalogEngine;
+            _lastCloudSyncUtcTicks = 0L;
+        }
+        else
+        {
+            var (bootEngine, bootSyncUtc) = LoadBootCatalogEngine(_cloudCachePath);
+            _catalogEngine = bootEngine;
+            _lastCloudSyncUtcTicks = bootSyncUtc == DateTimeOffset.MinValue ? 0L : bootSyncUtc.UtcTicks;
+        }
+
+        _currentChannelId = _catalogEngine.ResolveChannel(_settingsService?.Current.RadioChannelId).Id;
     }
 
     public HitsService(HttpClient httpClient, Uri latestManifestUri, string cacheDirectory)
     {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(latestManifestUri);
+        ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
+
         _httpClient = httpClient;
         _latestManifestUri = latestManifestUri;
         _cacheDirectory = cacheDirectory;
+        _useLegacyRemoteManifest = true;
+        _autoCloudSyncOnRefresh = false;
+        _hasCustomUtcNow = false;
+        _utcNow = () => DateTimeOffset.UtcNow;
+        _cloudCachePath = DefaultCloudCatalogCachePath;
+        _cloudHttpClient = DefaultCloudHttpClient;
+        _cloudCatalogMirrors = DefaultCloudCatalogMirrors;
+        _allowedCloudHosts = DefaultAllowedCloudHosts;
+        _catalogEngine = PrismRadioCatalogEngine.Default;
+        _currentChannelId = PrismRadioCatalogEngine.DefaultChannelId;
     }
 
-    public HitsStateSnapshot Current { get; private set; } = HitsStateSnapshot.Idle;
+    public HitsStateSnapshot Current => Volatile.Read(ref _current);
+    public IReadOnlyList<PrismRadioChannelModel> Channels => Volatile.Read(ref _catalogEngine).Channels;
+    public string CurrentChannelId => Volatile.Read(ref _currentChannelId);
+    internal PrismRadioCatalogEngine ActiveCatalogEngine => Volatile.Read(ref _catalogEngine);
+    internal DateTimeOffset LastCloudSyncUtc
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastCloudSyncUtcTicks);
+            return ticks <= 0L ? DateTimeOffset.MinValue : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
+
     public event EventHandler? StateChanged;
 
     public async Task RefreshAsync(
         DateTimeOffset? nowUtc = null,
         CancellationToken cancellationToken = default)
     {
-        var now = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
-        var today = Edition(now);
+        var now = (nowUtc ?? _utcNow()).ToUniversalTime();
         cancellationToken.ThrowIfCancellationRequested();
+        if (!_useLegacyRemoteManifest)
+        {
+            var engine = Volatile.Read(ref _catalogEngine);
+            var channelId = Volatile.Read(ref _currentChannelId);
+            var snapshot = engine.CreateSnapshot(
+                channelId,
+                now,
+                _settingsService?.Current.Language);
+            Publish(snapshot);
+            StartupLog.Write(
+                $"hits.radio.ready: channel={snapshot.ChannelId}, edition={snapshot.EditionDate}, tracks={snapshot.Tracks.Count}, slot={snapshot.CurrentTrack?.Slot}");
+            if (_autoCloudSyncOnRefresh && ShouldAttemptCloudSync(force: false))
+            {
+                _ = Task.Run(() => ObserveBackgroundAsync(RefreshCloudCatalogIfNeededAsync(force: false)));
+            }
+
+            return;
+        }
+
+        var today = Edition(now);
         if (_schedule?.EditionDate == today && IsFresh(_lastFetched))
         {
             ApplyPosition(now, usingCache: true);
@@ -64,7 +238,7 @@ public sealed class HitsService : IHitsService
 
         var cached = await LoadCachedBundleAsync(now, cancellationToken);
         var modified = cached?.Schedule.EditionDate == today
-            ? File.GetLastWriteTimeUtc(Path.Combine(_cacheDirectory, $"{today}.json"))
+            ? File.GetLastWriteTimeUtc(Path.Combine(_cacheDirectory!, $"{today}.json"))
             : DateTime.MinValue;
         HitsBundle? bundle = cached;
         HitsServiceException? remoteError = null;
@@ -120,14 +294,523 @@ public sealed class HitsService : IHitsService
     private static bool IsFresh(DateTime modified) => modified <= DateTime.UtcNow && DateTime.UtcNow - modified < ReuseInterval;
     private static string Edition(DateTimeOffset now) => now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    public async Task<bool> RefreshCloudCatalogIfNeededAsync(
+        bool force = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (_useLegacyRemoteManifest
+            || cancellationToken.IsCancellationRequested
+            || !ShouldAttemptCloudSync(force)
+            || _cloudCatalogMirrors.Length == 0)
+        {
+            return false;
+        }
+
+        var acquired = false;
+        try
+        {
+            acquired = await _cloudSyncGate.WaitAsync(0, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        if (!acquired)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (cancellationToken.IsCancellationRequested || !ShouldAttemptCloudSync(force))
+            {
+                return false;
+            }
+
+            using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            raceCts.CancelAfter(CloudCatalogTimeout);
+
+            var pending = new List<Task<CloudCatalogFetchResult?>>(_cloudCatalogMirrors.Length);
+            for (var i = 0; i < _cloudCatalogMirrors.Length; i++)
+            {
+                var mirror = _cloudCatalogMirrors[i];
+                pending.Add(FetchValidCloudCatalogAsync(mirror.Uri, mirror.Stagger, raceCts.Token));
+            }
+
+            CloudCatalogFetchResult? winner = null;
+            while (pending.Count > 0)
+            {
+                var completed = await Task.WhenAny(pending).ConfigureAwait(false);
+                pending.Remove(completed);
+
+                CloudCatalogFetchResult? result;
+                try
+                {
+                    result = await completed.ConfigureAwait(false);
+                }
+                catch
+                {
+                    result = null;
+                }
+
+                if (result is null)
+                {
+                    continue;
+                }
+
+                winner = result;
+                await raceCts.CancelAsync().ConfigureAwait(false);
+                foreach (var remaining in pending)
+                {
+                    _ = ObserveAsync(remaining);
+                }
+
+                break;
+            }
+
+            if (winner is null || cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            var syncNow = _utcNow().ToUniversalTime();
+            await TryWriteCatalogAtomicallyAsync(
+                _cloudCachePath,
+                winner.CleanUtf8,
+                syncNow,
+                _hasCustomUtcNow,
+                cancellationToken).ConfigureAwait(false);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _catalogEngine, winner.Engine);
+            Interlocked.Exchange(ref _lastCloudSyncUtcTicks, syncNow.UtcTicks);
+
+            var resolvedChannelId = winner.Engine.ResolveChannel(Volatile.Read(ref _currentChannelId)).Id;
+            Volatile.Write(ref _currentChannelId, resolvedChannelId);
+
+            var snapshot = winner.Engine.CreateSnapshot(
+                resolvedChannelId,
+                syncNow,
+                _settingsService?.Current.Language);
+            Publish(snapshot);
+
+            StartupLog.Write(
+                $"hits.radio.cloudSyncReady: host={winner.SourceUri.Host}, tracks={winner.Engine.Catalog.Tracks.Count}, channel={resolvedChannelId}");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"hits.radio.cloudSyncFailed: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            _cloudSyncGate.Release();
+        }
+    }
+
+    public Task<HitsStateSnapshot> SelectChannelAsync(
+        string channelId,
+        CancellationToken cancellationToken = default)
+        => SelectChannelAsync(channelId, nowUtc: null, cancellationToken: cancellationToken);
+
+    public async Task<HitsStateSnapshot> SelectChannelAsync(
+        string channelId,
+        DateTimeOffset? nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var engine = Volatile.Read(ref _catalogEngine);
+        var resolved = engine.ResolveChannel(channelId);
+        Volatile.Write(ref _currentChannelId, resolved.Id);
+
+        var now = (nowUtc ?? _utcNow()).ToUniversalTime();
+        var snapshot = engine.CreateSnapshot(
+            resolved.Id,
+            now,
+            _settingsService?.Current.Language);
+        Publish(snapshot);
+
+        if (_settingsService is not null
+            && !string.Equals(_settingsService.Current.RadioChannelId, resolved.Id, StringComparison.Ordinal))
+        {
+            await _settingsService.SaveAsync(_settingsService.Current with { RadioChannelId = resolved.Id })
+                .ConfigureAwait(false);
+        }
+
+        StartupLog.Write(
+            $"hits.radio.channelSelected: channel={resolved.Id}, edition={snapshot.EditionDate}, slot={snapshot.CurrentTrack?.Slot}");
+        return snapshot;
+    }
+
     public void UpdatePosition(DateTimeOffset nowUtc)
     {
+        if (!_useLegacyRemoteManifest)
+        {
+            if (Current.Status == HitsStatusKind.Idle)
+            {
+                return;
+            }
+
+            var engine = Volatile.Read(ref _catalogEngine);
+            var channelId = Volatile.Read(ref _currentChannelId);
+            var snapshot = engine.CreateSnapshot(
+                channelId,
+                nowUtc,
+                _settingsService?.Current.Language);
+            Publish(snapshot);
+            return;
+        }
+
         if (_schedule is null)
         {
             return;
         }
 
         ApplyPosition(nowUtc.ToUniversalTime(), Current.UsingCache);
+    }
+
+    private static HttpClient CreateDefaultCloudHttpClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        };
+        return new HttpClient(handler, disposeHandler: true);
+    }
+
+    private bool ShouldAttemptCloudSync(bool force)
+    {
+        if (_settingsService is not null && !_settingsService.Current.OnlineModeEnabled)
+        {
+            return false;
+        }
+
+        if (force)
+        {
+            return true;
+        }
+
+        var lastSyncTicks = Interlocked.Read(ref _lastCloudSyncUtcTicks);
+        if (lastSyncTicks <= 0L)
+        {
+            return true;
+        }
+
+        var now = _utcNow().ToUniversalTime();
+        var lastSync = new DateTimeOffset(lastSyncTicks, TimeSpan.Zero);
+        if (lastSync > now + ClockSkewTolerance)
+        {
+            return true;
+        }
+
+        return now - lastSync >= CloudCatalogTtl;
+    }
+
+    private (PrismRadioCatalogEngine Engine, DateTimeOffset LastSyncUtc) LoadBootCatalogEngine(string cachePath)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(cachePath) && File.Exists(cachePath))
+            {
+                var fileInfo = new FileInfo(cachePath);
+                if (fileInfo.Length is > 0 and <= MaxCloudCatalogBytes)
+                {
+                    var bytes = File.ReadAllBytes(cachePath);
+                    if (TryParseAndValidateCatalog(bytes, out var cachedEngine, out _))
+                    {
+                        var lastWriteUtc = new DateTimeOffset(fileInfo.LastWriteTimeUtc, TimeSpan.Zero);
+                        var now = _utcNow().ToUniversalTime();
+                        var effectiveSyncUtc = lastWriteUtc > now + ClockSkewTolerance
+                            ? DateTimeOffset.MinValue
+                            : lastWriteUtc;
+                        StartupLog.Write(
+                            $"hits.radio.bootCacheHit: tracks={cachedEngine!.Catalog.Tracks.Count}, path={cachePath}");
+                        return (cachedEngine, effectiveSyncUtc);
+                    }
+                }
+
+                StartupLog.Write($"hits.radio.bootCacheInvalid: fallback=embedded, path={cachePath}");
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            StartupLog.Write($"hits.radio.bootCacheReadFailed: {exception.Message}");
+        }
+
+        return (PrismRadioCatalogEngine.Default, DateTimeOffset.MinValue);
+    }
+
+    private async Task<CloudCatalogFetchResult?> FetchValidCloudCatalogAsync(
+        Uri uri,
+        TimeSpan stagger,
+        CancellationToken cancellationToken)
+    {
+        if (!IsAllowedCloudUri(uri))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (stagger > TimeSpan.Zero)
+            {
+                await Task.Delay(stagger, cancellationToken).ConfigureAwait(false);
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.UserAgent.ParseAdd("PrismWave/HITS (+https://github.com/shanbei2033/PrismWave)");
+
+            using var response = await _cloudHttpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var finalUri = response.RequestMessage?.RequestUri ?? uri;
+            if (!IsAllowedCloudUri(finalUri))
+            {
+                StartupLog.Write($"hits.radio.cloudRedirectBlocked: from={uri.Host}, to={finalUri}");
+                return null;
+            }
+
+            var rawBytes = await ReadContentBytesWithLimitAsync(
+                response.Content,
+                MaxCloudCatalogBytes,
+                cancellationToken).ConfigureAwait(false);
+            if (rawBytes is null)
+            {
+                return null;
+            }
+
+            if (!TryParseAndValidateCatalog(rawBytes, out var engine, out var cleanUtf8))
+            {
+                return null;
+            }
+
+            return new CloudCatalogFetchResult(uri, cleanUtf8, engine!);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private bool IsAllowedCloudUri(Uri uri)
+        => uri.IsAbsoluteUri
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(uri.Host)
+            && _allowedCloudHosts.Contains(uri.Host);
+
+    private static async Task<byte[]?> ReadContentBytesWithLimitAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is long declaredLength && declaredLength > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var initialCapacity = content.Headers.ContentLength is long length && length > 0 && length <= maxBytes
+            ? (int)length
+            : 65_536;
+        using var buffer = new MemoryStream(initialCapacity);
+        var chunk = new byte[16_384];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return totalRead == 0 ? null : buffer.ToArray();
+    }
+
+    internal static bool TryParseAndValidateCatalog(
+        ReadOnlySpan<byte> rawBytes,
+        out PrismRadioCatalogEngine? engine,
+        out byte[] cleanUtf8)
+    {
+        engine = null;
+        cleanUtf8 = Array.Empty<byte>();
+
+        if (rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF)
+        {
+            rawBytes = rawBytes[3..];
+        }
+
+        if (rawBytes.Length is 0 or > MaxCloudCatalogBytes)
+        {
+            return false;
+        }
+
+        PrismRadioCatalogEngine parsed;
+        try
+        {
+            parsed = PrismRadioCatalogEngine.Parse(rawBytes);
+        }
+        catch (Exception exception) when (exception is JsonException or FormatException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
+
+        var catalog = parsed.Catalog;
+        if (catalog.SchemaVersion != 1
+            || !string.Equals(catalog.ScheduleAlgorithm, PrismRadioCatalogEngine.ScheduleAlgorithmId, StringComparison.Ordinal)
+            || catalog.Channels is null
+            || catalog.Channels.Count < MinCloudChannelCount
+            || catalog.Tracks is null
+            || catalog.Tracks.Count < MinCloudTrackCount)
+        {
+            return false;
+        }
+
+        var seenChannelIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var channel in catalog.Channels)
+        {
+            if (channel is null
+                || string.IsNullOrWhiteSpace(channel.Id)
+                || HasForbiddenIdentifier(channel.Id)
+                || !seenChannelIds.Add(channel.Id))
+            {
+                return false;
+            }
+        }
+
+        var seenTrackIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var track in catalog.Tracks)
+        {
+            if (track is null
+                || string.IsNullOrWhiteSpace(track.Id)
+                || string.IsNullOrWhiteSpace(track.Title)
+                || string.IsNullOrWhiteSpace(track.Artist)
+                || track.DurationMs <= 0
+                || track.Channels is null
+                || track.Channels.Count == 0
+                || track.Dayparts is null
+                || HasForbiddenIdentifier(track.Id)
+                || !seenTrackIds.Add(track.Id))
+            {
+                return false;
+            }
+        }
+
+        engine = parsed;
+        cleanUtf8 = rawBytes.ToArray();
+        return true;
+    }
+
+    private static bool HasForbiddenIdentifier(string identifier)
+        => identifier.Contains("audius", StringComparison.OrdinalIgnoreCase)
+            || identifier.Contains("://", StringComparison.Ordinal)
+            || identifier.Contains("http:", StringComparison.OrdinalIgnoreCase)
+            || identifier.Contains("https:", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<bool> TryWriteCatalogAtomicallyAsync(
+        string cachePath,
+        byte[] utf8Bytes,
+        DateTimeOffset syncUtc,
+        bool stampCustomTimestamp,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(cachePath))
+        {
+            return false;
+        }
+
+        string? temporaryPath = null;
+        try
+        {
+            var directory = Path.GetDirectoryName(cachePath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            temporaryPath = $"{cachePath}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllBytesAsync(temporaryPath, utf8Bytes, cancellationToken).ConfigureAwait(false);
+            File.Move(temporaryPath, cachePath, overwrite: true);
+            temporaryPath = null;
+
+            if (stampCustomTimestamp)
+            {
+                try
+                {
+                    File.SetLastWriteTimeUtc(cachePath, syncUtc.UtcDateTime);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+                {
+                }
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or OperationCanceledException)
+        {
+            StartupLog.Write($"hits.radio.cloudCacheWriteFailed: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                TryDeleteTemporaryFile(temporaryPath);
+            }
+        }
+    }
+
+    private static void TryDeleteTemporaryFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static async Task ObserveBackgroundAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"hits.radio.cloudSyncUnhandled: {exception.Message}");
+        }
     }
 
     private async Task<HitsBundle> LoadRemoteBundleAsync(
@@ -139,7 +822,7 @@ public sealed class HitsService : IHitsService
         // Skip the manifest RTT, but retain discovery when that layout is unavailable.
         if (_latestManifestUri == DefaultLatestManifestUri)
         {
-            var daily = new Uri(_latestManifestUri, $"schedules/{today}.json");
+            var daily = new Uri(_latestManifestUri!, $"schedules/{today}.json");
             var descriptor = JsonSerializer.Serialize(new { active_edition_date = today, schedule_url = daily.AbsoluteUri });
             try
             {
@@ -151,7 +834,7 @@ public sealed class HitsService : IHitsService
             catch (HitsServiceException) { }
         }
 
-        var manifestText = await FetchBestAsync(WithCacheBust(_latestManifestUri), text => { ParseManifest(text); return text; }, cancellationToken);
+        var manifestText = await FetchBestAsync(WithCacheBust(_latestManifestUri!), text => { ParseManifest(text); return text; }, cancellationToken);
         var manifest = ParseManifest(manifestText);
         var candidates = new List<(Uri Uri, string Edition)>();
         if (!string.Equals(today, manifest.ActiveEditionDate, StringComparison.Ordinal))
@@ -189,7 +872,7 @@ public sealed class HitsService : IHitsService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var manifestPath = Path.Combine(_cacheDirectory, "latest.json");
+        var manifestPath = Path.Combine(_cacheDirectory!, "latest.json");
         if (!File.Exists(manifestPath))
         {
             return null;
@@ -202,7 +885,7 @@ public sealed class HitsService : IHitsService
             var today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             foreach (var edition in new[] { today, manifest.ActiveEditionDate }.Distinct(StringComparer.Ordinal))
             {
-                var schedulePath = Path.Combine(_cacheDirectory, $"{edition}.json");
+                var schedulePath = Path.Combine(_cacheDirectory!, $"{edition}.json");
                 if (!File.Exists(schedulePath))
                 {
                     continue;
@@ -224,13 +907,14 @@ public sealed class HitsService : IHitsService
     {
         try
         {
-            Directory.CreateDirectory(_cacheDirectory);
+            var cacheDirectory = _cacheDirectory!;
+            Directory.CreateDirectory(cacheDirectory);
             await WriteAtomicAsync(
-                Path.Combine(_cacheDirectory, "latest.json"),
+                Path.Combine(cacheDirectory, "latest.json"),
                 bundle.ManifestText,
                 cancellationToken);
             await WriteAtomicAsync(
-                Path.Combine(_cacheDirectory, $"{bundle.Schedule.EditionDate}.json"),
+                Path.Combine(cacheDirectory, $"{bundle.Schedule.EditionDate}.json"),
                 bundle.ScheduleText,
                 cancellationToken);
         }
@@ -251,7 +935,7 @@ public sealed class HitsService : IHitsService
         timeout.CancelAfter(RequestTimeout);
         try
         {
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await _httpClient!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 throw new HitsServiceException(HitsStatusKind.Unavailable, $"HITS resource not found: {uri}");
@@ -394,7 +1078,7 @@ public sealed class HitsService : IHitsService
 
     private void Publish(HitsStateSnapshot snapshot)
     {
-        Current = snapshot;
+        Volatile.Write(ref _current, snapshot);
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -621,6 +1305,10 @@ public sealed class HitsService : IHitsService
             : $"{duration.Minutes:00}:{duration.Seconds:00}";
     }
 
+    private sealed record CloudCatalogFetchResult(
+        Uri SourceUri,
+        byte[] CleanUtf8,
+        PrismRadioCatalogEngine Engine);
     private sealed record HitsManifestData(string ActiveEditionDate, Uri ScheduleUri);
     private sealed record HitsScheduleData(
         string EditionDate,

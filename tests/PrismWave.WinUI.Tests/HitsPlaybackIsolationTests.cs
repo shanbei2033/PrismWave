@@ -13,9 +13,11 @@ public sealed class HitsPlaybackIsolationTests
         var source = ReadSource("ViewModels", "Hits", "HitsStatusViewModel.cs");
 
         Assert.Contains("IHitsPlaybackSession playbackSession", source);
-        Assert.DoesNotContain("IPlaybackService", source);
-        Assert.DoesNotContain("ISettingsService", source);
+        Assert.DoesNotContain("IPlaybackService playbackService", source);
         Assert.DoesNotContain("SaveAsync", source);
+        Assert.DoesNotContain("_volumePlaybackService.Play(", source);
+        Assert.DoesNotContain("_volumePlaybackService.Next(", source);
+        Assert.DoesNotContain("_volumePlaybackService.Previous(", source);
     }
 
     [Fact]

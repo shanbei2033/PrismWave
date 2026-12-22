@@ -3,7 +3,7 @@
   <img src="assets/logo.png" alt="logo" width="128">
   <br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License"></a>
-  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.6.0-blue" alt="Release"></a>
+  <a href="https://github.com/shanbei2033/PrismWave/releases"><img src="https://img.shields.io/badge/release-v2.7.0-blue" alt="Release"></a>
   <a href="https://dotnet.microsoft.com"><img src="https://img.shields.io/badge/.NET-10-blue" alt=".NET"></a>
   <a href="https://avaloniaui.net"><img src="https://img.shields.io/badge/Avalonia-11-blueviolet" alt="Avalonia"></a>
 </div>
@@ -13,9 +13,14 @@
 PrismWave 是一款基于 **Avalonia 11 + Skia 和 .NET 10** 的跨平台音乐播放器，当前面向 Windows。
 支持真实本地曲库管理、在线推荐、沉浸式全屏歌词舞台、DSD HiFi 播放；服务层抽离为 UI 无关的 `PrismWave.Core`，可跨 UI 框架复用。
 
-## 2.6.0 更新
+## 2.7.0 更新
 
 后续开发只在 [`main`](https://github.com/shanbei2033/PrismWave/tree/main) 上进行，桌面端仅维护 Avalonia 主力版。旧版 WinUI 3 的历史可通过 [`v1.1.2`](https://github.com/shanbei2033/PrismWave/tree/v1.1.2) 查看。
+
+- **feat**：新增 Navidrome / Subsonic（OpenSubsonic v1.16.1）远程音乐库接入与完整自动元数据补齐；重对齐 FullPlay 歌名/播放键中轴、改为弹出式音量浮层并新增基于 `libmpv` 实时探测的无高光模糊音质标签；将 HITS 电台升级为 `PRISM-RADIO-V1` 四频道云端优先架构、逐帧 `HITS` 进场动画与 FullPlay 同源三态界面（真实流光背景、无边界融于流光的胶囊频道与渐隐节目单、原地全屏滚动歌词与实时音质标签）；升级单份通用增量补丁为应用内 `/UPDATE` 与手动双击双模式，支持跨小版本/大版本升级、废弃文件清理与原子回滚。
+- **fix**：HITS 电台严格锁定直播槽位不连跳并补接 LX 备用音源、210s 占位时长放宽、跨语言别名/专辑兜底与单候选超时预算，修复进页未自动开播与封面音符叠影；新增 GDStudio 全局并发限流与跨模块共享 429 熔断；首页趋势升级为 `cdn.jsdelivr.net` + `fastly.jsdelivr.net` 0ms 双 CDN 竞速，自动封面升级为 iTunes + 网易云 + QQ 三路并发竞速与海外失效封面救援；隐藏首页右侧垂直滚动条并保留其余页面滚动条。
+
+### 2.6.0 更新回顾
 
 - **feat**：升级高清封面归一化（`ArtworkUrlNormalizer`）、防缩略图磁盘缓存校验与 Apple iTunes 目录识别；接入双语逐字歌词（双规范 TTML 中文译文、AMLL Static / LunaBeat / Zennmn 社区词库、酷狗公开 LRC、外语歌词译文回填、8 项逐音源歌词开关与网易云手动粘贴 `MUSIC_U` 登录）；首页「今日趋势」升级为多封面 GPU SkSL 流光背景，在线/本地专辑详情页统一为顶部居中大封面渐进模糊头与简洁序号列表，底部播放栏新增方向感知切歌动画，并新增下一曲与 HITS 后台预缓存及通透 FullPlay 歌词/队列叠加层。
 - **fix**：修复 QQ 音乐 QRC 小端非标准 3DES 解密与 `shc6`/`shc` 批量搜索接口，拦截网易云 / GDStudio / 音频缓存中的 30 秒 VIP 试听并隔离 VIP 缓存键与 429 冷却，修复 `CoverService` 优先下载缩略图及歌词解析异常，并修复开启浮动播放栏时右键菜单、二级「我的歌单」子菜单与弹出菜单底部多出空白的问题（`DockInset`）。
@@ -102,12 +107,12 @@ dotnet test tests/PrismWave.WinUI.Tests/PrismWave.WinUI.Tests.csproj
 dotnet test tests/PrismWave.Avalonia.Tests/PrismWave.Avalonia.Tests.csproj
 ```
 
-## 最新正式版 v2.6.0（Avalonia 版）
+## 最新正式版 v2.7.0（Avalonia 版）
 
-下载请前往 [v2.6.0 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.6.0)。
-Windows x64 完整安装包（`PrismWave-Setup-2.6.0.exe`）内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
-本版起提供**单份全版本通用增量补丁 `PrismWave-Patch-2.6.0.exe`**（以 `2.5.0` 为运行时基线，兼容 `2.5.0`–`2.5.4` 任意已安装 Windows x64 版本直接升级）。已安装的 `2.5.0`–`2.5.4` 客户端早于通用补丁架构发布，建议前往 Release 页面手动下载 `PrismWave-Patch-2.6.0.exe` 运行覆盖升级；自 `2.6.0` 起应用内自动更新将直接识别后续版本的单份通用增量补丁。首次安装或从 `2.4.0` 及更早版本升级，请下载完整安装包。
-完整改动请查看[版本说明](docs/releases/v2.6.0.md)。
+下载请前往 [v2.7.0 Release 页面](https://github.com/shanbei2033/PrismWave/releases/tag/v2.7.0)。
+Windows x64 完整安装包（`PrismWave-Setup-2.7.0.exe`）内置 .NET 10 运行时与音频组件，沿用 1.x 安装标识以支持覆盖升级。
+每次发版均提供**单份全版本通用增量补丁 `PrismWave-Patch-2.7.0.exe`**（以 `2.5.0` 为运行时基线，兼容 `2.5.0`–`2.6.0` 任意已安装 Windows x64 版本直接升级；`2.6.0` 及以上客户端支持应用内一键自动更新，`2.5.0`–`2.5.4` 客户端亦支持手动下载后直接双击升级，并支持跨小/大版本清理废弃文件与原子回滚）。首次安装或从 `2.4.0` 及更早版本升级，请下载完整安装包。
+完整改动请查看[版本说明](docs/releases/v2.7.0.md)。
 
 ## 本地打包
 

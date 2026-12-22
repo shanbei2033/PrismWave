@@ -36,7 +36,8 @@ public sealed class SettingsService : ISettingsService
             OnlineCacheMaximumBytes = loaded.OnlineCacheMaximumBytes > 0
                 ? loaded.OnlineCacheMaximumBytes
                 : OnlineAudioCacheDefault.MaximumBytes,
-            OnlineCacheDirectory = loaded.OnlineCacheDirectory?.Trim() ?? string.Empty
+            OnlineCacheDirectory = loaded.OnlineCacheDirectory?.Trim() ?? string.Empty,
+            RadioChannelId = NormalizeRadioChannelId(loaded.RadioChannelId)
         };
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
         WriteSnapshotAtomically(Current);
@@ -47,6 +48,18 @@ public sealed class SettingsService : ISettingsService
 
     public Task SaveAsync(SettingsSnapshot snapshot)
     {
+        var sanitizedServers = SanitizeNavidromeServers(snapshot.NavidromeServers);
+        if (!ReferenceEquals(sanitizedServers, snapshot.NavidromeServers))
+        {
+            snapshot = snapshot with { NavidromeServers = sanitizedServers };
+        }
+
+        var normalizedRadioChannelId = NormalizeRadioChannelId(snapshot.RadioChannelId);
+        if (!string.Equals(normalizedRadioChannelId, snapshot.RadioChannelId, StringComparison.Ordinal))
+        {
+            snapshot = snapshot with { RadioChannelId = normalizedRadioChannelId };
+        }
+
         long revision;
         lock (_stateSync)
         {
@@ -178,6 +191,7 @@ public sealed class SettingsService : ISettingsService
         }
         var online = loaded.OnlineLibraryTracks;
         if (online?.Any(t => t is null) == true) online = online.Where(t => t is not null).ToArray();
+        var navidromeServers = SanitizeNavidromeServers(loaded.NavidromeServers);
         return loaded with
         {
             Language = string.IsNullOrWhiteSpace(loaded.Language) ? "zh-CN" : loaded.Language,
@@ -190,10 +204,78 @@ public sealed class SettingsService : ISettingsService
             SearchHistory = Clean(loaded.SearchHistory),
             OnlineCacheDirectory = cache,
             OnlineLibraryTracks = online,
+            NavidromeServers = navidromeServers,
             Migration = loaded.Migration?.Values is null
                 ? new("", false, 0, DateTimeOffset.MinValue, new Dictionary<string, object?>())
                 : loaded.Migration
         };
+    }
+
+    private static string NormalizeRadioChannelId(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed)
+            ? PrismRadioCatalogEngine.DefaultChannelId
+            : trimmed;
+    }
+
+    private static IReadOnlyList<NavidromeServerConfig>? SanitizeNavidromeServers(
+        IReadOnlyList<NavidromeServerConfig>? servers)
+    {
+        if (servers is null)
+        {
+            return null;
+        }
+
+        var changed = false;
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cleaned = new List<NavidromeServerConfig>(servers.Count);
+        foreach (var entry in servers)
+        {
+            if (entry is null)
+            {
+                changed = true;
+                continue;
+            }
+
+            var id = entry.Id?.Trim() ?? string.Empty;
+            var username = entry.Username?.Trim() ?? string.Empty;
+            if (id.Length == 0
+                || username.Length == 0
+                || !NavidromeTrackIdentity.TryNormalizeBaseUrl(entry.BaseUrl, out var normalizedUrl, out _)
+                || !seenIds.Add(id))
+            {
+                changed = true;
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(entry.Name)
+                ? new Uri(normalizedUrl).Authority
+                : entry.Name.Trim();
+
+            var normalizedEntry =
+                string.Equals(id, entry.Id, StringComparison.Ordinal)
+                && string.Equals(name, entry.Name, StringComparison.Ordinal)
+                && string.Equals(normalizedUrl, entry.BaseUrl, StringComparison.Ordinal)
+                && string.Equals(username, entry.Username, StringComparison.Ordinal)
+                    ? entry
+                    : entry with
+                    {
+                        Id = id,
+                        Name = name,
+                        BaseUrl = normalizedUrl,
+                        Username = username
+                    };
+
+            if (!ReferenceEquals(normalizedEntry, entry))
+            {
+                changed = true;
+            }
+
+            cleaned.Add(normalizedEntry);
+        }
+
+        return changed ? cleaned.ToArray() : servers;
     }
 
     internal static SettingsSnapshot CreateFromMigration(FlutterPreferencesMigrationResult migration)

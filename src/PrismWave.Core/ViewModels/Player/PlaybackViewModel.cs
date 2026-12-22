@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Models;
 using PrismWave_WinUI.Services.Contracts;
+using PrismWave_WinUI.Services.Implementations;
 using PrismWave_WinUI.ViewModels.Settings;
 
 namespace PrismWave_WinUI.ViewModels.Player;
@@ -23,6 +24,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private readonly ILibraryService? _libraryService;
     private readonly ISettingsService? _settingsService;
     private readonly IUiDispatcher? _dispatcher;
+    private readonly INavidromeService? _navidromeService;
     private bool _isHitsSessionActive;
     private string _displayLanguage = "zh-CN";
     private TrackModel? _currentTrack;
@@ -31,6 +33,13 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private bool _applyingLyrics;
     private int _lyricsRevision;
     private CancellationTokenSource? _lyricsCancellationSource;
+    private int _autoCoverRevision;
+    private CancellationTokenSource? _autoCoverCancellationSource;
+    private string? _autoResolvedCoverTrackKey;
+    private string? _autoResolvedCoverUrl;
+    private string? _autoResolvedMetadataTrackKey;
+    private string? _autoResolvedArtist;
+    private string? _autoResolvedAlbum;
     private bool _isPlaying;
     private bool _isLoading;
     private bool _isLyricsLoading;
@@ -41,6 +50,10 @@ public sealed partial class PlaybackViewModel : ObservableObject
     private double _durationSeconds;
     private string? _error;
     private string? _currentCoverPath;
+    private bool _hasAudioQualityBadge;
+    private string _audioQualityBadgeLabel = string.Empty;
+    private string _audioQualityDetailText = string.Empty;
+    private string _audioQualityIconKind = string.Empty;
     private PlaybackStatus _status;
     private int _currentLyricIndex = -1;
     private string _lyricsSource = "local";
@@ -61,7 +74,8 @@ public sealed partial class PlaybackViewModel : ObservableObject
         ILibraryService? libraryService = null,
         ISettingsService? settingsService = null,
         IUiDispatcher? dispatcher = null,
-        IHitsPlaybackSession? hitsPlaybackSession = null)
+        IHitsPlaybackSession? hitsPlaybackSession = null,
+        INavidromeService? navidromeService = null)
     {
         _playbackService = playbackService;
         _hitsPlaybackSession = hitsPlaybackSession ?? playbackService as IHitsPlaybackSession;
@@ -70,6 +84,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
         _libraryService = libraryService;
         _settingsService = settingsService;
         _dispatcher = dispatcher;
+        _navidromeService = navidromeService;
         _displayLanguage = settingsService?.Current.Language ?? "zh-CN";
         if (_settingsService is not null)
         {
@@ -106,6 +121,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
 
             _displayLanguage = language;
             OnPropertyChanged(nameof(CurrentTitle));
+            RefreshAudioQuality(IsHitsSessionActive);
         }
 
         if (_dispatcher is { HasThreadAccess: false })
@@ -176,7 +192,45 @@ public sealed partial class PlaybackViewModel : ObservableObject
     public double Volume
     {
         get => _volume;
-        private set => SetProperty(ref _volume, value);
+        private set
+        {
+            if (SetProperty(ref _volume, value))
+            {
+                OnPropertyChanged(nameof(VolumeGlyph));
+            }
+        }
+    }
+
+    public string VolumeGlyph => Volume switch
+    {
+        <= 0.001 => "\uE74F",
+        <= 0.33 => "\uE993",
+        <= 0.66 => "\uE994",
+        _ => "\uE995"
+    };
+
+    public bool HasAudioQualityBadge
+    {
+        get => _hasAudioQualityBadge;
+        private set => SetProperty(ref _hasAudioQualityBadge, value);
+    }
+
+    public string AudioQualityBadgeLabel
+    {
+        get => _audioQualityBadgeLabel;
+        private set => SetProperty(ref _audioQualityBadgeLabel, value);
+    }
+
+    public string AudioQualityDetailText
+    {
+        get => _audioQualityDetailText;
+        private set => SetProperty(ref _audioQualityDetailText, value);
+    }
+
+    public string AudioQualityIconKind
+    {
+        get => _audioQualityIconKind;
+        private set => SetProperty(ref _audioQualityIconKind, value);
     }
 
     public double PositionSeconds
@@ -299,6 +353,7 @@ public sealed partial class PlaybackViewModel : ObservableObject
     public string CurrentArtist => CurrentTrack?.Artist ?? "--";
     public string CurrentAlbum => CurrentTrack?.Album ?? string.Empty;
     public string CurrentSubtitle => CurrentTrack is null ? "--" : $"{CurrentTrack.Artist} - {CurrentTrack.Album}";
+    public string? CurrentTrackSourceLabel => ResolveCurrentTrackSourceLabel();
     public string? CurrentCoverPath => _currentCoverPath;
     public bool CanFavoriteCurrentTrack => _libraryService is not null &&
                                            CurrentTrack is not null &&
@@ -696,9 +751,27 @@ public sealed partial class PlaybackViewModel : ObservableObject
         var hitsActive = _hitsPlaybackSession?.IsActive == true;
         IsHitsSessionActive = hitsActive;
         var previous = CurrentTrack;
-        CurrentTrack = hitsActive
+        var incoming = hitsActive
             ? _hitsPlaybackSession!.CurrentTrack ?? _playbackService.CurrentTrack
             : _playbackService.CurrentTrack;
+        if (incoming is not null
+            && string.Equals(_autoResolvedMetadataTrackKey, GetCoverTrackKey(incoming), StringComparison.OrdinalIgnoreCase))
+        {
+            var mergedArtist = ItunesCatalogService.IsPlaceholderMetadata(incoming.Artist)
+                && !string.IsNullOrWhiteSpace(_autoResolvedArtist)
+                    ? _autoResolvedArtist!
+                    : incoming.Artist;
+            var mergedAlbum = ItunesCatalogService.IsPlaceholderMetadata(incoming.Album)
+                && !string.IsNullOrWhiteSpace(_autoResolvedAlbum)
+                    ? _autoResolvedAlbum!
+                    : incoming.Album;
+            if (!string.Equals(mergedArtist, incoming.Artist, StringComparison.Ordinal)
+                || !string.Equals(mergedAlbum, incoming.Album, StringComparison.Ordinal))
+            {
+                incoming = incoming with { Artist = mergedArtist, Album = mergedAlbum };
+            }
+        }
+        CurrentTrack = incoming;
         var trackChanged = previous?.Id != CurrentTrack?.Id || previous?.Path != CurrentTrack?.Path;
         // Resolving playback may supply an exact provider ID after the first metadata-only request.
         var identityResolved = !_manualLyrics && !_applyingLyrics && CurrentTrack?.OnlineProviderTrackId is { Length: > 0 }
@@ -773,13 +846,34 @@ public sealed partial class PlaybackViewModel : ObservableObject
                     : null,
                 trackChanged ? LyricsTransitionKind.Initial : LyricsTransitionKind.Natural);
         }
+        if (trackChanged)
+        {
+            CancelAutomaticCoverLookup();
+            _autoResolvedCoverTrackKey = null;
+            _autoResolvedCoverUrl = null;
+            _autoResolvedMetadataTrackKey = null;
+            _autoResolvedArtist = null;
+            _autoResolvedAlbum = null;
+        }
         RefreshCurrentCoverPath();
+        RefreshAudioQuality(hitsActive);
+        if (trackChanged
+            && CurrentTrack is { } activeTrack
+            && _coverService is not null
+            && (_settingsService?.Current.OnlineModeEnabled != false)
+            && (string.IsNullOrWhiteSpace(_currentCoverPath)
+                || ItunesCatalogService.IsPlaceholderMetadata(activeTrack.Artist)
+                || ItunesCatalogService.IsPlaceholderMetadata(activeTrack.Album)))
+        {
+            _ = TryResolveAutomaticMetadataAsync(activeTrack, ++_autoCoverRevision);
+        }
         OnPropertyChanged(nameof(HasQueue));
         OnPropertyChanged(nameof(QueueCountLabel));
         OnPropertyChanged(nameof(CurrentTitle));
         OnPropertyChanged(nameof(CurrentArtist));
         OnPropertyChanged(nameof(CurrentAlbum));
         OnPropertyChanged(nameof(CurrentSubtitle));
+        OnPropertyChanged(nameof(CurrentTrackSourceLabel));
         OnPropertyChanged(nameof(HasTrack));
         OnPropertyChanged(nameof(CanSeek));
         OnPropertyChanged(nameof(ToggleGlyph));
@@ -828,15 +922,42 @@ public sealed partial class PlaybackViewModel : ObservableObject
                     e.Title,
                     e.Artist)))
         {
+            CancelAutomaticCoverLookup();
+            _autoResolvedCoverTrackKey = null;
+            _autoResolvedCoverUrl = null;
             RefreshCurrentCoverPath();
         }
     }
 
+    private void RefreshAudioQuality(bool hitsActive)
+    {
+        var streamQuality = !hitsActive || ReferenceEquals(_hitsPlaybackSession, _playbackService)
+            ? _playbackService.CurrentAudioQuality
+            : null;
+        var display = CurrentTrack is null
+            ? AudioQualityDisplay.Empty
+            : AudioQualityClassifier.Classify(
+                streamQuality,
+                CurrentTrack,
+                _displayLanguage);
+        HasAudioQualityBadge = display.HasBadge;
+        AudioQualityBadgeLabel = display.HasBadge ? display.BadgeLabel : string.Empty;
+        AudioQualityDetailText = display.HasBadge ? display.DetailText : string.Empty;
+        AudioQualityIconKind = display.HasBadge ? display.IconKind : string.Empty;
+    }
+
     private void RefreshCurrentCoverPath()
     {
-        var next = CurrentTrack is null
-            ? null
-            : _coverService?.ResolveCoverPath(CurrentTrack) ?? CurrentTrack.CoverPath;
+        string? next = null;
+        if (CurrentTrack is not null)
+        {
+            next = _coverService?.ResolveCoverPath(CurrentTrack) ?? CurrentTrack.CoverPath;
+            if (string.IsNullOrWhiteSpace(next)
+                && string.Equals(_autoResolvedCoverTrackKey, GetCoverTrackKey(CurrentTrack), StringComparison.OrdinalIgnoreCase))
+            {
+                next = _autoResolvedCoverUrl;
+            }
+        }
         if (string.Equals(_currentCoverPath, next, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -845,6 +966,169 @@ public sealed partial class PlaybackViewModel : ObservableObject
         _currentCoverPath = next;
         OnPropertyChanged(nameof(CurrentCoverPath));
     }
+
+    private void CancelAutomaticCoverLookup()
+    {
+        _autoCoverRevision++;
+        var cts = _autoCoverCancellationSource;
+        _autoCoverCancellationSource = null;
+        CancelSafely(cts);
+    }
+
+    private static void CancelSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task TryResolveAutomaticMetadataAsync(TrackModel track, int revision)
+    {
+        var cts = new CancellationTokenSource();
+        var previous = _autoCoverCancellationSource;
+        _autoCoverCancellationSource = cts;
+        CancelSafely(previous);
+
+        try
+        {
+            var metadata = await _coverService!.TryResolveAutomaticMetadataAsync(track, cts.Token);
+            if (metadata is null
+                && !cts.IsCancellationRequested
+                && string.IsNullOrWhiteSpace(_coverService.ResolveCoverPath(track) ?? track.CoverPath))
+            {
+                var fallbackCoverUrl = await _coverService.TryResolveAutomaticCoverUrlAsync(track, cts.Token);
+                if (!string.IsNullOrWhiteSpace(fallbackCoverUrl))
+                {
+                    metadata = new AutomaticTrackMetadata(fallbackCoverUrl, null, null);
+                }
+            }
+
+            if (metadata is not { HasAny: true } || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                if (revision != _autoCoverRevision || !IsCurrent(track) || CurrentTrack is null)
+                {
+                    return;
+                }
+
+                var trackKey = GetCoverTrackKey(CurrentTrack);
+
+                // User-selected custom cover or native track artwork always takes precedence.
+                var explicitCover = _coverService?.ResolveCoverPath(CurrentTrack) ?? CurrentTrack.CoverPath;
+                if (string.IsNullOrWhiteSpace(explicitCover) && !string.IsNullOrWhiteSpace(metadata.CoverUrl))
+                {
+                    _autoResolvedCoverTrackKey = trackKey;
+                    _autoResolvedCoverUrl = metadata.CoverUrl;
+                    RefreshCurrentCoverPath();
+                }
+
+                var wasMissingArtist = ItunesCatalogService.IsPlaceholderMetadata(CurrentTrack.Artist);
+                var nextArtist = wasMissingArtist && !string.IsNullOrWhiteSpace(metadata.Artist)
+                    ? metadata.Artist!
+                    : CurrentTrack.Artist;
+                var nextAlbum = ItunesCatalogService.IsPlaceholderMetadata(CurrentTrack.Album) && !string.IsNullOrWhiteSpace(metadata.Album)
+                    ? metadata.Album!
+                    : CurrentTrack.Album;
+                var artistEnriched = wasMissingArtist && !ItunesCatalogService.IsPlaceholderMetadata(nextArtist);
+
+                if (!string.Equals(nextArtist, CurrentTrack.Artist, StringComparison.Ordinal)
+                    || !string.Equals(nextAlbum, CurrentTrack.Album, StringComparison.Ordinal))
+                {
+                    _autoResolvedMetadataTrackKey = trackKey;
+                    _autoResolvedArtist = nextArtist;
+                    _autoResolvedAlbum = nextAlbum;
+                    CurrentTrack = CurrentTrack with
+                    {
+                        Artist = nextArtist,
+                        Album = nextAlbum
+                    };
+                    OnPropertyChanged(nameof(CurrentArtist));
+                    OnPropertyChanged(nameof(CurrentAlbum));
+                    OnPropertyChanged(nameof(CurrentSubtitle));
+                }
+
+                if (!string.IsNullOrWhiteSpace(CurrentTrack.Path))
+                {
+                    _libraryService?.ApplyEnrichedMetadata(
+                        CurrentTrack.Path,
+                        metadata.CoverUrl,
+                        metadata.Artist,
+                        metadata.Album);
+                }
+
+                if (artistEnriched && !_manualLyrics && !_applyingLyrics && !HasLyrics)
+                {
+                    _ = LoadLyricsAsync(CurrentTrack, ++_lyricsRevision);
+                }
+            }
+
+            if (_dispatcher is { HasThreadAccess: false })
+            {
+                _dispatcher.Enqueue(Apply);
+            }
+            else
+            {
+                Apply();
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write($"cover.auto.viewmodel-failed: {exception.GetType().Name}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_autoCoverCancellationSource, cts))
+            {
+                _autoCoverCancellationSource = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private string? ResolveCurrentTrackSourceLabel()
+    {
+        if (CurrentTrack is null)
+        {
+            return null;
+        }
+
+        if (NavidromeTrackIdentity.IsNavidromeTrack(CurrentTrack))
+        {
+            if (_navidromeService is not null
+                && NavidromeTrackIdentity.TryParseTrackPath(CurrentTrack.Path, out var serverId, out _))
+            {
+                var name = _navidromeService.GetServerDisplayName(serverId);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    return $"Navidrome · {name}";
+                }
+            }
+
+            return "Navidrome";
+        }
+
+        return CurrentTrack.IsRemote ? CurrentTrack.Provider : "Local";
+    }
+
+    private static string GetCoverTrackKey(TrackModel track) =>
+        !string.IsNullOrWhiteSpace(track.Path) ? track.Path : track.Id;
 
     private void SynchronizeQueueCollections(IReadOnlyList<TrackModel> desiredTracks)
     {

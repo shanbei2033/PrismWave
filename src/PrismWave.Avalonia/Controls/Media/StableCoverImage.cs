@@ -27,6 +27,10 @@ public sealed class StableCoverImage : Panel
     public static readonly StyledProperty<int> DecodeMaxEdgeProperty = AvaloniaProperty.Register<
         StableCoverImage, int>(nameof(DecodeMaxEdge), 1600);
 
+    public static readonly DirectProperty<StableCoverImage, bool> HasArtworkProperty = AvaloniaProperty.RegisterDirect<
+        StableCoverImage, bool>(nameof(HasArtwork), owner => owner.HasArtwork);
+
+    private bool _hasArtwork;
     private bool _attached;
     private bool _detached;
     private CancellationTokenSource? _loadCancellation;
@@ -89,6 +93,18 @@ public sealed class StableCoverImage : Panel
         set => SetValue(DecodeMaxEdgeProperty, value);
     }
 
+    /// <summary>当前是否已加载可用封面位图（用于在封面就绪后彻底隐藏占位图标）。</summary>
+    public bool HasArtwork
+    {
+        get => _hasArtwork;
+        private set => SetAndRaise(HasArtworkProperty, ref _hasArtwork, value);
+    }
+
+    private void UpdateHasArtwork()
+    {
+        HasArtwork = _currentImage.Source is not null || _pendingImage?.Source is not null;
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -148,8 +164,8 @@ public sealed class StableCoverImage : Panel
         if (CoverBitmapCache.TryGet(source, maxEdge, out var cached) && cached is not null)
         {
             // 缓存命中：免下载/解码/淡入，直接切源。
-            RemoveCurrentImage();
             _currentImage.Source = cached;
+            UpdateHasArtwork();
             return;
         }
 
@@ -173,6 +189,7 @@ public sealed class StableCoverImage : Panel
         if (bitmap is null || string.IsNullOrWhiteSpace(SourcePath)) return;
         if (_pendingImage != null) PromotePendingImage();
         _currentImage.Source ??= bitmap;
+        UpdateHasArtwork();
     }
 
     private void CancelLoad()
@@ -207,6 +224,7 @@ public sealed class StableCoverImage : Panel
             pending.Source = bitmap;
             _pendingImage = pending;
             Children.Add(pending);
+            UpdateHasArtwork();
 
             // 新图叠在旧图上方淡入 180ms（下一帧再置 1，保证过渡生效）
             pending.Transitions = MotionPreferences.AnimationsEnabled ? new Transitions
@@ -320,16 +338,17 @@ public sealed class StableCoverImage : Panel
         _pendingImage = null;
         promoted.Transitions = null;
 
-        RemoveCurrentImage();
         _currentImage.Source = promoted.Source;
         promoted.Source = null;
         Children.Remove(promoted);
+        UpdateHasArtwork();
     }
 
     private void RemoveCurrentImage()
     {
         // 位图所有权归 CoverBitmapCache，不在此 Dispose（可能仍被其他控件引用）。
         _currentImage.Source = null;
+        UpdateHasArtwork();
     }
 
     protected override Size MeasureOverride(Size availableSize)

@@ -1,8 +1,12 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Win32;
+using PrismWave_WinUI.Infrastructure;
 using PrismWave_WinUI.Services.Contracts;
 
 namespace PrismWave_WinUI.Services.Implementations;
@@ -91,6 +95,143 @@ public sealed partial class UpdateService
     private static string UniversalPatchUrl(string version) => $"{ReleaseRoot}/download/v{version}/{UniversalPatchName(version)}";
     private string LegacyPatchName(string version) => $"PrismWave-Patch-{CurrentVersion}-{version}.exe";
     private string LegacyPatchUrl(string version) => $"{ReleaseRoot}/download/v{version}/{LegacyPatchName(version)}";
+
+    private async Task<UpdatePatch?> ResolveFallbackPatchAsync(string version, CancellationToken cancellationToken)
+    {
+        if (!Version.TryParse(version, out var parsed) || parsed.ToString() != version)
+            return null;
+
+        (string Name, string Url)[] candidates =
+        [
+            (UniversalPatchName(version), UniversalPatchUrl(version)),
+            (LegacyPatchName(version), LegacyPatchUrl(version))
+        ];
+
+        foreach (var (patchName, patchUrl) in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                var patch = await ProbeFallbackCandidateAsync(patchName, patchUrl, timeout.Token).ConfigureAwait(false);
+                if (patch is not null) return patch;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                StartupLog.Write($"update.release-fallback.probe-timeout: asset={patchName}");
+            }
+            catch (HttpRequestException exception)
+            {
+                StartupLog.Write($"update.release-fallback.probe-failed: asset={patchName}, error={exception.Message}");
+            }
+            catch (IOException exception)
+            {
+                StartupLog.Write($"update.release-fallback.probe-failed: asset={patchName}, error={exception.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<UpdatePatch?> ProbeFallbackCandidateAsync(string patchName, string patchUrl, CancellationToken token)
+    {
+        string sha256;
+        using (var shaRequest = new HttpRequestMessage(HttpMethod.Get, patchUrl + ".sha256"))
+        {
+            shaRequest.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+            using var shaResponse = await _client.SendAsync(shaRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!shaResponse.IsSuccessStatusCode || !IsTrustedGitHubAssetUri(shaResponse.RequestMessage?.RequestUri))
+                return null;
+            var checksumText = await ReadBoundedUtf8Async(shaResponse.Content, 4096, token).ConfigureAwait(false);
+            if (checksumText is null || !TryParseChecksumFile(checksumText, patchName, out sha256))
+                return null;
+        }
+
+        long? size = null;
+        using (var headRequest = new HttpRequestMessage(HttpMethod.Head, patchUrl))
+        {
+            headRequest.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+            using var headResponse = await _client.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!IsTrustedGitHubAssetUri(headResponse.RequestMessage?.RequestUri))
+                return null;
+            if (headResponse.IsSuccessStatusCode)
+            {
+                if (headResponse.Content.Headers.ContentLength is long headLength and > 0)
+                    size = headLength;
+            }
+            else if (headResponse.StatusCode != HttpStatusCode.MethodNotAllowed)
+            {
+                return null;
+            }
+        }
+
+        if (size is null)
+        {
+            using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, patchUrl);
+            rangeRequest.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+            rangeRequest.Headers.Range = new RangeHeaderValue(0, 0);
+            using var rangeResponse = await _client.SendAsync(rangeRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!rangeResponse.IsSuccessStatusCode || !IsTrustedGitHubAssetUri(rangeResponse.RequestMessage?.RequestUri))
+                return null;
+            if (rangeResponse.Content.Headers.ContentRange?.Length is long rangeLength and > 0)
+                size = rangeLength;
+        }
+
+        return size is > 0 and <= MaxPatchSize ? new UpdatePatch(patchUrl, size.Value, sha256) : null;
+    }
+
+    private static bool IsTrustedGitHubAssetUri(Uri? uri) =>
+        uri is not null &&
+        uri.Scheme == Uri.UriSchemeHttps &&
+        (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+         uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+         uri.Host.Equals("release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase));
+
+    private static async Task<string?> ReadBoundedUtf8Async(HttpContent content, int maxBytes, CancellationToken token)
+    {
+        if (content.Headers.ContentLength is long declaredLength && declaredLength > maxBytes)
+            return null;
+        await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        var buffer = new byte[maxBytes + 1];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), token).ConfigureAwait(false);
+            if (read == 0) break;
+            total += read;
+            if (total > maxBytes) return null;
+        }
+        return Encoding.UTF8.GetString(buffer, 0, total);
+    }
+
+    private static bool TryParseChecksumFile(string content, string expectedFileName, out string sha256)
+    {
+        sha256 = string.Empty;
+        var trimmed = content.TrimStart('\uFEFF').Trim();
+        if (trimmed.Length <= 65 || trimmed.IndexOfAny(['\r', '\n']) >= 0)
+            return false;
+
+        var hashSpan = trimmed.AsSpan(0, 64);
+        if (hashSpan.IndexOfAnyExcept("0123456789abcdefABCDEF") >= 0)
+            return false;
+
+        var rest = trimmed.AsSpan(64);
+        var whitespaceCount = 0;
+        while (whitespaceCount < rest.Length && (rest[whitespaceCount] == ' ' || rest[whitespaceCount] == '\t'))
+            whitespaceCount++;
+        if (whitespaceCount == 0)
+            return false;
+
+        var fileSpan = rest[whitespaceCount..];
+        if (fileSpan.Length > 0 && fileSpan[0] == '*')
+            fileSpan = fileSpan[1..];
+        if (!fileSpan.Equals(expectedFileName.AsSpan(), StringComparison.Ordinal))
+            return false;
+
+        sha256 = hashSpan.ToString().ToLowerInvariant();
+        return true;
+    }
 
     private (UpdatePatch Patch, string Path) GetPatch(UpdateCheckResult release)
     {

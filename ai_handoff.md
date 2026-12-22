@@ -1,6 +1,6 @@
 # PrismWave AI 接手文档
 
-更新于 2026-12-22（`main`，已发布版本 2.7.0）
+更新于 2026-12-22（`main`，已发布版本 2.7.1）
 
 **语言要求：接手 AI 必须全程使用中文与用户沟通。**
 
@@ -19,7 +19,21 @@
    - 正文结构严格沿用历史版本格式：首行一句话总览（`- 发布 PrismWave X.Y.Z，...`）→ `### feat`（新功能条目）→ `### fix`（问题修复与体验优化条目）→ `### 安装与更新`（说明单份全版本通用增量补丁与完整安装包用法），中英文 README 同步更新版本号与更新摘要。
 2. **每版必打“每个历史版本都能用”的通用增量更新包**：
    - 必须通过 `.\tools\build_installer.ps1 -Version X.Y.Z` 打包完整安装包 `PrismWave-Setup-X.Y.Z.exe` 及**单份全版本通用增量补丁 `PrismWave-Patch-X.Y.Z.exe`**（以 `2.5.0` 为运行时基线，自动扫描 `artifacts/release-v2.5.0/` 起直至上一正式版的全部历史 `payload-win-x64/`，包含所有变更与新增文件并清理废弃文件、支持失败原子回滚，同时兼容应用内 `/UPDATE` 一键更新与手动双击升级，确保 `2.5.0+` 每一个已安装版本都能用同一份小体积增量包直接升级，跨小版本与跨大版本均适用）。
-   - 发布后必须执行 `.\tools\sync_release_assets.ps1 -Version X.Y.Z -Upload` 完成 4 份附件（Setup + Patch 及各自 `.sha256`）上传与远端 SHA-256 一致性核验；严禁覆盖或删除任何历史版本的 `artifacts/release-v*/payload-win-x64/` 原始基线目录。
+   - 发布后必须执行 `.\tools\sync_release_assets.ps1 -Version X.Y.Z -Upload` 完成 4 份核心附件（Setup + Patch 及各自 `.sha256`）上传与远端 SHA-256 一致性核验；严禁覆盖或删除任何历史版本的 `artifacts/release-v*/payload-win-x64/` 原始基线目录。
+
+## 2026-12-22 · PrismWave 2.7.1 发布（修复 GitHub API 403 限流导致软件内检测不到增量补丁）
+
+本轮基于 `2.7.0`（`173b90fc`）根治共享代理/中国大陆出口 IP 下 `api.github.com` 返回 `HTTP 403` 时软件内检测不到增量更新包的缺陷，版本号统一至 `2.7.1`（[版本说明](docs/releases/v2.7.1.md)）。
+
+- **403 限流免疫的增量补丁兜底发现（`UpdateService.cs`、`UpdateService.Patch.cs`、`UpdateServiceTests.cs`）**：
+  - 当 `api.github.com` 返回 `HTTP 403` 或不可达并回退至 `https://github.com/shanbei2033/PrismWave/releases/latest` 获取最新版本号 `v{version}` 后，自动通过官方下载域名（不消耗 API 配额）按「单份通用补丁 `PrismWave-Patch-{version}.exe` → 旧格式 `PrismWave-Patch-{current}-{version}.exe`」顺序拉取 93 字节 `.sha256` 校验文件与精确字节长度（`HEAD` + `Range: bytes=0-0` 双兜底，严格校验受信任 GitHub HTTPS 域名、单行文件名精确匹配、64 位十六进制 SHA-256 与 128 MiB 上限），同时补全 `DownloadUrl`；实网模拟 `api.github.com` 403 验证已成功解析真实 `v2.7.0` 补丁及精确 SHA-256。
+- **构建与全量回归（`2.7.1`）**：Avalonia `2.7.1` 非增量 Release 构建 **0 警告、0 错误**；Core（`PrismWave.WinUI.Tests`）**1,007/1,007**、Avalonia（`PrismWave.Avalonia.Tests`）**540/540**，合计 **1,547/1,547 全部通过**（0 失败、0 跳过、0 警告）。
+- **GitHub Release `v2.7.1` 与产物（`artifacts/release-v2.7.1/`，含 4 份通用核心附件 + 10 份 `2.5.0–2.5.4` 旧命名桥接补丁附件，合计 14 附件）**：
+  - Release 页面：`https://github.com/shanbei2033/PrismWave/releases/tag/v2.7.1`
+  - 完整安装包 `PrismWave-Setup-2.7.1.exe`：**67,487,789 字节**（约 64.36 MiB），SHA-256 `937166F3BBCAD09B6F30F8B78190AFB58C33725D4BBFAD44B254DA25D823AA46`
+  - 单份全版本通用增量补丁 `PrismWave-Patch-2.7.1.exe`（基线 `2.5.0`，扫描 `2.5.0–2.7.0` 全部 **7 份历史基线**，5 覆盖文件 + 228 运行时校验 + 0 废弃移除）：**3,094,464 字节**（约 2.95 MiB），SHA-256 `20888C33F2DB86BCE39E2CC5AB3E834F5E196BD8CC8BFCC6FEC63E374B3AD460`
+  - 另附 `PrismWave-Patch-2.5.0-2.7.1.exe` 至 `PrismWave-Patch-2.5.4-2.7.1.exe` 及各自 `.sha256`（每份 ~2.95 MiB），兼顾未升级过通用更新架构的 `2.5.0–2.5.4` 老客户端。
+- **最新运行体验入口**：`F:\Project\PrismWave\src\PrismWave.Avalonia\bin\Release\net10.0\PrismWave.Avalonia.exe`（`FileVersion 2.7.1.0`，发版交付时按文首要求保留最新构建窗口运行并核验主窗口 `PrismWave` 与 `Responding = True`）。
 
 ## 2026-12-22 · PrismWave 2.7.0 发布（Navidrome 远程音乐库、FullPlay 音质标签与对齐重塑、HITS 电台 2.0 云端流光三态重构、大陆网络/封面加速与通用增量更新升级）
 

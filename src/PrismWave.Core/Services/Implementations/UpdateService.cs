@@ -35,27 +35,46 @@ public sealed partial class UpdateService : IUpdateService, IIncrementalUpdateSe
         // It also gives networks that block api.github.com an official fallback.
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{ReleaseRoot}/latest");
-            request.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            var uri = response.RequestMessage?.RequestUri;
-            var prefix = new Uri($"{ReleaseRoot}/tag/");
-            if (response.IsSuccessStatusCode && uri is not null && uri.Scheme == Uri.UriSchemeHttps &&
-                uri.Host.Equals(prefix.Host, StringComparison.OrdinalIgnoreCase) &&
-                uri.AbsolutePath.StartsWith(prefix.AbsolutePath, StringComparison.Ordinal))
+            string? resolvedVersion = null;
+            string? resolvedReleaseUrl = null;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                var tag = Uri.UnescapeDataString(uri.AbsolutePath[prefix.AbsolutePath.Length..]);
-                var version = NormalizeVersion(tag);
-                if (Version.TryParse(version, out _) && !tag.Contains('/'))
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"{ReleaseRoot}/latest");
+                request.Headers.UserAgent.ParseAdd($"PrismWave/{CurrentVersion}");
+                using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                var uri = response.RequestMessage?.RequestUri;
+                var prefix = new Uri($"{ReleaseRoot}/tag/");
+                if (response.IsSuccessStatusCode && uri is not null && uri.Scheme == Uri.UriSchemeHttps &&
+                    uri.Host.Equals(prefix.Host, StringComparison.OrdinalIgnoreCase) &&
+                    uri.AbsolutePath.StartsWith(prefix.AbsolutePath, StringComparison.Ordinal))
                 {
-                    StartupLog.Write($"update.release-fallback.ready: version={version}");
-                    return new UpdateCheckResult(IsNewerVersion(version, CurrentVersion) ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
-                        CurrentVersion, version, ReleaseNotesUrl: uri.GetLeftPart(UriPartial.Path));
+                    var tag = Uri.UnescapeDataString(uri.AbsolutePath[prefix.AbsolutePath.Length..]);
+                    var version = NormalizeVersion(tag);
+                    if (Version.TryParse(version, out _) && !tag.Contains('/'))
+                    {
+                        resolvedVersion = version;
+                        resolvedReleaseUrl = uri.GetLeftPart(UriPartial.Path);
+                    }
                 }
+                if (resolvedVersion is null)
+                    StartupLog.Write($"update.release-fallback.failed: HTTP {(int)response.StatusCode}, invalid-or-missing-stable-tag");
             }
-            StartupLog.Write($"update.release-fallback.failed: HTTP {(int)response.StatusCode}, invalid-or-missing-stable-tag");
+
+            if (resolvedVersion is not null)
+            {
+                var isNewer = IsNewerVersion(resolvedVersion, CurrentVersion);
+                var isWindowsX64 = OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+                var downloadUrl = isWindowsX64
+                    ? $"{ReleaseRoot}/download/v{resolvedVersion}/PrismWave-Setup-{resolvedVersion}.exe"
+                    : null;
+                UpdatePatch? fallbackPatch = null;
+                if (isNewer && isWindowsX64 && (_installation == null || _installation.Value != null))
+                    fallbackPatch = await ResolveFallbackPatchAsync(resolvedVersion, cancellationToken).ConfigureAwait(false);
+                StartupLog.Write($"update.release-fallback.ready: version={resolvedVersion}, patch={(fallbackPatch is not null ? fallbackPatch.Size : 0)}");
+                return new UpdateCheckResult(isNewer ? UpdateCheckStatus.UpdateAvailable : UpdateCheckStatus.UpToDate,
+                    CurrentVersion, resolvedVersion, downloadUrl, resolvedReleaseUrl, Patch: fallbackPatch);
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { StartupLog.Write("update.release-fallback.failed: timeout"); }
         catch (HttpRequestException exception) { StartupLog.Write($"update.release-fallback.failed: {exception.Message}"); }
